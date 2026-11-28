@@ -7052,7 +7052,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tessera-core"
+name = "aotium-core"
 version = "0.1.0"
 dependencies = [
  "flate2",
@@ -7078,7 +7078,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "tessera-gui"
+name = "aotium-gui"
 version = "0.1.0"
 dependencies = [
  "flate2",
@@ -7086,7 +7086,7 @@ dependencies = [
  "gpui-kit",
  "open",
  "reqwest",
- "tessera-core",
+ "aotium-core",
 ]
 
 [[package]]

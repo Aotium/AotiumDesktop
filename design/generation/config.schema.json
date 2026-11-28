@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://tessera.invalid/schemas/color-generation-config.json",
-  "title": "Tessera color generation config",
+  "$id": "https://aotium.invalid/schemas/color-generation-config.json",
+  "title": "Aotium color generation config",
   "type": "object",
   "additionalProperties": false,
   "required": ["color"],

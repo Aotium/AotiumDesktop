@@ -4,7 +4,7 @@
 
 ```text
 design/tokens/
-├── tessera.resolver.json
+├── aotium.resolver.json
 ├── foundation/
 │   ├── color.tokens.json       # 生成
 │   ├── dimension.tokens.json   # 生成
@@ -37,7 +37,7 @@ design/tokens/
 
 ## Resolver
 
-`tessera.resolver.json` 按以下顺序组合，后者覆盖前者：
+`aotium.resolver.json` 按以下顺序组合，后者覆盖前者：
 
 1. `sets.foundation`：颜色、尺寸、数字、字体、字重、时长与缓动。
 2. `sets.semantic-static`：不随外观变化的语义角色（当前是透明度）。
@@ -47,4 +47,4 @@ design/tokens/
 
 ## 生成文件
 
-`foundation/{color,dimension,number,duration}.tokens.json`、`semantic/color/*.tokens.json` 与 `semantic/number.tokens.json` 由 `npm run generate` 整体写入，并通过 `$extensions["com.tessera.generation"]` 记录来源；颜色文件额外记录模式。生成以整文件为单位，手工调整并入 recipe、策略或生成器后重新生成。角色与使用规则见 [颜色角色](color-usage.md)，过期检查见 [生成流程](generation.md)。
+`foundation/{color,dimension,number,duration}.tokens.json`、`semantic/color/*.tokens.json` 与 `semantic/number.tokens.json` 由 `npm run generate` 整体写入，并通过 `$extensions["com.aotium.generation"]` 记录来源；颜色文件额外记录模式。生成以整文件为单位，手工调整并入 recipe、策略或生成器后重新生成。角色与使用规则见 [颜色角色](color-usage.md)，过期检查见 [生成流程](generation.md)。

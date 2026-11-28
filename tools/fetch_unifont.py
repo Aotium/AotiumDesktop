@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Build the embedded Tessera Unifont asset.
+"""Build the embedded Aotium Unifont asset.
 
 The generated font is committed to Git so the launcher builds without the font
 toolchain; run this script only to update it. It downloads GNU Unifont's outline
 OTF and BDF source, wraps native 16 px and 32 px bitmap strikes around the
-outlines, renames the family to ``Tessera Unifont`` so the host's installed
+outlines, renames the family to ``Aotium Unifont`` so the host's installed
 Unifont can never be selected, and writes the gzipped result to
-``assets/fonts/tessera-unifont.otf.gz``.
+``assets/fonts/aotium-unifont.otf.gz``.
 
 Requirements:
     pip install fonttools
@@ -31,7 +31,7 @@ from fontTools.ttLib import TTFont
 VERSION = "16.0.04"
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "target" / "unifont-src"
-OUT = ROOT / "assets" / "fonts" / "tessera-unifont.otf.gz"
+OUT = ROOT / "assets" / "fonts" / "aotium-unifont.otf.gz"
 BASE_URL = f"https://unifoundry.com/pub/unifont/unifont-{VERSION}"
 OTF_URL = f"{BASE_URL}/font-builds/unifont-{VERSION}.otf"
 BDF_URL = f"{BASE_URL}/font-builds/unifont-{VERSION}.bdf.gz"
@@ -164,11 +164,11 @@ def remap_bitmap_strikes(otf_path: Path, otb_path: Path) -> TTFont:
 
     for record in otf["name"].names:
         if record.nameID in (1, 4, 16):
-            record.string = "Tessera Unifont"
+            record.string = "Aotium Unifont"
         elif record.nameID in (2, 17):
             record.string = "Regular"
         elif record.nameID == 6:
-            record.string = "TesseraUnifont-Regular"
+            record.string = "AotiumUnifont-Regular"
     return otf
 
 

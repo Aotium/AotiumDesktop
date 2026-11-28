@@ -8,7 +8,7 @@ tokens/foundation/{color,dimension,number,duration}.tokens.json
 tokens/semantic/{color/*,number}.tokens.json
         ↓  Terrazzo resolver（别名解析）
         ↓  build.mjs
-crates/tessera-gui/src/design_tokens.rs + preview/tokens.css
+crates/aotium-gui/src/design_tokens.rs + preview/tokens.css
 ```
 
 ## 修改入口
@@ -22,7 +22,7 @@ crates/tessera-gui/src/design_tokens.rs + preview/tokens.css
 | 字号与行高 | `generation/recipes/typography.json` |
 | 时长 | `generation/recipes/duration.json` |
 | 透明度 | `generation/recipes/opacity.json` |
-| 主题组合方式 | `tokens/tessera.resolver.json` |
+| 主题组合方式 | `tokens/aotium.resolver.json` |
 | Rust / CSS 序列化 | `scripts/lib/token-lib.mjs` |
 
 `tokens/foundation/{color,dimension,number,duration}.tokens.json`、`tokens/semantic/color/*.tokens.json` 与 `tokens/semantic/number.tokens.json` 由 `generate` 整体写入，调整从 recipe、策略或生成器入手。
@@ -43,7 +43,7 @@ npm run check:usage       # 字面量与属性兼容
 
 ## 所有权
 
-颜色文件整体由生成器拥有，`primitive` 与语义组带 `$extensions["com.tessera.generation"]`，记录来源与模式。生成以整文件为单位，无需叶级清理。将生成 token 复制到其他文件时，同时移除该标记，使其成为手工 token。
+颜色文件整体由生成器拥有，`primitive` 与语义组带 `$extensions["com.aotium.generation"]`，记录来源与模式。生成以整文件为单位，无需叶级清理。将生成 token 复制到其他文件时，同时移除该标记，使其成为手工 token。
 
 ## 新增颜色角色
 

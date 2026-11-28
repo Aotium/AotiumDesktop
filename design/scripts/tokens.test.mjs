@@ -55,7 +55,7 @@ test('invalid tokens, references and unsupported GPUI units fail the build', asy
 // Terrazzo's lint accepts a numeric $description; the official schema must not.
 test('the vendored DTCG schema rejects non-standard documents Terrazzo parses', async () => {
   assert.deepEqual(await validateDocument('format', await read('../tokens/foundation/color.tokens.json')), []);
-  const resolver = await read('../tokens/tessera.resolver.json');
+  const resolver = await read('../tokens/aotium.resolver.json');
   assert.deepEqual(await validateDocument('resolver', resolver), []);
   const nonStandard = { space: { sample: { $type: 'dimension', $value: { value: 8, unit: 'px' }, $description: 123 } } };
   await buildArtifacts(nonStandard);

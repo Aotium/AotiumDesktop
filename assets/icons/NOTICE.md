@@ -1,7 +1,7 @@
 # Vendored icons
 
 The launcher draws a handful of pixelarticons glyphs. Only those files are
-compiled in (`include_bytes!` in `crates/tessera-gui/src/icons.rs`), so the
+compiled in (`include_bytes!` in `crates/aotium-gui/src/icons.rs`), so the
 binary carries exactly the artwork it shows — no icon font, no runtime asset
 lookup, no `assets/` tree at startup.
 

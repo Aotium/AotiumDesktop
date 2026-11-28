@@ -15,7 +15,7 @@ import { generateOpacity } from '../generation/src/generators/opacity.mjs';
 const design = fileURLToPath(new URL('../', import.meta.url));
 const check = process.argv.includes('--check');
 const schema = 'https://designtokens.org/schemas/2025.10/format.json';
-const marker = sources => ({ 'com.tessera.generation': { source: sources.map(source => `generation/recipes/${source}.json`) } });
+const marker = sources => ({ 'com.aotium.generation': { source: sources.map(source => `generation/recipes/${source}.json`) } });
 
 const color = generateDesign({ recipe: await loadRecipe(), config: await loadConfig() });
 const recipes = await loadScaleRecipes();

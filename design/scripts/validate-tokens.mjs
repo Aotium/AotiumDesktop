@@ -56,7 +56,7 @@ async function projectDocuments() {
     .filter(file => file.endsWith('.tokens.json'))
     .map(file => relative(root, file).replaceAll('\\', '/'))
     .sort();
-  return { format: tokens, resolver: ['design/tokens/tessera.resolver.json'] };
+  return { format: tokens, resolver: ['design/tokens/aotium.resolver.json'] };
 }
 
 async function main() {

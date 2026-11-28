@@ -122,4 +122,4 @@ aria2c -i versions/<id>/<id>.txt \
 
 ## 许可
 
-MIT，与上游一致。本副本被 vendored 进 Tessera，本地改动见 `VENDORED.md`。
+MIT，与上游一致。本副本被 vendored 进 Aotium，本地改动见 `VENDORED.md`。

@@ -107,7 +107,7 @@ export function generateDesign({ recipe, config }) {
     themes[mode] = values;
   }
 
-  const markers = () => ({ 'com.tessera.generation': { source: 'generation/recipes/color.json' } });
+  const markers = () => ({ 'com.aotium.generation': { source: 'generation/recipes/color.json' } });
   const seed = name => recipe.colors.find(color => color.name === name);
   const color = {};
   for (const [name, stepsUsed] of used) {
@@ -136,7 +136,7 @@ export function generateDesign({ recipe, config }) {
     documents[mode] = {
       $schema: 'https://designtokens.org/schemas/2025.10/format.json',
       $description: `Generated ${mode} semantic roles. Edit generation/recipes/color.json or generation/config.json, then run npm run generate.`,
-      $extensions: { 'com.tessera.generation': { mode, source: 'generation/recipes/color.json' } },
+      $extensions: { 'com.aotium.generation': { mode, source: 'generation/recipes/color.json' } },
       background: group('Surface roles.', [
         ['background.canvas', { $value: ref(values.bg) }],
         ['background.surface', { $value: ref(values.panel) }],

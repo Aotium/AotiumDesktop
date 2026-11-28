@@ -5,15 +5,15 @@
     "family": {
       "$type": "fontFamily",
       "$value": [
-        "Tessera Pixel 8",
-        "Tessera Unifont"
+        "Aotium Pixel 8",
+        "Aotium Unifont"
       ]
     },
     "mono": {
       "$type": "fontFamily",
       "$value": [
-        "Tessera Pixel 8",
-        "Tessera Unifont"
+        "Aotium Pixel 8",
+        "Aotium Unifont"
       ]
     }
   }

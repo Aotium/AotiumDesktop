@@ -1,0 +1,38 @@
+//! aotium's core: every piece of logic that is not tied to a window.
+//!
+//! Discovery, launch-argument assembly, downloads, Java runtimes, accounts,
+//! tokens and cleanup live here. The desktop front-end (`aotium-gui`) is the
+//! only consumer.
+
+pub mod accounts;
+pub mod aot;
+pub mod app;
+pub mod app_ids;
+pub mod aria2;
+pub mod audio;
+pub mod cleanup;
+pub mod discover;
+pub mod error;
+pub mod fabric_api;
+pub mod fastmenu;
+pub mod fastutil;
+pub mod fsutil;
+pub mod http;
+pub mod install;
+pub mod instance;
+mod jar;
+pub mod java;
+pub mod launch;
+pub mod logfile;
+pub mod login;
+pub mod modrinth;
+pub mod music;
+pub mod patch;
+pub mod paths;
+pub mod profile;
+pub mod repair;
+pub mod session;
+pub mod settings;
+pub mod task;
+pub mod version;
+pub mod version_tree;

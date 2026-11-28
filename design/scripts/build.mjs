@@ -5,7 +5,7 @@ import { parseTokens, renderTokens } from './lib/token-lib.mjs';
 
 const rootURL = new URL('../../', import.meta.url);
 const root = fileURLToPath(rootURL);
-const resolverURL = new URL('design/tokens/tessera.resolver.json', rootURL);
+const resolverURL = new URL('design/tokens/aotium.resolver.json', rootURL);
 const descriptor = JSON.parse(await readFile(resolverURL, 'utf8'));
 // Read the committed sources; the check chain runs generate --check before this.
 const { resolver } = await parseTokens({ filename: resolverURL, src: descriptor });
@@ -85,7 +85,7 @@ const css = common.css + '\n'
 
 const outputs = new Map([
   ['preview/tokens.css', css],
-  ['crates/tessera-gui/src/design_tokens.rs', rust.join('\n')],
+  ['crates/aotium-gui/src/design_tokens.rs', rust.join('\n')],
 ]);
 const check = process.argv.includes('--check');
 for (const [path, content] of outputs) {

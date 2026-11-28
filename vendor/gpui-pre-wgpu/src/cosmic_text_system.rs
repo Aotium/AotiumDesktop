@@ -497,7 +497,7 @@ impl CosmicTextSystemState {
         // Only alpha masks are composited. A colour glyph (emoji) is copied
         // verbatim, and a translucent shadow under one reads as a smudge; LCD
         // subpixel masks carry colour in separate channels that a single-shadow
-        // tile cannot represent. Tessera renders text as grayscale, so the
+        // tile cannot represent. Aotium renders text as grayscale, so the
         // second case never arises here.
         if !matches!(content, swash::scale::image::Content::Mask) {
             return DevicePixels(0);
@@ -1314,7 +1314,7 @@ fn check_is_known_emoji_font(postscript_name: &str) -> bool {
 /// tall, so a bitmap glyph's copy lands one eighth of an em away. Its Unifont
 /// grid is sixteen units tall and `GlyphInfo::getShadowOffset` returns half a
 /// unit there, which is a sixteenth of an em: half the distance, because the
-/// glyph itself is drawn at half size. Tessera ships exactly those two cases —
+/// glyph itself is drawn at half size. Aotium ships exactly those two cases —
 /// the 8 px Pixel face and the 16 px Unifont grid.
 fn shadow_em(family: &str) -> f32 {
     if family.contains("Unifont") {

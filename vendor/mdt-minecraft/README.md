@@ -132,5 +132,5 @@ and `Io`.
 
 ## License
 
-MIT, same as upstream. This copy is vendored into Tessera; see `VENDORED.md` for
+MIT, same as upstream. This copy is vendored into Aotium; see `VENDORED.md` for
 the local changes.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the embedded Tessera Pixel 8 asset.
+"""Build the embedded Aotium Pixel 8 asset.
 
 Pixel Operator 8 is a CC0 pixel typeface designed on an 8 px grid. Minecraft's
 own Latin face has a property no ordinary TTF has: a glyph's advance is exactly
@@ -10,7 +10,7 @@ is embedded:
     advance = round(ink width in px) + 1 px      (space: 4 px)
     left side bearing = 0                        (outline moved to xMin = 0)
 
-It also drops the extra line gap and renames the family to ``Tessera Pixel 8``,
+It also drops the extra line gap and renames the family to ``Aotium Pixel 8``,
 so the host's copy of Pixel Operator can never be selected by accident.
 
 Requirements:
@@ -39,13 +39,13 @@ COMMIT = "496045526d00b66e37ca11762c446b7423145822"
 URL = f"https://raw.githubusercontent.com/bauripalash/ttf-pixeloperator-fork/{COMMIT}/ttf/PixelOperator8.ttf"
 SHA256 = "5cccb9ef6cf18977b6e5721d49a1a6e78dd6a6f1c4f69537470f7dc1dc829ffc"
 
-FAMILY = "Tessera Pixel 8"
+FAMILY = "Aotium Pixel 8"
 DESIGN_PX = 8
 SPACE_ADVANCE = 4
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "target" / "font-src" / "PixelOperator8.ttf"
-OUT = ROOT / "assets" / "fonts" / "tessera-pixel8.ttf.gz"
+OUT = ROOT / "assets" / "fonts" / "aotium-pixel8.ttf.gz"
 
 
 def download(destination: Path) -> None:

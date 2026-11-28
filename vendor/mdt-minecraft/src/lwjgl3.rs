@@ -1,7 +1,7 @@
 //! Swap LWJGL 2 for LWJGL 3 while installing 1.8.9.
 //!
 //! The 1.8.9 manifest lists `org.lwjgl.lwjgl:{lwjgl,lwjgl_util,lwjgl-platform}:2.9.4`.
-//! Tessera runs 1.8.9 on LWJGL 3.4.3 (a shim in the launcher supplies the LWJGL 2
+//! Aotium runs 1.8.9 on LWJGL 3.4.3 (a shim in the launcher supplies the LWJGL 2
 //! API), so the LWJGL 2 artifacts are useless: they are not downloaded at all.
 //! Instead the four 3.4.3 modules and the natives for this machine are fetched
 //! into `libraries/` in Maven layout and merged into the profile, which also gets

@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/tessera-core", "crates/tessera-gui"]
-default-members = ["crates/tessera-gui"]
+members = ["crates/aotium-core", "crates/aotium-gui"]
+default-members = ["crates/aotium-gui"]
 exclude = ["vendor"]
 resolver = "2"
 

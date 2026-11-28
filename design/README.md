@@ -1,4 +1,4 @@
-# Tessera 设计系统
+# Aotium 设计系统
 
 界面颜色由基础配色与生成规则统一派生。浅色与深色共用一套语义角色名，组件引用角色，不持有色值。
 
@@ -22,7 +22,7 @@ design/
 ├── schemas/
 │   └── dtcg/2025.10/        # 官方 DTCG schema、manifest、NOTICE
 ├── tokens/
-│   ├── tessera.resolver.json
+│   ├── aotium.resolver.json
 │   ├── foundation/
 │   │   ├── color.tokens.json      # 生成的关键色与色阶步进
 │   │   ├── dimension.tokens.json
@@ -85,6 +85,6 @@ npm run preview           # 构建后启动浏览器预览
 
 1. 推送分支到自己的 GitHub 仓库或 fork。
 2. Actions → **CI** → **Run workflow**。
-3. 下载 `Tessera-Windows-x64` artifact，解压运行 `tessera.exe`。
+3. 下载 `Aotium-Windows-x64` artifact，解压运行 `aotium.exe`。
 
 CI 由 `workflow_dispatch` 手动触发；Windows job 在 GitHub 的 runner 上完成 Rust 编译，本地不需要安装 Rust。

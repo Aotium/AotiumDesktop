@@ -5,8 +5,8 @@ const files = new Map([
   ['/theme.js', ['theme.js', 'text/javascript']],
   ['/app.js', ['app.js', 'text/javascript']], ['/styles.css', ['styles.css', 'text/css']], ['/tokens.css', ['tokens.css', 'text/css']],
 ]);
-const port = Number(process.env.TESSERA_PREVIEW_PORT ?? 4173);
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid TESSERA_PREVIEW_PORT');
+const port = Number(process.env.AOTIUM_PREVIEW_PORT ?? 4173);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid AOTIUM_PREVIEW_PORT');
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
@@ -17,5 +17,5 @@ const server = createServer(async (req, res) => {
     res.end(req.method === 'HEAD' ? undefined : data);
   } catch (error) { console.error(error.message); res.writeHead(500); res.end('Preview file unavailable'); }
 });
-server.on('error', error => { console.error(error.code === 'EADDRINUSE' ? `Port ${port} is busy. Set TESSERA_PREVIEW_PORT to another port.` : error.message); process.exitCode = 1; });
-server.listen(port, '127.0.0.1', () => console.log(`Tessera UI preview: http://127.0.0.1:${port}\nSample data only. No Rust or game services. Ctrl+C to stop.`));
+server.on('error', error => { console.error(error.code === 'EADDRINUSE' ? `Port ${port} is busy. Set AOTIUM_PREVIEW_PORT to another port.` : error.message); process.exitCode = 1; });
+server.listen(port, '127.0.0.1', () => console.log(`Aotium UI preview: http://127.0.0.1:${port}\nSample data only. No Rust or game services. Ctrl+C to stop.`));

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://tessera.invalid/schemas/color-recipe.json",
+  "$id": "https://aotium.invalid/schemas/color-recipe.json",
   "title": "Color scale recipe",
   "type": "object",
   "additionalProperties": false,

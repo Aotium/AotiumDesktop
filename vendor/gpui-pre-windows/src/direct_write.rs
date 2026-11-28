@@ -332,7 +332,7 @@ impl DirectWriteState {
             // to the mapping (or the base collection when none is given), so
             // search both and remember where each family was found. Looking in
             // the system collection alone made an embedded fallback such as
-            // Tessera Unifont invisible and sent CJK text to Microsoft YaHei.
+            // Aotium Unifont invisible and sent CJK text to Microsoft YaHei.
             let font_sets = [
                 primary_collection.GetFontSet()?,
                 system_font_collection.GetFontSet()?,

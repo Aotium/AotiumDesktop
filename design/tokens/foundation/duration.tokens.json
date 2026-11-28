@@ -2,7 +2,7 @@
   "$schema": "https://designtokens.org/schemas/2025.10/format.json",
   "$description": "Generated durations. Edit generation/recipes/duration.json, then run npm run generate.",
   "$extensions": {
-    "com.tessera.generation": {
+    "com.aotium.generation": {
       "source": [
         "generation/recipes/duration.json"
       ]

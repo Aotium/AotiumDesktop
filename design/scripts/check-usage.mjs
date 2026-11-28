@@ -92,7 +92,7 @@ async function walk(directory) {
 }
 
 async function loadRoles() {
-  const resolverURL = new URL('design/tokens/tessera.resolver.json', new URL('../../', import.meta.url));
+  const resolverURL = new URL('design/tokens/aotium.resolver.json', new URL('../../', import.meta.url));
   const descriptor = JSON.parse(await readFile(resolverURL, 'utf8'));
   const { resolver } = await parseTokens({ filename: resolverURL, src: descriptor });
   return Object.fromEntries(Object.keys(descriptor.modifiers.colorScheme.contexts).map(mode => [mode, resolver.apply({ colorScheme: mode })]));
@@ -180,10 +180,10 @@ async function main() {
     return;
   }
 
-  const generated = await readFile(resolve(root, 'crates/tessera-gui/src/design_tokens.rs'), 'utf8');
+  const generated = await readFile(resolve(root, 'crates/aotium-gui/src/design_tokens.rs'), 'utf8');
   const fields = paletteFields(generated);
   const usedFields = new Set();
-  const rustFiles = (await walk(resolve(root, 'crates/tessera-gui/src')))
+  const rustFiles = (await walk(resolve(root, 'crates/aotium-gui/src')))
     .filter(file => file.endsWith('.rs') && !file.endsWith('design_tokens.rs'));
   for (const file of rustFiles) {
     const source = await readFile(file, 'utf8');

@@ -2,7 +2,7 @@
   "$schema": "https://designtokens.org/schemas/2025.10/format.json",
   "$description": "Generated numbers. Edit generation/recipes/{typography,opacity}.json, then run npm run generate.",
   "$extensions": {
-    "com.tessera.generation": {
+    "com.aotium.generation": {
       "source": [
         "generation/recipes/typography.json",
         "generation/recipes/opacity.json"

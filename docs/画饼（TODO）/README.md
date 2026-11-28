@@ -56,7 +56,7 @@
   局域网服务：配对、任务、进度、产物传输
 
 手机（运行端）
-  Tessera Mobile
+  Aotium Mobile
     请求烘焙 / 接收产物
     校验 manifest
     本机 AOT 训练
@@ -70,7 +70,7 @@
 - **手机做本机的事**：AOT 训练、启动、游玩。
 - **连接方式不是 KDE Connect**：不引入 KDE Connect 依赖，也不要求用户安装它。
   - 需要一个轻量的局域网配对与传输层。
-  - 手机端由 Tessera Mobile 承担，不另起一个“连接器 App”。
+  - 手机端由 Aotium Mobile 承担，不另起一个“连接器 App”。
 
 ---
 

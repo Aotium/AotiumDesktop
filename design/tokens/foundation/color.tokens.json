@@ -3,7 +3,7 @@
   "$description": "Generated OKHSL color scales. Edit generation/recipes/color.json or generation/config.json, then run npm run generate.",
   "primitive": {
     "$extensions": {
-      "com.tessera.generation": {
+      "com.aotium.generation": {
         "source": "generation/recipes/color.json"
       }
     },

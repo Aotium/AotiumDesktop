@@ -85,7 +85,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Build release binary
-        run: cargo build --release --locked -p tessera-gui
+        run: cargo build --release --locked -p aotium-gui
 
       - name: Save Rust build artifacts
         # Rolling keys add a new entry per run, so only the default branch may
@@ -98,13 +98,13 @@ jobs:
 
       - name: Pack the executable with UPX
         shell: pwsh
-        run: ./scripts/pack-upx.ps1 target/release/tessera.exe
+        run: ./scripts/pack-upx.ps1 target/release/aotium.exe
 
       - name: Upload Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Tessera-Windows-x64
-          path: target/release/tessera.exe
+          name: Aotium-Windows-x64
+          path: target/release/aotium.exe
           retention-days: 14
           if-no-files-found: error
 
@@ -167,7 +167,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Build release binary
-        run: cargo build --release --locked -p tessera-gui
+        run: cargo build --release --locked -p aotium-gui
 
       - name: Save Rust build artifacts
         if: github.ref == 'refs/heads/main'
@@ -182,24 +182,24 @@ jobs:
         # binary that refuses to start on the oldest supported distribution.
         run: |
           set -euo pipefail
-          floor="$(objdump -T target/release/tessera | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+          floor="$(objdump -T target/release/aotium | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
           echo "highest glibc symbol version: $floor"
           newest="$(printf '%s\n' "$floor" "GLIBC_2.35" | sort -V | tail -1)"
           if [ "$newest" != "GLIBC_2.35" ]; then
-            echo "::error::target/release/tessera needs $floor, above the GLIBC_2.35 baseline"
+            echo "::error::target/release/aotium needs $floor, above the GLIBC_2.35 baseline"
             exit 1
           fi
 
       - name: Pack the executable with UPX
         # Must stay after the baseline check: packing drops the section headers
         # that objdump reads the symbol versions from.
-        run: ./scripts/pack-upx.sh target/release/tessera
+        run: ./scripts/pack-upx.sh target/release/aotium
 
       - name: Upload Linux build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Tessera-Linux-x64
-          path: target/release/tessera
+          name: Aotium-Linux-x64
+          path: target/release/aotium
           retention-days: 14
           if-no-files-found: error
 
@@ -237,7 +237,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
       - name: Test core
-        run: cargo test -p tessera-core --locked
+        run: cargo test -p aotium-core --locked
 
       - name: Save Rust build artifacts
         if: github.ref == 'refs/heads/main'
