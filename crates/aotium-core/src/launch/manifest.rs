@@ -295,30 +295,36 @@ pub(super) fn rules_allow(rules: &Option<Vec<Rule>>, features: &HashMap<&str, bo
 }
 
 /// A game/jvm argument entry: a string, or `{rules, value}`.
+///
+/// `value` may itself be an array: Mojang groups arguments that belong together
+/// (`["--width", "${resolution_width}", "--height", "${resolution_height}"]`)
+/// but the JVM and the game still expect one argv entry per element. Joining
+/// them with spaces hands the game a single unknown argument, which it drops as
+/// a whole ("Completely ignored arguments: [--width 854 --height 480]").
 pub(super) fn resolve_argument(
     raw: &serde_json::Value,
     features: &HashMap<&str, bool>,
-) -> Option<String> {
+) -> Vec<String> {
     if let Some(text) = raw.as_str() {
-        return Some(text.to_string());
+        return vec![text.to_string()];
     }
-    let object = raw.as_object()?;
+    let Some(object) = raw.as_object() else {
+        return Vec::new();
+    };
     let rules: Option<Vec<Rule>> = object
         .get("rules")
         .and_then(|value| serde_json::from_value(value.clone()).ok());
     if !rules_allow(&rules, features) {
-        return None;
+        return Vec::new();
     }
-    match object.get("value")? {
-        serde_json::Value::String(text) => Some(text.clone()),
-        serde_json::Value::Array(values) => Some(
-            values
-                .iter()
-                .filter_map(|value| value.as_str())
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-        _ => None,
+    match object.get("value") {
+        Some(serde_json::Value::String(text)) => vec![text.clone()],
+        Some(serde_json::Value::Array(values)) => values
+            .iter()
+            .filter_map(|value| value.as_str())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

@@ -345,7 +345,7 @@ pub(super) fn prepare_inner(
 
     let mut args: Vec<String> = Vec::new();
     for raw in &merged.jvm_args {
-        if let Some(value) = resolve_argument(raw, &features) {
+        for value in resolve_argument(raw, &features) {
             let value = substitute(&value, &vars);
             if !is_profile_gc_option(&value) {
                 args.push(value);
@@ -432,7 +432,7 @@ pub(super) fn prepare_inner(
         }
     } else {
         for raw in &merged.game_args {
-            if let Some(value) = resolve_argument(raw, &features) {
+            for value in resolve_argument(raw, &features) {
                 args.push(substitute(&value, &vars));
             }
         }

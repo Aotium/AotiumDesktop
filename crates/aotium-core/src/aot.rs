@@ -810,6 +810,28 @@ const PRELOADER: &[u8] = include_bytes!("../assets/aot-preloader.jar");
 mod tests {
     use super::*;
 
+    /// The preloader is passed with `-javaagent`; without `Premain-Class` the
+    /// VM refuses to start. Assert the committed jar keeps it.
+    #[test]
+    fn the_preloader_jar_declares_its_premain() {
+        use std::io::Read as _;
+
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(PRELOADER)).unwrap();
+        let mut manifest = String::new();
+        archive
+            .by_name("META-INF/MANIFEST.MF")
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
+        assert!(
+            manifest
+                .lines()
+                .any(|line| line.trim() == "Premain-Class: aotium.aot.Preloader"),
+            "manifest: {manifest}"
+        );
+        archive.by_name("aotium/aot/Preloader.class").unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn cancelling_stops_the_whole_process_group_it_was_given() {

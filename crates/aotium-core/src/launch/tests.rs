@@ -1167,6 +1167,49 @@ fn custom_resolution_is_announced_to_the_game() {
 }
 
 #[test]
+fn a_grouped_argument_value_is_flattened_into_separate_argv_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    fixture(tmp.path());
+    // 26.x writes the resolution as one grouped entry. Each element is still a
+    // separate argv entry; joining them makes the game ignore the whole group.
+    write_version(
+        tmp.path(),
+        "26.3",
+        serde_json::json!({
+            "id": "26.3",
+            "inheritsFrom": "1.8.9",
+            "mainClass": "net.minecraft.client.main.Main",
+            "arguments": {
+                "game": [{
+                    "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"]
+                }]
+            }
+        }),
+    );
+    let options = Options {
+        runtimes: Some(managed_runtime(tmp.path(), 28)),
+        width: 1280,
+        height: 720,
+        ..Options::default()
+    };
+    let launch = prepare(tmp.path(), "26.3", &Credentials::offline("Steve"), &options).unwrap();
+    let args = &launch.command.args;
+    assert!(
+        !args.iter().any(|arg| arg.contains("--width 1280")),
+        "no joined entry: {args:?}"
+    );
+    assert_eq!(
+        args.iter().filter(|arg| *arg == "--width").count(),
+        1,
+        "the profile's own resolution is used: {args:?}"
+    );
+    let index = args.iter().position(|arg| arg == "--width").unwrap();
+    assert_eq!(args[index + 1], "1280");
+    assert_eq!(args[index + 2], "--height");
+    assert_eq!(args[index + 3], "720");
+}
+
+#[test]
 fn a_loader_profile_can_borrow_the_parents_jar_and_natives() {
     let tmp = tempfile::tempdir().unwrap();
     let versions = tmp.path().join("versions");

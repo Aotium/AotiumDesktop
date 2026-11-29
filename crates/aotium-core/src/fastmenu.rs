@@ -37,6 +37,29 @@ pub fn ensure(path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// A `-javaagent` jar without a `Premain-Class` aborts the VM before
+    /// `main` ("Failed to find Premain-Class manifest attribute"). The jar is
+    /// built by hand and committed, so check what the JVM requires.
+    #[test]
+    fn the_agent_jar_declares_its_premain() {
+        use std::io::Read as _;
+
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(AGENT)).unwrap();
+        let mut manifest = String::new();
+        archive
+            .by_name("META-INF/MANIFEST.MF")
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
+        assert!(
+            manifest
+                .lines()
+                .any(|line| line.trim() == "Premain-Class: aotium.fastmenu.Agent"),
+            "manifest: {manifest}"
+        );
+        archive.by_name("aotium/fastmenu/Agent.class").unwrap();
+    }
+
     #[test]
     fn the_agent_covers_26_x_but_not_1_x() {
         for version in [
