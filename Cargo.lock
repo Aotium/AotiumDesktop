@@ -210,6 +210,44 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "aotium-core"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "junction",
+ "libc",
+ "md-5",
+ "mdt-minecraft",
+ "minecraft-auth",
+ "qbsdiff",
+ "reqwest",
+ "rodio",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.2",
+ "tar",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "aotium-gui"
+version = "0.1.0"
+dependencies = [
+ "aotium-core",
+ "flate2",
+ "futures",
+ "gpui-kit",
+ "open",
+ "reqwest",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1586,7 +1624,7 @@ dependencies = [
  "cc",
  "memchr",
  "rustc_version",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "vswhom",
  "winreg",
 ]
@@ -3981,7 +4019,7 @@ version = "0.4.3"
 dependencies = [
  "proc-macro2",
  "quote",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -3997,7 +4035,7 @@ dependencies = [
  "sha1",
  "thiserror 2.0.21",
  "tokio",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -4949,7 +4987,7 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
- "sha2 0.11.1",
+ "sha2 0.11.2",
 ]
 
 [[package]]
@@ -5942,7 +5980,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d84e8ba78bd384263e5922f084cbe1b081c3b7e69add59c8fb097b879ba968a"
 dependencies = [
  "globset",
- "sha2 0.11.1",
+ "sha2 0.11.2",
  "walkdir",
 ]
 
@@ -6460,9 +6498,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -7052,44 +7090,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aotium-core"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "hex",
- "junction",
- "libc",
- "md-5",
- "mdt-minecraft",
- "minecraft-auth",
- "qbsdiff",
- "reqwest",
- "rodio",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.11.1",
- "tar",
- "tempfile",
- "tokio",
- "toml 1.2.1+spec-1.1.0",
- "windows-sys 0.61.2",
- "zip",
-]
-
-[[package]]
-name = "aotium-gui"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "futures",
- "gpui-kit",
- "open",
- "reqwest",
- "aotium-core",
-]
-
-[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7290,9 +7290,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.1+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -7349,9 +7349,9 @@ dependencies = [
 
 [[package]]
 name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
+version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow 1.0.5",
 ]
@@ -9328,9 +9328,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.7.3"
+version = "9.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e50f7b2212e4635244be3c363b53273d159f2523eb7db3096c1d2861c1b603"
+checksum = "2d8dbe089cf6b0448b78f5fc50139ab5aaa40d08ac07cdc1baf2c13add35fcce"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
