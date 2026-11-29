@@ -52,8 +52,8 @@
 | 26.3 原版，无 cache | 11,383 | 9.10 / 10.31 s | — |
 | 26.3 原版，缓存菜单实际加载的类 | — | **4.23 / 4.34 / 4.33 s** | 169 MB |
 | 26.3 原版，训练期 preload 整个 classpath | 48,458 | 4.59 / 4.59 s | 458 MB |
-| Sodium+Lithium+ModMenu+API（54 mods），无 cache | 48,821 | 15.0 / 17.2 s | — |
-| 同上，有 cache | — | **建不出来**（见 5.1） | — |
+| Sodium+Lithium+ModMenu+API（54 mods），无 cache | 48,821 | 15.57 / 15.77 s | — |
+| 同上，有 cache | — | **8.29 / 8.57 / 9.20 s** | 220 MB |
 
 另外两个 measure（类加载段，单独隔离测）：
 
@@ -106,8 +106,12 @@ setLauncher → provider.locateGame → setGameProvider → initialize
 ### 3.3 AOT
 
 - `-XX:AOTCacheOutput` 让训练与装配在同一个进程里完成，绕开 classpath 匹配问题（见 4.4）；
-- 能建出 cache 的组合：0 mod（169/458 MB）、Lithium（169 MB）、Fabric API（177 MB）、Mod Menu + API（184 MB）；
-- 0 mod 的真实启动收益：**9.1–10.3 s → 4.2–4.3 s**。
+- 能建出 cache 的组合：0 mod（169/458 MB）、Lithium（169 MB）、Fabric API（177 MB）、
+  Mod Menu + API（184 MB）、**Sodium + API（218 MB）**、**Sodium+Lithium+ModMenu+API（220 MB）**；
+- 真实启动收益：0 mod **9.1–10.3 s → 4.2–4.3 s**；54 mods（含 Sodium）**15.6–15.8 s → 8.3–9.2 s**；
+- 54 mods 那组的 cache 里，28,403 次类加载来自 `shared objects file`。
+
+**装配 JVM 必须带 `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects`**，否则含 Sodium 的包装不出来（见 5.1）。
 
 ### 3.4 重映射（1.14–1.21.x）
 
@@ -208,7 +212,7 @@ Sodium 的 `ServiceLoader` 找不到 `PlatformRuntimeInformation` 就 NPE。**mo
 
 ## 5. 仍未解决 / 未探索
 
-### 5.1 Sodium 阻塞 AOT 装配【阻塞，未探索出路】
+### 5.1 Sodium 曾经阻塞 AOT 装配【已解决，原因值得记住】
 
 | 组合 | 训练+装配 |
 |---|---|
@@ -225,9 +229,20 @@ Sodium 的 `ServiceLoader` 找不到 `PlatformRuntimeInformation` 就 NPE。**mo
 `ReferencedKeySet` 在 java.base 里唯一的用户是 `sun.util.locale.BaseLocale.CACHE`——Sodium 把 locale 缓存
 撑到约 2.4 万条（262,160 B 的 CHM 节点数组），超过 heap writer 愿意搬迁的规模，直接判死。
 
-已试无效：`-XX:-AOTCacheParallelRelocation`；训练 JVM 里每 500 ms 清空该缓存（装配子进程仍从配置重建对象图）。
-**未探索**：定位 Sodium 里制造 locale 的调用点（`Locale.forLanguageTag` / `toLowerCase(Locale)` 之类）并上报；
-换掉 `BaseLocale` 的缓存实现（需要改 JDK）；或接受“有 Sodium 的包跳过 AOT”。
+真正的门槛在 JDK 侧：`AOTMappedHeapWriter::is_too_large_to_archive()` 拒绝任何
+**字节数 > `MIN_GC_REGION_ALIGNMENT`（256 KiB）** 的对象。那张 CHM 节点数组是 262,160 B——
+只超了 16 字节。它位于子图深处（深度 > 1），而 `aotHeap.cpp` 只允许“深度 == 1 的根”被静默跳过，
+深处遇到不可归档对象就是 `unrecoverable_writing_error`。
+
+**解决办法**：装配 JVM 加 `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects`。
+该开关让 `is_too_large_to_archive()` 无条件返回 false（改用流式写入），于是这个对象能正常归档。
+
+结果：Sodium + API → 218 MB cache；Sodium+Lithium+ModMenu+API → 220 MB cache，
+**15.6–15.8 s → 8.3–9.2 s（−45%）**，28,403 次类加载来自 `shared objects file`。
+
+之前试过的 `-XX:-AOTCacheParallelRelocation`、训练期循环清空 `BaseLocale.CACHE` 都无效
+（后者其实一直没生效：`LazyConstantImpl` 需要 `--add-opens java.base/jdk.internal.lang=ALL-UNNAMED`，
+日志里能看到 `clear cache failed`）。
 
 ### 5.2 ModernFix 的 mixin 插件运行时状态【未解决】
 
@@ -284,7 +299,8 @@ Sodium 的 `ServiceLoader` 找不到 `PlatformRuntimeInformation` 就 NPE。**mo
 
 ### P1：AOT 与运行时
 
-- [ ] **Sodium × AOT**（5.1）：定位 locale 调用点 / 评估改 JDK / 决定是否“有 Sodium 就跳过 AOT”。
+- [x] **Sodium × AOT**（5.1）：装配 JVM 加 `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects` 即可，
+      54 mods 的包 15.6 s → 8.3 s。要把这个开关固化进训练流程，并在 manifest 里记下来。
 - [ ] **ModernFix 类 mod**（5.2）：“Mixin 记账”方案或进拒绝清单。
 - [ ] **preload 策略**：全量 preload（458 MB，菜单慢 0.3 s）vs 精确 preload（169 MB）；
       可以考虑 `-XX:AOTCodePreloadStart/Stop` 把“到菜单”和“进世界”分开优化。

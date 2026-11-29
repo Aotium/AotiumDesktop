@@ -13,6 +13,11 @@
 #
 # 追加参数会原样传给 Minecraft。训练 cache 时加：
 #   -XX:AOTCacheOutput=xxx.aot -Daotium.exitAfter=40 [-Daotium.preload=1]
+#
+# 如果包里含 Sodium，装配 JVM 还必须是：
+#   -XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects
+# 因为 Sodium 会把 sun.util.locale.BaseLocale 的缓存撑到 262,160 B 的 CHM 节点数组，
+# 而 AOTMappedHeapWriter 默认拒绝任何 > 256 KiB 的对象（见 docs/画饼（TODO）5.1）。
 set -eu
 
 : "${JAVA:?}" "${LOADER:?}" "${LIBS:?}" "${NATIVES:?}" "${GAME:?}" "${BAKED:?}" "${MODS:?}" "${GD:?}" "${AD:?}" "${AI:?}"
