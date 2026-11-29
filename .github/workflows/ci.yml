@@ -2,8 +2,18 @@ name: CI
 
 on:
   pull_request:
+    # Docs and demo snippets are not part of any build target; without this a
+    # README-only PR burns the full Windows + Linux + core-test matrix.
+    paths-ignore:
+      - 'docs/**'
+      - 'demo/**'
+      - '**.md'
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'demo/**'
+      - '**.md'
   workflow_dispatch:
 
 permissions:
