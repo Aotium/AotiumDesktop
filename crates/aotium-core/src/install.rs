@@ -421,14 +421,17 @@ fn spawn_install_with(
             let client_entry = PathBuf::from("versions")
                 .join(&fetch.id)
                 .join(format!("{}.jar", fetch.id));
+            // Whether this run actually replaces the client jar. The patch and
+            // the remap both rewrite it, so both only run when it is fresh: an
+            // already-remapped jar must not be remapped a second time.
+            let client_replaced = fetch.entries.iter().any(|entry| entry.path == client_entry);
             let patch = patch.filter(|_| {
-                let refreshed = fetch.entries.iter().any(|entry| entry.path == client_entry);
-                if !refreshed {
+                if !client_replaced {
                     let _ = sender.send(InstallEvent::Log(
                         "1.8.9 补丁：客户端 jar 已打过补丁，跳过".to_string(),
                     ));
                 }
-                refreshed
+                client_replaced
             });
 
             // The patch lives under `data/缓存`, not the game tree, so its aria2
@@ -539,6 +542,15 @@ fn spawn_install_with(
                 )));
             }
 
+            // Rewrite every class name in the client jar. This runs after the
+            // 1.8.9 patch (the patch checks its base against the raw download)
+            // and before the hashes are recorded, so the repair state describes
+            // what is actually on disk. A failure here fails the install: there
+            // is no unmapped profile to fall back to.
+            if client_replaced {
+                remap_client(&client, &deps, &list_dir, &version, &plan, &sender).await?;
+            }
+
             // The aria2 list only says what to fetch; natives jars also have to
             // be unpacked, or a pre-1.19 launch looks for a `<id>-natives`
             // directory nothing created.
@@ -588,6 +600,96 @@ fn spawn_install_with(
             Ok(())
         })
     })
+}
+
+/// Rewrite the freshly installed client jar into readable class names.
+///
+/// The mappings are resolved by version: Mojang's ProGuard file from the version
+/// JSON (1.14.4+), or Feather's Tiny v2 file for the older, MCP-era releases. A
+/// version whose JSON has no mappings and is not that old is already
+/// unobfuscated, and there is nothing to do.
+///
+/// Every failure is returned: the install reports the version as failed rather
+/// than leaving an unmapped instance behind.
+async fn remap_client(
+    client: &MdtClient,
+    deps: &std::path::Path,
+    cache: &std::path::Path,
+    version: &str,
+    plan: &mdt::plan::DownloadPlan,
+    sender: &Sender<InstallEvent>,
+) -> Result<()> {
+    let jar = client
+        .root_dir()
+        .join("versions")
+        .join(&plan.id)
+        .join(format!("{}.jar", plan.id));
+    if !jar.is_file() {
+        return Err(Error::missing(format!(
+            "重映射：找不到客户端 jar {}",
+            jar.display()
+        )));
+    }
+
+    let (_, json) =
+        mdt::manifest::fetch_version_json(client.downloader(), client.mirror(), version)
+            .await
+            .map_err(|error| {
+                Error::network(format!("重映射：无法读取 {version} 的版本清单：{error}"))
+            })?;
+    let http = crate::http::async_client()?;
+    let Some(mappings) =
+        crate::mappings::resolve(version, Some(&json), cache, client.mirror(), &http).await?
+    else {
+        let _ = sender.send(InstallEvent::Log(format!(
+            "重映射：{version} 的核心文件没有混淆，跳过"
+        )));
+        return Ok(());
+    };
+
+    let (java, _) = crate::launch::find_java(&deps.join(crate::paths::JAVA))?;
+    let tool = crate::tinyremapper::installed(deps)
+        .ok_or_else(|| Error::missing("还没安装 TinyRemapper，请先在依赖页安装它".to_string()))?;
+    // The library jars let the remapper see which methods override something it
+    // does not have mappings for (`toString`, `equals`, interface defaults).
+    let libraries = client.root_dir().join("libraries");
+    let classpath: Vec<PathBuf> = plan
+        .entries
+        .iter()
+        .map(|entry| client.root_dir().join(&entry.path))
+        .filter(|path| {
+            path.starts_with(&libraries)
+                && path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
+        })
+        .collect();
+
+    let _ = sender.send(InstallEvent::Log(format!(
+        "重映射：{}（{} 个库）…",
+        mappings.label,
+        classpath.len()
+    )));
+    let request = crate::remap::Request {
+        java,
+        tool,
+        input: jar,
+        mappings: mappings.path,
+        from: mappings.from.to_string(),
+        to: mappings.to.to_string(),
+        classpath,
+    };
+    let log = sender.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::remap::run(&request, |line| {
+            let _ = log.send(InstallEvent::Log(line));
+        })
+    })
+    .await
+    .map_err(|error| Error::internal(format!("重映射线程异常结束：{error}")))??;
+    let _ = sender.send(InstallEvent::Log("重映射：完成".to_string()));
+    Ok(())
 }
 
 /// A jar that an install forces into `mods/`.
