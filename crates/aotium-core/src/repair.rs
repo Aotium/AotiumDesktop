@@ -68,11 +68,6 @@ impl IntegrityState {
         self.mapping = namespace.unwrap_or("none").to_string();
         self.remapped = true;
     }
-
-    /// Whether the client jar needs no namespace at all (unobfuscated build).
-    fn mapping_is_none(&self) -> bool {
-        self.mapping == "none"
-    }
 }
 
 /// What an install did to the client jar's names.
@@ -262,8 +257,7 @@ async fn repair(
     // that wrote the wrong one". An empty mapping predates the bookkeeping, so
     // the jar's own stamp is all there is; `none` means the version ships
     // unobfuscated and no namespace is expected at all.
-    let stamp_wrong =
-        state.remapped && !state.mapping_is_none() && stamp.as_deref() != Some(expected);
+    let stamp_wrong = stamp_is_wrong(state.remapped, &state.mapping, stamp.as_deref(), expected);
 
     // A wrong stamp cannot be fixed in place: the official names are gone from
     // the jar, so remapping it again would match nothing. Put the plan's entry
@@ -615,6 +609,17 @@ pub(crate) fn is_jar(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
 }
 
+/// Whether the client jar has to be fetched again before it can be remapped.
+///
+/// Remapping in place only works on the raw download: once a jar carries a
+/// namespace, the official names it would be matched against are gone. The state
+/// says whether a namespace is expected at all (`none` for an unobfuscated
+/// build); an empty `mapping` is an install from before the bookkeeping, so the
+/// jar's own stamp decides.
+fn stamp_is_wrong(remapped: bool, mapping: &str, stamp: Option<&str>, expected: &str) -> bool {
+    remapped && mapping != "none" && stamp != Some(expected)
+}
+
 /// The key a destination has in the integrity state, independent of platform.
 pub(crate) fn state_key(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
@@ -780,6 +785,33 @@ mod tests {
     }
 
     #[test]
+    fn only_a_jar_with_a_foreign_namespace_is_fetched_again() {
+        // A jar from before the remap step is the raw download: remap in place.
+        assert!(!stamp_is_wrong(false, "", None, "named"));
+        // Recorded as needing no namespace (26.x): never touch it.
+        assert!(!stamp_is_wrong(true, "none", None, "named"));
+        // The expected stamp: nothing to do.
+        assert!(!stamp_is_wrong(true, "named", Some("named"), "named"));
+        assert!(!stamp_is_wrong(
+            true,
+            "intermediary",
+            Some("intermediary"),
+            "intermediary"
+        ));
+        // Old bookkeeping, no stamp: the jar may be half renamed.
+        assert!(stamp_is_wrong(true, "", None, "named"));
+        // A loader profile written by the build that used `named`.
+        assert!(stamp_is_wrong(true, "named", Some("named"), "intermediary"));
+        // A stamp that does not match this profile at all.
+        assert!(stamp_is_wrong(
+            true,
+            "intermediary",
+            Some("intermediary"),
+            "named"
+        ));
+    }
+
+    #[test]
     fn a_state_without_the_remap_flag_reads_as_not_remapped() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(STATE_FILE);
@@ -809,7 +841,7 @@ mod tests {
         record_install_jars(tmp.path(), &plan, Remap::Unobfuscated).unwrap();
         let state = load_state(&state_path).unwrap();
         assert!(state.remapped);
-        assert!(state.mapping_is_none());
+        assert_eq!(state.mapping, "none");
 
         // A reinstall that left the jar alone must not claim anything: start
         // from a state that was never remapped and record without remapping.
