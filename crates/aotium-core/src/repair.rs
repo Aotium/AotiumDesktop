@@ -612,12 +612,22 @@ pub(crate) fn is_jar(path: &Path) -> bool {
 /// Whether the client jar has to be fetched again before it can be remapped.
 ///
 /// Remapping in place only works on the raw download: once a jar carries a
-/// namespace, the official names it would be matched against are gone. The state
-/// says whether a namespace is expected at all (`none` for an unobfuscated
-/// build); an empty `mapping` is an install from before the bookkeeping, so the
-/// jar's own stamp decides.
+/// namespace, the official names it would be matched against are gone.
+///
+/// The recorded `mapping` is what says the jar was produced by a build that knew
+/// what it was doing. An empty value is an install from before that bookkeeping,
+/// and a stamp alone cannot be trusted there: a build whose converter wrote the
+/// descriptors in the wrong namespace still stamped its half-renamed result
+/// `named`. Those jars are fetched again once, and every later repair trusts the
+/// record.
 fn stamp_is_wrong(remapped: bool, mapping: &str, stamp: Option<&str>, expected: &str) -> bool {
-    remapped && mapping != "none" && stamp != Some(expected)
+    if !remapped || mapping == "none" {
+        return false;
+    }
+    if mapping.is_empty() {
+        return true;
+    }
+    stamp != Some(expected)
 }
 
 /// The key a destination has in the integrity state, independent of platform.
@@ -798,8 +808,16 @@ mod tests {
             Some("intermediary"),
             "intermediary"
         ));
-        // Old bookkeeping, no stamp: the jar may be half renamed.
+        // Old bookkeeping: the stamp may belong to a half-renamed jar, so the
+        // namespace it claims is not evidence. Fetch the raw jar once.
         assert!(stamp_is_wrong(true, "", None, "named"));
+        assert!(stamp_is_wrong(true, "", Some("named"), "named"));
+        assert!(stamp_is_wrong(
+            true,
+            "",
+            Some("intermediary"),
+            "intermediary"
+        ));
         // A loader profile written by the build that used `named`.
         assert!(stamp_is_wrong(true, "named", Some("named"), "intermediary"));
         // A stamp that does not match this profile at all.
