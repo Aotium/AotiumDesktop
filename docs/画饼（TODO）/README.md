@@ -7,6 +7,10 @@
 > - 【不可行】是试过并拿到反证，不是猜测；
 > - 【未探索】不是“不行”，只是还没做，不许拿去当结论。
 >
+> **2026-11-30 落实**：`-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects`
+> 已从 demo 脚本固化进产品代码，见 3.3、3.7、5.1。以前它只活在 `demo/launch/run-launch.sh`
+> 的注释里，产品端训练含 Sodium 的包会在装配阶段必挂。
+>
 > **2026-11-30 实测（Fabulously Optimized 26.3 / Fabric 0.20.1）**：
 > 原包可烘焙但运行时被 ModernFix、OptiGUI/Zoomify（Kotlin 服务资源）、
 > ImmediatelyFast、Dynamic FPS 依次挡住。补上嵌套 jar 资源复制后，
@@ -128,6 +132,7 @@ setLauncher → provider.locateGame → setGameProvider → initialize
 - 54 mods 那组的 cache 里，28,403 次类加载来自 `shared objects file`。
 
 **装配 JVM 必须带 `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects`**，否则含 Sodium 的包装不出来（见 5.1）。
+这两个选项已经固化在 `launch/aot_cache.rs` 的 `AOT_JVM_OPTIONS` 里，训练、装配、回放三条命令行共用同一份。
 
 ### 3.4 重映射（1.14–1.21.x）
 
@@ -155,6 +160,7 @@ setLauncher → provider.locateGame → setGameProvider → initialize
 | 去签名 / 去 `Sealed:` / 去 `INDEX.LIST` / 去逐条目 digest / 拒 `Class-Path` / 拒重复条目 | `jar.rs::normalize`，挂在安装、每次启动、`mods/`、修复四处 |
 | 固定 classpath 组装 | `launch/build.rs` |
 | AOT record → create → 装配 → 失败回滚 → 元数据 | `aot.rs` |
+| 三个 AOT 阶段共用的 JVM 选项（训练/装配/回放同源） | `launch/aot_cache.rs::AOT_JVM_OPTIONS` |
 | cache 有效性判定（JVM build + 文件存在） | `launch/aot_cache.rs` |
 | 内容寻址产物格式 + bspatch 差分 | `patch.rs`（Celeritas `.tpatch`） |
 | 安装/下载/校验 | `install.rs`、`aria2.rs` |
@@ -263,6 +269,14 @@ Dynamic FPS 的默认配置也在嵌套 jar 的 `assets/dynamic_fps/data/default
 **解决办法**：装配 JVM 加 `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects`。
 该开关让 `is_too_large_to_archive()` 无条件返回 false（改用流式写入），于是这个对象能正常归档。
 
+【已落实】两个选项现在在产品代码里，不在 demo 脚本里。`launch/aot_cache.rs` 定义
+`AOT_JVM_OPTIONS`，`ensure_aot_jvm_options()` 把它们插到命令行最前面并去重；
+训练线（`aot.rs`，`AOTMode=record`）先拿到，装配线（`AOTMode=create`）由训练命令行派生，
+回放线（`launch/build.rs`，`-XX:AOTCache=`）显式补上。三处必须同时有，理由不是风格：
+配置会记录 flag 状态，训练带、回放不带时 JVM **静默**丢弃缓存，这是这套机制最贵的失败模式。
+装配过滤器显式排除 `-XX:AOTMode=` / `-XX:AOTConfiguration=` / `-XX:AOTCache=`，
+而不是按 `-XX:AOT` 前缀整体切掉——后者会把 `AOTStreamableObjects` 一起切掉。
+
 结果：Sodium + API → 218 MB cache；Sodium+Lithium+ModMenu+API → 220 MB cache，
 **15.6–15.8 s → 8.3–9.2 s（−45%）**，28,403 次类加载来自 `shared objects file`。
 
@@ -368,7 +382,10 @@ Mixin 不启动时 config 一直为 null。它们需要 5.2 的“Mixin 记账�
 ### P1：AOT 与运行时
 
 - [x] **Sodium × AOT**（5.1）：装配 JVM 加 `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects` 即可，
-      54 mods 的包 15.6 s → 8.3 s。要把这个开关固化进训练流程，并在 manifest 里记下来。
+      54 mods 的包 15.6 s → 8.3 s。**已固化**（2026-11-30）：`launch/aot_cache.rs` 的
+      `AOT_JVM_OPTIONS` 是唯一来源，训练、装配、回放三条命令行都从它取。
+- [ ] **把 AOT 选项记进 `.aot.json`**：现在只记 JVM build 与 jar 大小，
+      选项集变了不会让缓存判为过期；`launch/aot_cache.rs` 的读取端也不校验它。
 - [ ] **运行时仍要 Mixin 的 mod**（5.2）：ModernFix、Jasione、OptiGUI/Zoomify 等；
       “Mixin 记账”方案或进拒绝清单。
 - [x] **嵌套 jar 的 `META-INF/services` 与默认配置**（4.5）：demo/bake 已复制并合并，
@@ -420,4 +437,5 @@ Mixin 不启动时 config 一直为 null。它们需要 5.2 的“Mixin 记账�
 
 **烘焙 = 跑一遍真 Fabric Loader、用 agent 抄下 defineClass 的字节、写成固定产物；
 运行时 = 自己的 FabricLauncher 让 app classloader 定义所有类、Mixin 不初始化；
-AOT = 在这两者之上，能建 cache 的组合已经到 4.2 s，Sodium 这一组还卡在 heap 归档。**
+AOT = 在这两者之上，能建 cache 的组合已经到 4.2 s，Sodium 那一组的 heap 归档已经用
+`AOTStreamableObjects` 解开并固化进产品代码。**
