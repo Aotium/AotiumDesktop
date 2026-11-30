@@ -23,6 +23,10 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 
+/// Bumped whenever [`proguard_to_tiny`] changes what it writes; it is part of the
+/// cache file name, so a converter fix does not reuse an old, wrong file.
+const CONVERTER: u32 = 2;
+
 /// The first release Mojang published mappings for (19w36a backfilled 1.14.4).
 const MOJANG_SINCE: (u32, u32, u32) = (1, 14, 4);
 
@@ -157,7 +161,7 @@ async fn mojang(
     mirror: &mdt::Mirror,
     client: &reqwest::Client,
 ) -> Result<Mappings> {
-    let tiny = dir.join(format!("{version}-mojang.tiny"));
+    let tiny = dir.join(format!("{version}-mojang-{CONVERTER}.tiny"));
     if tiny.is_file() {
         return Ok(Mappings {
             path: tiny,
@@ -351,9 +355,17 @@ pub fn feather_artifact(metadata: &str, version: &str) -> Option<String> {
 /// Convert Mojang's ProGuard mapping text into Tiny v2.
 ///
 /// ProGuard writes `readable -> obfuscated`, while Tiny v2 names the column the
-/// jar is in `official`; the two sides are therefore swapped when writing. Field
-/// and method descriptors are rebuilt from the ProGuard type syntax.
+/// jar is in `official`; the two sides are therefore swapped when writing.
+///
+/// Descriptors are rebuilt in the **official** namespace, which is what Tiny v2
+/// requires (they describe the input jar). ProGuard writes member types with
+/// their readable names, so every class type goes through the readable → official
+/// map built from the class lines first. Getting this wrong does not corrupt
+/// anything: TinyRemapper simply fails to match those members (a field of type
+/// `Identifier` has official descriptor `Lamo;`, not
+/// `Lnet/minecraft/resources/Identifier;`) and leaves them obfuscated.
 pub fn proguard_to_tiny(text: &str) -> Result<String> {
+    let classes = class_names(text);
     let mut out = String::from("tiny\t2\t0\tofficial\tnamed\n");
     for (number, line) in text.lines().enumerate() {
         let number = number + 1;
@@ -390,11 +402,11 @@ pub fn proguard_to_tiny(text: &str) -> Result<String> {
             let mut descriptor = String::from("(");
             if !params.is_empty() {
                 for param in params.split(',') {
-                    descriptor.push_str(&descriptor_of(param.trim()));
+                    descriptor.push_str(&descriptor_of(param.trim(), &classes));
                 }
             }
             descriptor.push(')');
-            descriptor.push_str(&descriptor_of(returns.trim()));
+            descriptor.push_str(&descriptor_of(returns.trim(), &classes));
             out.push_str(&format!("\tm\t{descriptor}\t{official}\t{name}\n"));
         } else {
             // `int field` / `com.example.Type[] field`
@@ -403,11 +415,34 @@ pub fn proguard_to_tiny(text: &str) -> Result<String> {
             })?;
             out.push_str(&format!(
                 "\tf\t{}\t{official}\t{name}\n",
-                descriptor_of(kind.trim())
+                descriptor_of(kind.trim(), &classes)
             ));
         }
     }
     Ok(out)
+}
+
+/// Every `readable -> obfuscated` class line, as a readable → official map.
+///
+/// Member descriptors name their types with the readable spelling; Tiny v2 wants
+/// the official one, so this is what the descriptor builders look through.
+fn class_names(text: &str) -> std::collections::BTreeMap<String, String> {
+    let mut classes = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        if line.trim().is_empty()
+            || line.trim_start().starts_with('#')
+            || line.starts_with(char::is_whitespace)
+        {
+            continue;
+        }
+        if let Some((named, official)) = line.rsplit_once(" -> ") {
+            classes.insert(
+                named.trim().to_string(),
+                official.trim().trim_end_matches(':').to_string(),
+            );
+        }
+    }
+    classes
 }
 
 /// `25:26:` (or `1:2:3:4:`) in front of a ProGuard method signature.
@@ -422,10 +457,11 @@ fn strip_line_numbers(text: &str) -> &str {
     }
 }
 
-/// `java.lang.String[]` → `[Ljava/lang/String;`, `int` → `I`.
-fn descriptor_of(kind: &str) -> String {
+/// `java.lang.String[]` → `[Ljava/lang/String;`, `int` → `I`, and a Minecraft
+/// type → the descriptor of the name the obfuscated jar actually uses.
+fn descriptor_of(kind: &str, classes: &std::collections::BTreeMap<String, String>) -> String {
     if let Some(inner) = kind.strip_suffix("[]") {
-        return format!("[{}", descriptor_of(inner));
+        return format!("[{}", descriptor_of(inner, classes));
     }
     match kind {
         "void" => "V".to_string(),
@@ -437,7 +473,12 @@ fn descriptor_of(kind: &str) -> String {
         "long" => "J".to_string(),
         "float" => "F".to_string(),
         "double" => "D".to_string(),
-        other => format!("L{};", slash(other)),
+        // A type the mapping does not mention (JDK, a library) already is its
+        // own name in both namespaces.
+        other => format!(
+            "L{};",
+            slash(classes.get(other).map_or(other, String::as_str))
+        ),
     }
 }
 
@@ -567,14 +608,39 @@ com.mojang.blaze3d.Blaze3D -> cto:
 
     #[test]
     fn proguard_methods_keep_their_descriptors() {
-        let text = "a -> b:\n    1:2:void <init>(int,java.lang.String[]) -> <init>\n    3:4:boolean any(net.minecraft.world.phys.Vec3,long) -> a\n";
+        let text = "a -> b:\n    1:2:void <init>(int,java.lang.String[]) -> <init>\n    3:4:boolean any(long) -> a\n";
         let tiny = proguard_to_tiny(text).unwrap();
         assert!(
             tiny.contains("\tm\t(I[Ljava/lang/String;)V\t<init>\t<init>\n"),
             "{tiny}"
         );
+        assert!(tiny.contains("\tm\t(J)Z\ta\tany\n"), "{tiny}");
+    }
+
+    #[test]
+    fn member_descriptors_name_the_official_type() {
+        // ProGuard writes the readable type; Tiny v2 descriptors describe the
+        // input jar, which has the obfuscated one. A descriptor spelled with the
+        // readable name makes TinyRemapper skip the member silently, which is
+        // how a client jar ends up half renamed.
+        let text = "\
+com.example.Thing -> a:
+com.example.Other -> d:
+    com.example.Other field -> b
+    com.example.Other[] fields -> c
+    1:2:com.example.Thing make(com.example.Other,java.lang.String) -> e
+    3:4:boolean any(java.util.List) -> f
+";
+        let tiny = proguard_to_tiny(text).unwrap();
+        assert!(tiny.contains("\tf\tLd;\tb\tfield\n"), "{tiny}");
+        assert!(tiny.contains("\tf\t[Ld;\tc\tfields\n"), "{tiny}");
         assert!(
-            tiny.contains("\tm\t(Lnet/minecraft/world/phys/Vec3;J)Z\ta\tany\n"),
+            tiny.contains("\tm\t(Ld;Ljava/lang/String;)La;\te\tmake\n"),
+            "{tiny}"
+        );
+        // A type the mapping does not mention keeps its own name.
+        assert!(
+            tiny.contains("\tm\t(Ljava/util/List;)Z\tf\tany\n"),
             "{tiny}"
         );
     }
