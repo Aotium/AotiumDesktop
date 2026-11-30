@@ -35,20 +35,6 @@ impl ModpacksUi {
 }
 
 impl App {
-    /// Open the Modrinth modpack page. No instance has to be selected: the pack
-    /// brings its own Minecraft and Fabric versions.
-    pub fn open_modpacks(&mut self) {
-        if self.screen == Screen::Login {
-            self.close_login();
-        }
-        self.screen = Screen::Modpacks;
-        if self.modpacks.hits.is_empty() && !self.modpacks.searching {
-            self.search_modpacks();
-        } else {
-            self.status = format!("整合包：{} 个结果", self.modpacks.hits.len());
-        }
-    }
-
     pub fn set_modpacks_query(&mut self, query: &str) {
         self.modpacks.query = query.to_string();
     }

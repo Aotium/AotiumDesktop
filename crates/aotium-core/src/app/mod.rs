@@ -38,10 +38,8 @@ pub enum Screen {
     Java,
     /// Discs and background music read straight from an installed version.
     Music,
-    /// Modrinth: Fabric mods for the selected instance.
+    /// Modrinth: Fabric mods or modpacks.
     Mods,
-    /// Modrinth: Fabric modpacks, independent of the selected instance.
-    Modpacks,
     /// Settings. The page exists so the sidebar has somewhere to go; the body
     /// is still empty.
     Settings,
@@ -385,7 +383,7 @@ pub use self::download::{DownloadStage, DownloadUi, InstallSummary, RepairSummar
 pub use self::java::{JavaStage, JavaUi};
 pub use self::login::{LoginStep, LoginUi};
 pub use self::modpacks::ModpacksUi;
-pub use self::mods::ModsUi;
+pub use self::mods::{FabricInstance, ModrinthTab, ModsUi};
 pub use self::music::{MusicFocus, MusicKind, MusicUi, PlayOrder};
 
 /// The whole application state.

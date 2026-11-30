@@ -27,8 +27,8 @@ use gpui_kit::*;
 use crate::platform::{copy_to_clipboard, open_browser, open_folder};
 use crate::widgets::{button, LogView};
 use aotium_core::app::{
-    App as State, DownloadStage, Effect, JavaStage, LoginStep, MusicFocus, MusicKind, Screen,
-    TaskKind, UiRequest, VersionFilter,
+    App as State, DownloadStage, Effect, JavaStage, LoginStep, ModrinthTab, MusicFocus, MusicKind,
+    Screen, TaskKind, UiRequest, VersionFilter,
 };
 use aotium_core::install::{self, InstallEvent};
 use aotium_core::launch;
@@ -93,6 +93,8 @@ struct Launcher {
     /// Modrinth modpacks: search results and version picker.
     modpacks_scroll: ScrollHandle,
     modpacks_detail_scroll: ScrollHandle,
+    /// Whether the mod page's install-destination dropdown is open.
+    mods_instance_menu: bool,
     /// Decoded Modrinth icons, keyed by CDN URL. `None` means the fetch failed;
     /// the row then keeps its letter tile instead of retrying every frame.
     mod_icons: HashMap<String, Option<Arc<Image>>>,
@@ -296,6 +298,7 @@ impl Launcher {
             mods_log: LogView::default(),
             modpacks_scroll: ScrollHandle::default(),
             modpacks_detail_scroll: ScrollHandle::default(),
+            mods_instance_menu: false,
             mod_icons: HashMap::new(),
             mod_icons_loading: std::collections::HashSet::new(),
             icon_client,
@@ -978,7 +981,6 @@ impl Render for Launcher {
                 Screen::Accounts => self.accounts_screen(cx).into_any_element(),
                 Screen::Login => self.login_screen(window, cx).into_any_element(),
                 Screen::Download => self.download_screen(window, cx).into_any_element(),
-                Screen::Modpacks => self.modpacks_screen(window, cx).into_any_element(),
                 Screen::Java => self.java_screen(window, cx).into_any_element(),
                 Screen::Music => self.music_screen(window, cx).into_any_element(),
                 Screen::Mods => self.mods_screen(window, cx).into_any_element(),
@@ -1033,6 +1035,7 @@ impl Render for Launcher {
                     // A click anywhere closes an open title bar menu. Rows act on
                     // the mouse-down themselves, so they run before this does.
                     let _ = this.titlebar_menu.take();
+                    this.mods_instance_menu = false;
                     // A mouse click leaves keyboard mode; the pointer stays visible.
                     focus::clear(cx);
                 }),

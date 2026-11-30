@@ -10,10 +10,13 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        if self.state.mods.tab == ModrinthTab::Modpacks {
+            return self.modpacks_tab(window, cx).into_any_element();
+        }
         let colors = theme::colors(cx);
         let search = self.ensure_mods_search(window, cx);
         let mods = self.state.mods.clone();
-        self.ensure_mod_icons(&mods, cx);
+        self.ensure_mod_icons(&mods.hits, cx);
         let status = self.state.status.clone();
 
         if !mods.has_fabric_target() {
@@ -35,7 +38,7 @@ impl Launcher {
                     div()
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_secondary))
-                        .child("先在主页选择一个 Fabric 实例。这里只支持 Fabric 客户端模组；整合包在左侧「整合包」页，其他加载器不显示。"),
+                        .child("先在主页安装一个 Fabric 实例，或切到上方的「整合包」选项。这里只支持 Fabric 客户端模组；其他加载器不显示。"),
                 )
                 .child(
                     div().h_flex().child(button("返回主页", cx, |this, cx| {
@@ -48,7 +51,14 @@ impl Launcher {
                 .flex_1()
                 .min_h(px(0.0))
                 .gap(px(space::MD))
-                .child(screen_title(colors, "Modrinth"))
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(space::MD))
+                        .child(screen_title(colors, "Modrinth"))
+                        .child(modrinth_tabs(&mods, colors, cx)),
+                )
                 .child(div().w(px(520.0)).child(panel_fit(colors, "不可用", body)))
                 .child(div().flex_1())
                 .child(footer_bar(colors, &status))
@@ -65,6 +75,7 @@ impl Launcher {
             .items_center()
             .gap(px(space::MD))
             .mb(px(space::MD))
+            .child(self.instance_picker(colors, &mods, cx))
             .child(
                 div().flex_1().min_w(px(0.0)).child(
                     Input::new(&search)
@@ -242,7 +253,14 @@ impl Launcher {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(space::MD))
-            .child(screen_title(colors, "Modrinth"))
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(space::MD))
+                    .child(screen_title(colors, "Modrinth"))
+                    .child(modrinth_tabs(&mods, colors, cx)),
+            )
             .child(
                 div()
                     .text_size(px(font::CAPTION))
@@ -289,6 +307,118 @@ impl Launcher {
             )
             .child(footer_bar(colors, &status))
             .into_any_element()
+    }
+
+    /// The install destination picker. It is a real dropdown because the mod
+    /// page no longer silently follows the version selected on the home page.
+    fn instance_picker(
+        &self,
+        colors: &'static color::Palette,
+        mods: &aotium_core::app::ModsUi,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let current = mods
+            .instances
+            .get(mods.instance_pick)
+            .map(aotium_core::app::FabricInstance::label)
+            .unwrap_or_else(|| "无可用 Fabric 实例".to_string());
+        let mut picker = div().relative().flex_shrink_0().child(
+            div()
+                .id("mods-instance-picker")
+                .h_flex()
+                .h(px(layout::CONTROL_HEIGHT))
+                .items_center()
+                .gap(px(space::SM))
+                .px(px(space::MD))
+                .border(px(stroke::THIN))
+                .border_color(rgb(colors.border_default))
+                .bg(rgb(colors.surface))
+                .cursor_pointer()
+                .hover(move |style| style.bg(rgb(colors.hover)))
+                .on_click(cx.listener(|this: &mut Launcher, _event, _window, cx| {
+                    this.mods_instance_menu = !this.mods_instance_menu;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .text_size(px(font::CAPTION))
+                        .text_color(rgb(colors.text_secondary))
+                        .child("安装到"),
+                )
+                .child(
+                    div()
+                        .max_w(px(260.0))
+                        .truncate()
+                        .text_size(px(font::CAPTION))
+                        .text_color(rgb(colors.text_primary))
+                        .child(current),
+                )
+                .child(
+                    div()
+                        .text_size(px(font::CAPTION))
+                        .text_color(rgb(colors.text_secondary))
+                        .child("▾"),
+                ),
+        );
+        if self.mods_instance_menu {
+            let mut popup = div()
+                .absolute()
+                .top(px(layout::CONTROL_HEIGHT + 4.0))
+                .left(px(0.0))
+                .w(px(340.0))
+                .v_flex()
+                .bg(rgb(colors.surface))
+                .border(px(stroke::THIN))
+                .border_color(rgb(colors.border_default))
+                .rounded(px(radius::SM))
+                .py(px(space::XS));
+            if mods.instances.is_empty() {
+                popup = popup.child(
+                    div()
+                        .px(px(space::MD))
+                        .py(px(space::SM))
+                        .text_size(px(font::CAPTION))
+                        .text_color(rgb(colors.text_secondary))
+                        .child("先在主页安装一个 Fabric 实例"),
+                );
+            }
+            for (index, instance) in mods.instances.iter().enumerate() {
+                let picked = index == mods.instance_pick;
+                let label = instance.label();
+                popup = popup.child(
+                    div()
+                        .id(format!("mods-instance-{index}"))
+                        .h_flex()
+                        .h(px(layout::CONTROL_HEIGHT))
+                        .items_center()
+                        .px(px(space::MD))
+                        .text_size(px(font::CAPTION))
+                        .text_color(rgb(if picked {
+                            colors.text_accent
+                        } else {
+                            colors.text_primary
+                        }))
+                        .bg(rgb(if picked {
+                            colors.selected
+                        } else {
+                            colors.surface
+                        }))
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(rgb(colors.hover)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this: &mut Launcher, _event, _window, cx| {
+                                this.mods_instance_menu = false;
+                                this.state.select_mod_instance(index);
+                                this.refresh(cx);
+                            }),
+                        )
+                        .child(label),
+                );
+            }
+            picker = picker.child(deferred(popup));
+        }
+        picker
     }
 
     fn mods_detail(
@@ -568,8 +698,12 @@ impl Launcher {
     /// would fail every remote image), while this launcher already has one with
     /// the project user agent. Fetching here also lets the row keep its letter
     /// tile while the request is in flight instead of showing a blank box.
-    fn ensure_mod_icons(&mut self, mods: &aotium_core::app::ModsUi, cx: &mut Context<Self>) {
-        for url in mods.hits.iter().filter_map(|hit| hit.icon_url.clone()) {
+    pub(super) fn ensure_mod_icons(
+        &mut self,
+        hits: &[aotium_core::modrinth::SearchHit],
+        cx: &mut Context<Self>,
+    ) {
+        for url in hits.iter().filter_map(|hit| hit.icon_url.clone()) {
             if self.mod_icons.contains_key(&url) || !self.mod_icons_loading.insert(url.clone()) {
                 continue;
             }
@@ -659,6 +793,56 @@ fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
 }
 
 /// The letter tile used while an icon loads and when it cannot be loaded.
+/// The mod/modpack switch, shaped like the download page's type filters.
+pub(super) fn modrinth_tabs(
+    mods: &aotium_core::app::ModsUi,
+    colors: &'static color::Palette,
+    cx: &mut Context<Launcher>,
+) -> impl IntoElement {
+    let mut bar = div().h_flex().items_center().gap(px(space::XS));
+    for tab in [ModrinthTab::Mods, ModrinthTab::Modpacks] {
+        let picked = mods.tab == tab;
+        let label = match tab {
+            ModrinthTab::Mods => "模组",
+            ModrinthTab::Modpacks => "整合包",
+        };
+        let focused = focus::register_row(cx, move |this, cx| {
+            this.mods_instance_menu = false;
+            this.state.set_modrinth_tab(tab);
+            this.refresh(cx);
+        });
+        bar = bar.child(
+            div()
+                .id(format!("modrinth-tab-{label}"))
+                .px(px(space::MD))
+                .py(px(space::XS))
+                .bg(rgb(if picked {
+                    colors.fill_primary
+                } else if focused {
+                    colors.hover
+                } else {
+                    colors.canvas
+                }))
+                .text_color(rgb(if picked {
+                    colors.text_on_fill
+                } else {
+                    colors.text_secondary
+                }))
+                .text_size(px(font::CAPTION))
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(move |this: &mut Launcher, _event, _window, cx| {
+                        this.mods_instance_menu = false;
+                        this.state.set_modrinth_tab(tab);
+                        this.refresh(cx);
+                    }),
+                )
+                .child(label),
+        );
+    }
+    bar
+}
+
 fn mod_icon_letter(colors: &'static color::Palette, initial: &str) -> AnyElement {
     div()
         .w(px(40.0))

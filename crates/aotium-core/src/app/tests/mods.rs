@@ -162,3 +162,52 @@ fn an_installed_event_is_reflected_in_the_installed_list() {
     assert_eq!(app.mods.installed.len(), 1);
     assert_eq!(app.mods.installed[0].filename, "release.jar");
 }
+
+#[test]
+fn the_mod_page_lists_every_fabric_instance_and_switches_its_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_fabric(root, "1.20.1+fabric", "1.20.1");
+    write_fabric(root, "1.21.1+fabric", "1.21.1");
+    let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
+    app.selected = 0;
+    app.open_mods();
+    app.take_effects();
+
+    assert_eq!(app.mods.instances.len(), 2);
+    assert_eq!(app.mods.dir.as_deref(), Some("1.20.1+fabric"));
+
+    app.select_mod_instance(1);
+
+    assert_eq!(app.mods.dir.as_deref(), Some("1.21.1+fabric"));
+    assert_eq!(app.mods.game_version, "1.21.1");
+    assert!(app.effects().iter().any(|effect| matches!(
+        effect,
+        Effect::SearchMods { game_version, .. } if game_version == "1.21.1"
+    )));
+}
+
+#[test]
+fn a_pack_instances_game_version_comes_from_its_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = "pack-test-1.0.0";
+    write_version(
+        root,
+        dir,
+        &format!(
+            r#"{{"id":"{dir}","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient","mdtLoader":{{"id":"fabric","version":"0.15.11"}}}}"#
+        ),
+    );
+    std::fs::create_dir_all(root.join("versions").join(dir)).unwrap();
+    std::fs::write(
+        root.join("versions").join(dir).join(crate::modpack::METADATA),
+        r#"{"name":"Test Pack","version_id":"1.0.0","minecraft":"1.20.1","fabric_loader":"0.15.11"}"#,
+    )
+    .unwrap();
+    let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
+    app.open_mods();
+
+    assert_eq!(app.mods.dir.as_deref(), Some(dir));
+    assert_eq!(app.mods.game_version, "1.20.1");
+}

@@ -4,15 +4,46 @@
 //! the public Modrinth index for the instance's exact Minecraft version, shows
 //! the versions Modrinth marks as Fabric/client-compatible, and installs the
 //! chosen jar plus its required Fabric dependencies into that instance's
-//! `mods/`. Optional dependencies are reported but not installed; modpacks live
-//! on their own page and every non-Fabric loader is out of scope.
+//! `mods/`. Optional dependencies are reported but not installed; modpacks are
+//! the other tab of the same page and every non-Fabric loader is out of scope.
 
 use super::*;
 use crate::modrinth;
 
+/// Which half of the Modrinth page is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModrinthTab {
+    /// Fabric client mods for one instance.
+    #[default]
+    Mods,
+    /// Fabric modpacks, independent of any instance.
+    Modpacks,
+}
+
+/// One Fabric instance that can receive a mod.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FabricInstance {
+    /// Directory name under `versions/`.
+    pub dir: String,
+    /// The vanilla version its mods must match.
+    pub game_version: String,
+}
+
+impl FabricInstance {
+    pub fn label(&self) -> String {
+        format!("{} · Minecraft {}", self.dir, self.game_version)
+    }
+}
+
 /// The Modrinth page's state.
 #[derive(Debug, Clone, Default)]
 pub struct ModsUi {
+    /// Which half of the page is showing.
+    pub tab: ModrinthTab,
+    /// Every Fabric instance the mod picker can install into.
+    pub instances: Vec<FabricInstance>,
+    /// Selected row in [`ModsUi::instances`].
+    pub instance_pick: usize,
     /// Instance directory under `versions/`, once a Fabric instance is selected.
     pub dir: Option<String>,
     /// The instance's vanilla version, used for every API query.
@@ -60,74 +91,142 @@ impl App {
             self.close_login();
         }
         self.screen = Screen::Mods;
-
-        let target = self.mods_target();
-        match target {
-            Err(reason) => {
-                // Keep the query: the text field keeps showing it, and the next
-                // Fabric instance should not look as if the search was lost.
-                let query = self.mods.query.clone();
-                self.mods = ModsUi {
-                    query,
-                    error: Some(reason.clone()),
-                    ..ModsUi::default()
-                };
-                self.status = reason.clone();
-                self.log(format!("Modrinth：{reason}"));
-            }
-            Ok((dir, game_version)) => {
-                let changed = self.mods.dir.as_deref() != Some(dir.as_str())
-                    || self.mods.game_version != game_version;
-                if changed {
-                    // Keep the search text: the same query is usually what the
-                    // player wants when comparing another Fabric instance.
-                    let query = self.mods.query.clone();
-                    self.mods = ModsUi {
-                        dir: Some(dir.clone()),
-                        game_version: game_version.clone(),
-                        query,
-                        ..ModsUi::default()
-                    };
-                    self.log(format!(
-                        "Modrinth：{dir} · Minecraft {game_version} · 仅 Fabric 客户端模组"
-                    ));
-                }
+        self.mods.instances = self.fabric_instances();
+        // Follow the home selection only when the current target is gone; the
+        // page's own picker is what chooses an install destination afterwards.
+        if !self
+            .mods
+            .dir
+            .as_deref()
+            .is_some_and(|dir| self.mods.instances.iter().any(|entry| entry.dir == dir))
+        {
+            let home = self.selected_version().map(|version| version.dir.clone());
+            self.mods.instance_pick = self
+                .mods
+                .instances
+                .iter()
+                .position(|entry| Some(&entry.dir) == home.as_ref())
+                .unwrap_or(0);
+            self.apply_mod_instance();
+        } else {
+            self.mods.instance_pick = self
+                .mods
+                .instances
+                .iter()
+                .position(|entry| Some(entry.dir.as_str()) == self.mods.dir.as_deref())
+                .unwrap_or(0);
+            self.mods.error = None;
+            if let Some(dir) = self.mods.dir.clone() {
                 self.mods.installed = modrinth::installed(&self.root.join("versions").join(&dir));
-                self.mods.error = None;
-                if self.mods.hits.is_empty() && !self.mods.searching {
+            }
+        }
+        if self.mods.tab == ModrinthTab::Modpacks {
+            if self.modpacks.hits.is_empty() && !self.modpacks.searching {
+                self.search_modpacks();
+            }
+        } else if self.mods.dir.is_some() {
+            if self.mods.hits.is_empty() && !self.mods.searching {
+                self.search_mods();
+            } else {
+                self.status = format!("Modrinth：{} 个结果", self.mods.hits.len());
+            }
+        }
+    }
+
+    /// Every installed Fabric instance, sorted by directory for a stable menu.
+    fn fabric_instances(&self) -> Vec<FabricInstance> {
+        let mut instances = self
+            .all_versions
+            .iter()
+            .filter(|version| version.has_profile)
+            .filter_map(|version| {
+                let profile = crate::profile::read(&self.root, &version.dir);
+                let marker = profile
+                    .as_ref()
+                    .and_then(|profile| profile.loader_id.as_deref());
+                let fabric = marker.is_some_and(|id| id.eq_ignore_ascii_case("fabric"))
+                    || version
+                        .main_class
+                        .as_deref()
+                        .is_some_and(|class| class.to_ascii_lowercase().contains("fabricmc"));
+                let game_version = crate::modpack::installed_metadata(
+                    &self.root.join("versions").join(&version.dir),
+                )
+                .map(|metadata| metadata.minecraft)
+                .filter(|minecraft| !minecraft.is_empty())
+                .unwrap_or_else(|| version.base_version().to_string());
+                fabric.then(|| FabricInstance {
+                    dir: version.dir.clone(),
+                    game_version,
+                })
+            })
+            .collect::<Vec<_>>();
+        instances.sort_by(|a, b| a.dir.cmp(&b.dir));
+        instances
+    }
+
+    /// Switch the Modrinth page between mods and modpacks.
+    pub fn set_modrinth_tab(&mut self, tab: ModrinthTab) {
+        self.mods.tab = tab;
+        match tab {
+            ModrinthTab::Mods => {
+                if self.mods.dir.is_some() && self.mods.hits.is_empty() && !self.mods.searching {
                     self.search_mods();
-                } else {
-                    self.status = format!("Modrinth：{} 个结果", self.mods.hits.len());
+                }
+            }
+            ModrinthTab::Modpacks => {
+                if self.modpacks.hits.is_empty() && !self.modpacks.searching {
+                    self.search_modpacks();
                 }
             }
         }
     }
 
-    /// The selected instance's directory and vanilla version, when it is a
-    /// Fabric install this page may modify.
-    fn mods_target(&self) -> std::result::Result<(String, String), String> {
-        let Some(version) = self.selected_version() else {
-            return Err("先在主页选择一个版本".to_string());
-        };
-        if !version.has_profile {
-            return Err(format!("{} 的版本文件不完整，无法管理模组", version.dir));
+    /// Choose the instance a mod is installed into.
+    pub fn select_mod_instance(&mut self, index: usize) {
+        if index >= self.mods.instances.len() {
+            return;
         }
-        let profile = crate::profile::read(&self.root, &version.dir);
-        let marker = profile
-            .as_ref()
-            .and_then(|profile| profile.loader_id.as_deref());
-        let fabric = marker.is_some_and(|id| id.eq_ignore_ascii_case("fabric"))
-            || version
-                .main_class
-                .as_deref()
-                .is_some_and(|class| class.to_ascii_lowercase().contains("fabricmc"));
-        if !fabric {
-            return Err(format!(
-                "{} 不是 Fabric 实例；Modrinth 页面目前只支持 Fabric",
-                version.dir
+        self.mods.instance_pick = index;
+        self.apply_mod_instance();
+        self.search_mods();
+    }
+
+    fn apply_mod_instance(&mut self) {
+        let Some(instance) = self.mods.instances.get(self.mods.instance_pick).cloned() else {
+            self.mods.dir = None;
+            self.mods.game_version.clear();
+            self.mods.installed.clear();
+            self.mods.hits.clear();
+            self.mods.versions.clear();
+            self.mods.versions_for = None;
+            self.mods.error = Some("没有可安装的 Fabric 实例".to_string());
+            self.mods.message = None;
+            return;
+        };
+        let changed = self.mods.dir.as_deref() != Some(instance.dir.as_str())
+            || self.mods.game_version != instance.game_version;
+        self.mods.dir = Some(instance.dir.clone());
+        self.mods.game_version = instance.game_version.clone();
+        self.mods.installed = modrinth::installed(&self.root.join("versions").join(&instance.dir));
+        self.mods.error = None;
+        if changed {
+            // A request for the previous instance may still be in flight. It
+            // will be ignored by game_version, so let this target start a fresh
+            // search instead of waiting on a flag nobody will clear.
+            self.mods.searching = false;
+            self.mods.loading_versions = false;
+            self.mods.hits.clear();
+            self.mods.versions.clear();
+            self.mods.versions_for = None;
+            self.mods.selected = 0;
+            self.mods.version_pick = 0;
+            self.mods.message = None;
+            self.log(format!(
+                "Modrinth：安装到 {} · Minecraft {}",
+                instance.dir, instance.game_version
             ));
         }
-        Ok((version.dir.clone(), version.base_version().to_string()))
     }
 
     /// Update the search box without touching the network; the search button

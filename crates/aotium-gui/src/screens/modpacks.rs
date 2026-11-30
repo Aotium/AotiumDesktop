@@ -1,21 +1,25 @@
 //! Modrinth modpacks: Fabric-only search and install.
 //!
-//! The pack downloads its own Minecraft and Fabric versions, so this page does
-//! not require an instance to be selected. Installation hands over to the
-//! normal download progress screen, which owns the aria2 run and its log.
+//! The pack downloads its own Minecraft and Fabric versions, so this half of the
+//! page does not require an instance to be selected. Installation hands over to
+//! the normal download progress screen, which owns the aria2 run and its log.
 
 use crate::widgets::*;
 use crate::*;
 
 impl Launcher {
-    pub(crate) fn modpacks_screen(
+    /// The modpack half of the Modrinth page. The page's mod/modpack switch is
+    /// in `screens::mods`, next to the title shared by both halves.
+    pub(crate) fn modpacks_tab(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = theme::colors(cx);
         let search = self.ensure_modpacks_search(window, cx);
+        let mods = self.state.mods.clone();
         let packs = self.state.modpacks.clone();
+        self.ensure_mod_icons(&packs.hits, cx);
         let status = self.state.status.clone();
 
         let toolbar = div()
@@ -75,6 +79,20 @@ impl Launcher {
             let description = hit.description.clone();
             let downloads = hit.downloads;
             let initial = title.chars().next().unwrap_or('?').to_string();
+            let icon = hit
+                .icon_url
+                .as_ref()
+                .and_then(|url| self.mod_icons.get(url))
+                .and_then(|icon| icon.clone())
+                .map(|image| {
+                    img(image)
+                        .w(px(40.0))
+                        .h(px(40.0))
+                        .object_fit(ObjectFit::Cover)
+                        .rounded(px(radius::SM))
+                        .into_any_element()
+                })
+                .unwrap_or_else(|| pack_icon(colors, &initial));
             let focused = focus::register_scrolled_row(
                 cx,
                 move |this, cx| {
@@ -113,7 +131,7 @@ impl Launcher {
                             this.refresh(cx);
                         }),
                     )
-                    .child(pack_icon(colors, &initial))
+                    .child(div().w(px(40.0)).h(px(40.0)).flex_shrink_0().child(icon))
                     .child(
                         div()
                             .v_flex()
@@ -191,7 +209,14 @@ impl Launcher {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(space::MD))
-            .child(screen_title(colors, "整合包"))
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(space::MD))
+                    .child(screen_title(colors, "Modrinth"))
+                    .child(super::mods::modrinth_tabs(&mods, colors, cx)),
+            )
             .child(
                 div()
                     .text_size(px(font::CAPTION))

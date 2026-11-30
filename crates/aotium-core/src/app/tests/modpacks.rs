@@ -45,9 +45,10 @@ fn pack_version() -> crate::modrinth::Version {
 fn opening_the_page_searches_without_an_instance() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = App::new(tmp.path(), "/acc", Vec::new(), Vec::new());
-    app.open_modpacks();
+    app.open_mods();
+    app.set_modrinth_tab(ModrinthTab::Modpacks);
 
-    assert_eq!(app.screen, Screen::Modpacks);
+    assert_eq!(app.screen, Screen::Mods);
     assert!(app
         .effects()
         .iter()
@@ -58,7 +59,8 @@ fn opening_the_page_searches_without_an_instance() {
 fn choosing_a_pack_requests_its_versions_and_keeps_the_release() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = App::new(tmp.path(), "/acc", Vec::new(), Vec::new());
-    app.open_modpacks();
+    app.open_mods();
+    app.set_modrinth_tab(ModrinthTab::Modpacks);
     app.take_effects();
     app.handle_pack_search_event(crate::modrinth::PackSearchEvent::Loaded(vec![pack_hit()]));
 
@@ -85,7 +87,8 @@ fn choosing_a_pack_requests_its_versions_and_keeps_the_release() {
 fn a_worker_dying_does_not_leave_the_page_searching() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = App::new(tmp.path(), "/acc", Vec::new(), Vec::new());
-    app.open_modpacks();
+    app.open_mods();
+    app.set_modrinth_tab(ModrinthTab::Modpacks);
     app.handle_task_gone(TaskKind::PackSearch);
 
     assert!(!app.modpacks.searching);

@@ -467,6 +467,12 @@ fn unique_instance_id(root: &Path, base: &str) -> String {
     candidate
 }
 
+/// The sidecar of an installed pack, when there is one.
+pub fn installed_metadata(version_dir: &Path) -> Option<PackMetadata> {
+    let text = std::fs::read_to_string(version_dir.join(METADATA)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 /// Write the sidecar used by export.
 pub fn write_metadata(root: &Path, instance: &str, pack: &Pack) -> Result<()> {
     let metadata = PackMetadata {
