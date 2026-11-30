@@ -548,7 +548,7 @@ fn spawn_install_with(
             // what is actually on disk. A failure here fails the install: there
             // is no unmapped profile to fall back to.
             if client_replaced {
-                remap_client(&client, &deps, &list_dir, &version, &plan, &sender).await?;
+                remap_client(&root, &deps, &list_dir, source, &version, &plan, &sender).await?;
             }
 
             // The aria2 list only says what to fetch; natives jars also have to
@@ -590,7 +590,7 @@ fn spawn_install_with(
             // Record the final hash of every jar now that normalization and the
             // 1.8.9 patch are done. A repair checks jars against this file; the
             // plan's Mojang SHA-1 only describes the raw download.
-            crate::repair::record_install_jars(client.root_dir(), &plan)?;
+            crate::repair::record_install_jars(client.root_dir(), &plan, client_replaced)?;
 
             let _ = sender.send(InstallEvent::Finished {
                 version: plan.id.clone(),
@@ -604,23 +604,18 @@ fn spawn_install_with(
 
 /// Rewrite the freshly installed client jar into readable class names.
 ///
-/// The mappings are resolved by version: Mojang's ProGuard file from the version
-/// JSON (1.14.4+), or Feather's Tiny v2 file for the older, MCP-era releases. A
-/// version whose JSON has no mappings and is not that old is already
-/// unobfuscated, and there is nothing to do.
-///
 /// Every failure is returned: the install reports the version as failed rather
 /// than leaving an unmapped instance behind.
 async fn remap_client(
-    client: &MdtClient,
+    root: &std::path::Path,
     deps: &std::path::Path,
     cache: &std::path::Path,
+    source: Source,
     version: &str,
     plan: &mdt::plan::DownloadPlan,
     sender: &Sender<InstallEvent>,
 ) -> Result<()> {
-    let jar = client
-        .root_dir()
+    let jar = root
         .join("versions")
         .join(&plan.id)
         .join(format!("{}.jar", plan.id));
@@ -630,33 +625,35 @@ async fn remap_client(
             jar.display()
         )));
     }
+    let log = sender.clone();
+    remap_jar(
+        root,
+        deps,
+        cache,
+        source,
+        version,
+        &jar,
+        library_classpath(root, plan),
+        move |line| {
+            let _ = log.send(InstallEvent::Log(line));
+        },
+    )
+    .await
+}
 
-    let (_, json) =
-        mdt::manifest::fetch_version_json(client.downloader(), client.mirror(), version)
-            .await
-            .map_err(|error| {
-                Error::network(format!("重映射：无法读取 {version} 的版本清单：{error}"))
-            })?;
-    let http = crate::http::async_client()?;
-    let Some(mappings) =
-        crate::mappings::resolve(version, Some(&json), cache, client.mirror(), &http).await?
-    else {
-        let _ = sender.send(InstallEvent::Log(format!(
-            "重映射：{version} 的核心文件没有混淆，跳过"
-        )));
-        return Ok(());
-    };
-
-    let (java, _) = crate::launch::find_java(&deps.join(crate::paths::JAVA))?;
-    let tool = crate::tinyremapper::installed(deps)
-        .ok_or_else(|| Error::missing("还没安装 TinyRemapper，请先在依赖页安装它".to_string()))?;
-    // The library jars let the remapper see which methods override something it
-    // does not have mappings for (`toString`, `equals`, interface defaults).
-    let libraries = client.root_dir().join("libraries");
-    let classpath: Vec<PathBuf> = plan
-        .entries
+/// The library jars a plan links against, as the remapper's classpath.
+///
+/// They let it see which methods override something outside the mappings
+/// (`toString`, interface defaults), so those are recognised instead of renamed
+/// by accident.
+pub(crate) fn library_classpath(
+    root: &std::path::Path,
+    plan: &mdt::plan::DownloadPlan,
+) -> Vec<PathBuf> {
+    let libraries = root.join("libraries");
+    plan.entries
         .iter()
-        .map(|entry| client.root_dir().join(&entry.path))
+        .map(|entry| root.join(&entry.path))
         .filter(|path| {
             path.starts_with(&libraries)
                 && path.is_file()
@@ -664,31 +661,71 @@ async fn remap_client(
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
         })
-        .collect();
+        .collect()
+}
 
-    let _ = sender.send(InstallEvent::Log(format!(
+/// Rewrite `jar` with the mappings for `mc_version`.
+///
+/// Shared by install and repair: both end with a freshly downloaded client jar
+/// that has to be remapped before its hash is recorded, and neither may leave an
+/// unmapped jar behind. The mappings are resolved by version — Mojang's ProGuard
+/// file from the version JSON (1.14.4+), or Feather's Tiny v2 file for the older,
+/// MCP-era releases; a version whose JSON has no mappings and is not that old is
+/// already unobfuscated and is left alone.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn remap_jar(
+    root: &std::path::Path,
+    deps: &std::path::Path,
+    cache: &std::path::Path,
+    source: Source,
+    mc_version: &str,
+    jar: &std::path::Path,
+    classpath: Vec<PathBuf>,
+    log: impl Fn(String) + Send + 'static,
+) -> Result<()> {
+    let client = MdtClient::builder()
+        .mirror(source.to_mdt())
+        .root_dir(root)
+        .list_dir(cache)
+        .build()
+        .map_err(|error| Error::internal(format!("重映射：无法初始化下载器：{error}")))?;
+    let (_, json) =
+        mdt::manifest::fetch_version_json(client.downloader(), client.mirror(), mc_version)
+            .await
+            .map_err(|error| {
+                Error::network(format!("重映射：无法读取 {mc_version} 的版本清单：{error}"))
+            })?;
+    let http = crate::http::async_client()?;
+    let Some(mappings) =
+        crate::mappings::resolve(mc_version, Some(&json), cache, client.mirror(), &http).await?
+    else {
+        log(format!("重映射：{mc_version} 的核心文件没有混淆，跳过"));
+        return Ok(());
+    };
+
+    let (java, _) = crate::launch::find_java(&deps.join(crate::paths::JAVA))?;
+    let tool = crate::tinyremapper::installed(deps)
+        .ok_or_else(|| Error::missing("还没安装 TinyRemapper，请先在依赖页安装它".to_string()))?;
+    log(format!(
         "重映射：{}（{} 个库）…",
         mappings.label,
         classpath.len()
-    )));
+    ));
     let request = crate::remap::Request {
         java,
         tool,
-        input: jar,
+        input: jar.to_path_buf(),
         mappings: mappings.path,
         from: mappings.from.to_string(),
         to: mappings.to.to_string(),
         classpath,
     };
-    let log = sender.clone();
     tokio::task::spawn_blocking(move || {
-        crate::remap::run(&request, |line| {
-            let _ = log.send(InstallEvent::Log(line));
-        })
+        crate::remap::run(&request, log)?;
+        Ok::<_, Error>(())
     })
     .await
     .map_err(|error| Error::internal(format!("重映射线程异常结束：{error}")))??;
-    let _ = sender.send(InstallEvent::Log("重映射：完成".to_string()));
     Ok(())
 }
 

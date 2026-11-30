@@ -1,10 +1,16 @@
 //! Verify an installed version and repair only the files that are wrong.
 //!
 //! MDT still owns the metadata: the repair rebuilds the same plan as an install
-//! and then checks the files on disk. Normalized/patched jars cannot be checked
-//! against Mojang's original SHA-1, so successful installs record the final
-//! hashes of every jar in `.aotium-integrity.json`. Non-jar resources (assets,
-//! indexes, logging config) keep using the plan's original hashes.
+//! and then checks the files on disk. Normalized/patched/remapped jars cannot be
+//! checked against Mojang's original SHA-1, so successful installs record the
+//! final hashes of every jar in `.aotium-integrity.json`. Non-jar resources
+//! (assets, indexes, logging config) keep using the plan's original hashes.
+//!
+//! The client jar is the one jar the repair cannot simply replace: a
+//! re-downloaded copy is Mojang's raw, obfuscated file. It goes through the same
+//! remap step an install uses, plus the 1.8.9 patch, and the state remembers
+//! that it happened — an instance installed before that step existed is remapped
+//! once, on its first repair, even though nothing on disk is "wrong".
 //!
 //! An instance installed before that sidecar existed gets a conservative
 //! baseline: existing jars are recorded as-is, so the repair does not mass
@@ -31,6 +37,14 @@ struct IntegrityState {
     version: u32,
     #[serde(default)]
     files: BTreeMap<String, FileState>,
+    /// Whether the client jar has been rewritten into readable class names.
+    ///
+    /// Installs before this step existed have the field missing (and therefore
+    /// `false`), which is what tells a repair to remap once, even though the
+    /// jar's recorded hash still matches: the bytes only change when the names
+    /// do.
+    #[serde(default)]
+    remapped: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +201,23 @@ async fn repair(
     }
 
     if bad.is_empty() {
+        // An instance installed before the remap step has nothing wrong on
+        // disk, but its client jar still carries obfuscated names. Remap once
+        // and record that it happened.
+        if !state.remapped {
+            remap_client(
+                root,
+                deps,
+                &list_dir,
+                source,
+                version_dir,
+                &base_version,
+                &plan,
+                report,
+            )
+            .await?;
+            state.remapped = true;
+        }
         record_jars(root, &plan, &mut state)?;
         save_state(&state_path, &state)?;
         report.log("所有文件都与清单一致");
@@ -280,6 +311,24 @@ async fn repair(
         report.log(format!("1.8.9 补丁：完成（{entries} 个条目）"));
     }
 
+    // The re-downloaded client jar is Mojang's raw file, and the patch above
+    // only runs on that base. Rewrite its names now, before any hash is
+    // recorded: a failure fails the repair, exactly like an install.
+    if client_bad || !state.remapped {
+        remap_client(
+            root,
+            deps,
+            &list_dir,
+            source,
+            version_dir,
+            &base_version,
+            &plan,
+            report,
+        )
+        .await?;
+        state.remapped = true;
+    }
+
     // Check the subset again: non-jars against the plan, jars after the
     // normalize/1.8.9-patch pass. A jar that is still absent or failed to
     // normalize is not blessed.
@@ -319,6 +368,46 @@ async fn repair(
     save_state(&state_path, &state)?;
     send_finished(report, version_dir, bad.len(), plan.entries.len(), &started);
     Ok(())
+}
+
+/// Rewrite the installed client jar through the same path an install uses.
+///
+/// `base_version` is the Minecraft release the mappings belong to;
+/// `version_dir` is the profile directory (which may carry a loader suffix).
+#[allow(clippy::too_many_arguments)]
+async fn remap_client(
+    root: &Path,
+    deps: &Path,
+    cache: &Path,
+    source: Source,
+    version_dir: &str,
+    base_version: &str,
+    plan: &mdt::plan::DownloadPlan,
+    report: &Reporter,
+) -> Result<()> {
+    let jar = root
+        .join("versions")
+        .join(version_dir)
+        .join(format!("{version_dir}.jar"));
+    if !jar.is_file() {
+        return Err(Error::missing(format!(
+            "重映射：找不到客户端 jar {}",
+            jar.display()
+        )));
+    }
+    report.log("重映射：重写 client.jar 的类名…");
+    let log = report.clone();
+    crate::install::remap_jar(
+        root,
+        deps,
+        cache,
+        source,
+        base_version,
+        &jar,
+        crate::install::library_classpath(root, plan),
+        move |line| log.log(line),
+    )
+    .await
 }
 
 fn send_finished(
@@ -516,10 +605,20 @@ fn save_state(path: &Path, state: &IntegrityState) -> Result<()> {
 ///
 /// Public because [`crate::install`] calls this once the 1.8.9 patch and every
 /// jar rewrite are done.
-pub fn record_install_jars(root: &Path, plan: &mdt::plan::DownloadPlan) -> Result<()> {
+/// `remapped` says whether this install rewrote the client jar. When it did not
+/// (the jar was already on disk), the previous answer is kept: a reinstall must
+/// not bless a jar it never touched.
+pub fn record_install_jars(
+    root: &Path,
+    plan: &mdt::plan::DownloadPlan,
+    remapped: bool,
+) -> Result<()> {
     let version_dir = root.join("versions").join(&plan.id);
     let mut state = load_state(&version_dir.join(STATE_FILE)).unwrap_or_default();
     record_jars(root, plan, &mut state)?;
+    if remapped {
+        state.remapped = true;
+    }
     save_state(&version_dir.join(STATE_FILE), &state)
 }
 
@@ -589,6 +688,38 @@ mod tests {
         assert!(matches_record(&path, &record));
         std::fs::write(&path, b"abd").unwrap();
         assert!(!matches_record(&path, &record));
+    }
+
+    #[test]
+    fn a_state_without_the_remap_flag_reads_as_not_remapped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(STATE_FILE);
+        std::fs::write(&path, br#"{"version":1,"files":{}}"#).unwrap();
+        assert!(!load_state(&path).unwrap().remapped);
+        std::fs::write(&path, br#"{"version":1,"files":{},"remapped":true}"#).unwrap();
+        assert!(load_state(&path).unwrap().remapped);
+    }
+
+    #[test]
+    fn an_install_marks_the_state_remapped_only_when_it_did_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let version_dir = tmp.path().join("versions").join("1.20.1");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        let plan = mdt::plan::DownloadPlan::new("1.20.1".to_string(), Vec::new());
+        let state_path = version_dir.join(STATE_FILE);
+
+        // A fresh install that rewrote the jar records it.
+        record_install_jars(tmp.path(), &plan, true).unwrap();
+        assert!(load_state(&state_path).unwrap().remapped);
+
+        // A reinstall that left the jar alone must not bless it: start from a
+        // state that was never remapped and record without remapping.
+        std::fs::write(&state_path, br#"{"version":1,"files":{}}"#).unwrap();
+        record_install_jars(tmp.path(), &plan, false).unwrap();
+        assert!(
+            !load_state(&state_path).unwrap().remapped,
+            "a skipped remap must preserve the old answer"
+        );
     }
 
     #[test]
