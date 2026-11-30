@@ -71,22 +71,27 @@ impl Launcher {
             "搜索结果"
         };
         let toolbar = div()
-            .h_flex()
-            .items_center()
-            .gap(px(space::MD))
+            .v_flex()
+            .gap(px(space::SM))
             .mb(px(space::MD))
             .child(self.instance_picker(colors, &mods, cx))
             .child(
-                div().flex_1().min_w(px(0.0)).child(
-                    Input::new(&search)
-                        .appearance(true)
-                        .text_size(px(font::BODY)),
-                ),
-            )
-            .child(primary_button("搜索", cx, |this, cx| {
-                this.state.search_mods();
-                this.refresh(cx);
-            }));
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(space::MD))
+                    .child(
+                        div().flex_1().min_w(px(0.0)).child(
+                            Input::new(&search)
+                                .appearance(true)
+                                .text_size(px(font::BODY)),
+                        ),
+                    )
+                    .child(primary_button("搜索", cx, |this, cx| {
+                        this.state.search_mods();
+                        this.refresh(cx);
+                    })),
+            );
 
         let mut results = div()
             .id("mods-results")
@@ -322,9 +327,10 @@ impl Launcher {
             .get(mods.instance_pick)
             .map(aotium_core::app::FabricInstance::label)
             .unwrap_or_else(|| "无可用 Fabric 实例".to_string());
-        let mut picker = div().relative().flex_shrink_0().child(
+        let mut picker = div().relative().flex_shrink_0().w_full().child(
             div()
                 .id("mods-instance-picker")
+                .w_full()
                 .h_flex()
                 .h(px(layout::CONTROL_HEIGHT))
                 .items_center()
@@ -347,7 +353,8 @@ impl Launcher {
                 )
                 .child(
                     div()
-                        .max_w(px(260.0))
+                        .flex_1()
+                        .min_w(px(0.0))
                         .truncate()
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_primary))
@@ -363,9 +370,9 @@ impl Launcher {
         if self.mods_instance_menu {
             let mut popup = div()
                 .absolute()
-                .top(px(layout::CONTROL_HEIGHT + 4.0))
+                .top(px(40.0))
                 .left(px(0.0))
-                .w(px(340.0))
+                .w_full()
                 .v_flex()
                 .bg(rgb(colors.surface))
                 .border(px(stroke::THIN))
