@@ -238,18 +238,18 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     // assembly that turns it into a cache is a separate JVM we start ourselves
     // after the game exits; see the module docs for why this is not left to
     // `-XX:AOTCacheOutput`.
-    args.insert(
-        0,
+    let leading = vec![
         format!("-XX:AOTConfiguration={}", staging_config_rel.display()),
-    );
-    args.insert(1, "-XX:AOTMode=record".to_string());
-    args.insert(
-        2,
+        "-XX:AOTMode=record".to_string(),
         format!("-Xlog:class+load=info:file={}", class_log_rel.display()),
-    );
-    args.insert(3, format!("-Xlog:aot=info:file={}", aot_log_rel.display()));
-    args.insert(4, format!("-javaagent:{}", agent.display()));
-    args.insert(5, "-Daotium.aot.preload=1".to_string());
+        format!("-Xlog:aot=info:file={}", aot_log_rel.display()),
+        format!("-javaagent:{}", agent.display()),
+        "-Daotium.aot.preload=1".to_string(),
+    ];
+    args.splice(0..0, leading);
+    // One source of truth for the options the assembly and every later replay
+    // also have to carry; see `AOT_JVM_OPTIONS` in `launch::aot_cache`.
+    crate::launch::ensure_aot_jvm_options(&mut args);
     if cancel.load(Ordering::Relaxed) {
         return Err(Error::process("启动器退出，AOT 训练已取消"));
     }
@@ -347,7 +347,10 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     });
 
     let mut assembly = Command::new(&prepared.command.exe);
-    assembly.args(assembly_jvm_options(&prepared.command.args));
+    // Derived from the training command line itself, so profile flags, GC and
+    // heap settings — and `AOT_JVM_OPTIONS` — cannot drift between the run that
+    // recorded the configuration and the run that assembles it.
+    assembly.args(assembly_jvm_options(&args));
     if let Some(classpath) = &classpath {
         // The create JVM checks the command line's class path against the one
         // recorded in the configuration, so give it the exact same string.
@@ -580,16 +583,26 @@ fn aot_work_name(version_dir: &Path) -> String {
 /// the launcher appends its forced GC and heap flags, so scan the whole command
 /// line and copy only the options that shape the JVM, never the class path or
 /// game arguments.
+///
+/// The options that define the AOT phase itself — `-XX:AOTMode`,
+/// `-XX:AOTConfiguration`, `-XX:AOTCache` — and the training-only logging are
+/// dropped: the caller passes its own. `-XX:AOTStreamableObjects` matches that
+/// prefix but is a JVM option, not a phase option, so the filter names each
+/// phase option instead of cutting every `-XX:AOT`.
 fn assembly_jvm_options(args: &[String]) -> Vec<String> {
     let mut options = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let option = &args[index];
-        let vm_option = (option.starts_with("-Xmx")
-            || option.starts_with("-Xms")
-            || option.starts_with("-Xmn")
-            || option.starts_with("-Xss")
-            || option.starts_with("-XX:"))
+        let aot_phase = option.starts_with("-XX:AOTMode=")
+            || option.starts_with("-XX:AOTConfiguration=")
+            || option.starts_with("-XX:AOTCache=");
+        let vm_option = !aot_phase
+            && (option.starts_with("-Xmx")
+                || option.starts_with("-Xms")
+                || option.starts_with("-Xmn")
+                || option.starts_with("-Xss")
+                || option.starts_with("-XX:"))
             && !option.starts_with("-Xlog");
         let module_option = option.starts_with("--add-")
             || option.starts_with("--enable-")
@@ -880,6 +893,79 @@ mod tests {
                 "-XX:+ZAdaptiveHeapSizing",
                 "-Xmx4096M",
             ]
+        );
+    }
+
+    #[test]
+    fn the_assembly_reuses_the_training_line_without_its_aot_phase_options() {
+        // The shape the training run actually spawns: the AOT pair in front,
+        // then the phase options, then the profile's and the launcher's flags.
+        let mut args = vec![
+            "-XX:+UnlockDiagnosticVMOptions".to_string(),
+            "-XX:+AOTStreamableObjects".to_string(),
+            "-XX:AOTConfiguration=.aotium-aot/abc/session.aot.new.config".to_string(),
+            "-XX:AOTMode=record".to_string(),
+            "-Xlog:class+load=info:file=.aotium-aot/abc/class.log".to_string(),
+            "-Xlog:aot=info:file=.aotium-aot/abc/aot.log".to_string(),
+            "-javaagent:1.8.9.aot-agent.jar".to_string(),
+            "-Daotium.aot.preload=1".to_string(),
+            "--add-exports".to_string(),
+            "java.base/jdk.internal.misc=ALL-UNNAMED".to_string(),
+            "-cp".to_string(),
+            "1.8.9.jar:../../libraries/a.jar".to_string(),
+            "-XX:+UseZGC".to_string(),
+            "-Xmx4096M".to_string(),
+            "net.minecraft.client.main.Main".to_string(),
+            "--username".to_string(),
+            "Steve".to_string(),
+        ];
+        crate::launch::ensure_aot_jvm_options(&mut args);
+        assert_eq!(
+            assembly_jvm_options(&args),
+            [
+                "-XX:+UnlockDiagnosticVMOptions",
+                "-XX:+AOTStreamableObjects",
+                "--add-exports",
+                "java.base/jdk.internal.misc=ALL-UNNAMED",
+                "-XX:+UseZGC",
+                "-Xmx4096M",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_aot_options_are_added_once_ahead_of_the_unlock_they_need() {
+        // A profile that adds `--add-exports` passes the unlock itself; the
+        // pair still ends up at the front, exactly once, in unlock-first order.
+        let mut args = vec![
+            "-Djava.library.path=natives".to_string(),
+            "-XX:+UnlockDiagnosticVMOptions".to_string(),
+            "-XX:+UseZGC".to_string(),
+            "Main".to_string(),
+            "--username".to_string(),
+            "Steve".to_string(),
+        ];
+        crate::launch::ensure_aot_jvm_options(&mut args);
+        assert_eq!(
+            args,
+            [
+                "-XX:+UnlockDiagnosticVMOptions",
+                "-XX:+AOTStreamableObjects",
+                "-Djava.library.path=natives",
+                "-XX:+UseZGC",
+                "Main",
+                "--username",
+                "Steve",
+            ]
+        );
+        // Running it twice must not stack copies: the training line is built
+        // once, but replay adds the pair to a profile that may already have it.
+        crate::launch::ensure_aot_jvm_options(&mut args);
+        assert_eq!(
+            args.iter()
+                .filter(|arg| *arg == "-XX:+AOTStreamableObjects")
+                .count(),
+            1
         );
     }
 

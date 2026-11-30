@@ -7,7 +7,8 @@
 //! - `java` chooses and probes a managed runtime;
 //! - `natives` locates native libraries and works around LWJGL 3.1/3.2's
 //!   ASCII-only native path handling;
-//! - `aot_cache` decides whether a trained cache can be replayed;
+//! - `aot_cache` decides whether a trained cache can be replayed, and holds the
+//!   JVM options every AOT phase shares;
 //! - `agents` holds the embedded legacy agent.
 //!
 //! [`prepare`] builds the command without running anything, which keeps the
@@ -30,6 +31,7 @@ mod natives;
 mod tests;
 
 pub use aot_cache::aot_status;
+pub(crate) use aot_cache::ensure_aot_jvm_options;
 pub use java::{
     find_java, launch_path, parse_java_major, probe_java, uses_launchwrapper, LaunchPath,
     LAUNCHWRAPPER, LEGACY_MAIN,

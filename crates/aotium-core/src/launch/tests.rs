@@ -253,6 +253,33 @@ fn a_finished_training_run_pins_the_launch_to_its_own_jvm_and_cache() {
         "{:?}",
         launch.command.args
     );
+    // A replay without the pair the cache was trained and assembled with makes
+    // the JVM drop the cache without failing, so the flags have to be on the
+    // replay line and the unlock has to come first.
+    let unlock = launch
+        .command
+        .args
+        .iter()
+        .position(|arg| arg == "-XX:+UnlockDiagnosticVMOptions")
+        .expect("diagnostic unlock on the replay line");
+    let streamable = launch
+        .command
+        .args
+        .iter()
+        .position(|arg| arg == "-XX:+AOTStreamableObjects")
+        .expect("streamable heap on the replay line");
+    assert!(unlock < streamable, "{:?}", launch.command.args);
+    assert_eq!(
+        launch
+            .command
+            .args
+            .iter()
+            .filter(|arg| *arg == "-XX:+AOTStreamableObjects")
+            .count(),
+        1,
+        "{:?}",
+        launch.command.args
+    );
     assert!(
         launch
             .command

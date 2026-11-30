@@ -1,12 +1,49 @@
 //! Reading a trained AOT cache next to a version.
 //!
-//! Training lives in [`crate::aot`]; this module only decides whether the
-//! artifacts are present and whether the exact JVM build they were trained with
-//! is still installed.
+//! Training lives in [`crate::aot`]; this module decides whether the artifacts
+//! are present, whether the exact JVM build they were trained with is still
+//! installed, and which JVM options every AOT phase has to share.
 
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
+
+/// JVM options that training, assembly and replay all have to carry.
+///
+/// `-XX:+AOTStreamableObjects` makes the cache writer stream an object larger
+/// than `MIN_GC_REGION_ALIGNMENT` (256 KiB) instead of refusing to archive it.
+/// Sodium grows `sun.util.locale.BaseLocale`'s cache to a 262,160 B
+/// `ConcurrentHashMap` node array — 16 bytes over that limit — and the array
+/// sits deep in the object graph, where the writer cannot silently skip it, so
+/// the assembly ends in `unrecoverable_writing_error`. It is a diagnostic flag,
+/// hence the unlock in front of it.
+///
+/// The three command lines must agree. The configuration records flag state and
+/// the JVM disables a cache whose recorded state differs, so a run that trained
+/// with these options and replayed without them would lose the cache silently —
+/// the most expensive failure mode this feature has.
+pub(crate) const AOT_JVM_OPTIONS: [&str; 2] = [
+    "-XX:+UnlockDiagnosticVMOptions",
+    "-XX:+AOTStreamableObjects",
+];
+
+/// Puts [`AOT_JVM_OPTIONS`] at the front of a JVM command line exactly once.
+///
+/// Front is the only position that always works: `-XX:+AOTStreamableObjects` is
+/// rejected unless `-XX:+UnlockDiagnosticVMOptions` was parsed first, and
+/// anything behind the main class is an application argument, not a VM option.
+/// Profiles that add `--add-exports` already pass the unlock themselves, so
+/// existing copies are dropped before the pair is spliced in — one copy per
+/// option keeps the training, assembly and replay lines comparable by eye.
+pub(crate) fn ensure_aot_jvm_options(args: &mut Vec<String>) {
+    args.retain(|arg| !AOT_JVM_OPTIONS.contains(&arg.as_str()));
+    let mut options: Vec<String> = AOT_JVM_OPTIONS
+        .iter()
+        .map(|option| option.to_string())
+        .collect();
+    options.append(args);
+    *args = options;
+}
 
 /// The AOT cache and the exact JVM it was trained with, if both still exist.
 ///

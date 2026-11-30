@@ -458,6 +458,9 @@ pub(super) fn prepare_inner(
         let cache = jvm_ascii_path(&selection.cache, &game_dir);
         args.insert(0, format!("-XX:AOTCache={}", cache.display()));
         args.insert(1, format!("-javaagent:{}", selection.agent.display()));
+        // The replay line must carry the same AOT options the cache was
+        // trained and assembled with; see `AOT_JVM_OPTIONS`.
+        crate::launch::ensure_aot_jvm_options(&mut args);
     }
 
     Ok(Launch {
