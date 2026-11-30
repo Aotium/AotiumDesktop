@@ -29,4 +29,75 @@ fn main() {
             );
         }
     }
+
+    // The About dialog names the commit the binary was built from. Nothing in
+    // the sources says what it is, and the build script is the only build-time
+    // step allowed to run `git`.
+    //
+    // A workflow may name the commit itself through `AOTIUM_BUILD_COMMIT`, and
+    // it has to: a pull request is built from a merge commit that the runner
+    // creates locally and never pushes, so the hash in that checkout belongs to
+    // no branch. The named commit wins over anything `git` can report, and the
+    // checkout is then taken as clean — the commit was named, not inferred.
+    println!("cargo:rerun-if-env-changed=AOTIUM_BUILD_COMMIT");
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
+    let named = std::env::var("AOTIUM_BUILD_COMMIT")
+        .ok()
+        .filter(|sha| !sha.trim().is_empty())
+        .map(|sha| short(&sha));
+
+    // `git` is not guaranteed to exist — a source tarball, or any build from a
+    // vendored tree without `.git`, has to keep compiling — so every failure
+    // degrades to "unknown" rather than panicking.
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+
+    let revision = if let Some(sha) = named {
+        sha
+    } else if let Some(hash) = git(&["rev-parse", "--short=7", "HEAD"]) {
+        // Cargo caches build-script output, so the files that identify the
+        // commit have to be declared: switching branches rewrites `HEAD`,
+        // committing on a branch only rewrites the branch ref. Without both
+        // a rebuild would keep stamping the previous commit.
+        let git_dir = root.join(".git");
+        println!("cargo:rerun-if-changed={}", git_dir.join("HEAD").display());
+        if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"]) {
+            let path = git_dir.join(reference);
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+        // Uncommitted changes mean the hash alone would misdescribe the
+        // binary. Untracked files are ignored: they do not change what the
+        // commit contains, and this runs on every build.
+        let dirty = git(&["status", "--porcelain", "--untracked-files=no"])
+            .is_some_and(|status| !status.is_empty());
+        if dirty {
+            format!("{hash}-dirty")
+        } else {
+            hash
+        }
+    } else {
+        // Last resort for a build without `git`: CI still knows which revision
+        // it queued, and that is closer than "unknown".
+        std::env::var("GITHUB_SHA")
+            .ok()
+            .filter(|sha| !sha.trim().is_empty())
+            .map_or_else(|| "unknown".to_owned(), |sha| short(&sha))
+    };
+    println!("cargo:rustc-env=AOTIUM_BUILD_COMMIT={revision}");
+}
+
+/// The abbreviated form of a commit id: seven characters, as `--short=7`
+/// prints it. Full ids arrive from CI environment variables.
+fn short(sha: &str) -> String {
+    sha.trim().chars().take(7).collect()
 }

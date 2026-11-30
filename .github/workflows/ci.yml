@@ -53,6 +53,11 @@ jobs:
     name: Windows build and test
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # Stamped into the About dialog by crates/aotium-gui/build.rs. On a pull
+      # request `github.sha` is the merge commit the runner fakes locally, so
+      # the branch head is the revision the artifact actually stands for.
+      AOTIUM_BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,6 +131,8 @@ jobs:
     # worth supporting instead; the check at the end of the job enforces it.
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    env:
+      AOTIUM_BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

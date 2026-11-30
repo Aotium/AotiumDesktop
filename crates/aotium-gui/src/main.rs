@@ -59,6 +59,11 @@ mod widgets;
 
 pub(crate) use loading::LoadingKey;
 
+/// The commit this binary was built from, stamped by `build.rs`: seven hex
+/// digits, suffixed `-dirty` when the checkout had uncommitted changes, or
+/// `unknown` when the build found neither a named commit nor a `git` checkout.
+const COMMIT: &str = env!("AOTIUM_BUILD_COMMIT");
+
 struct Launcher {
     state: State,
     client: reqwest::Client,
@@ -882,8 +887,9 @@ impl Launcher {
 
     /// The Help → About dialog.
     ///
-    /// It carries the title exactly as the title bar draws it, the licence and
-    /// the project link; nothing else belongs in it.
+    /// It carries the title exactly as the title bar draws it, the build's
+    /// version and commit, the licence and the project link; nothing else
+    /// belongs in it.
     pub(crate) fn about_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.about_open {
             return None;
@@ -914,6 +920,12 @@ impl Launcher {
             .border_color(rgb(colors.border_default))
             .w(px(layout::DIALOG))
             .child(titlebar_label(colors, "Aotium Desktop"))
+            .child(
+                div()
+                    .text_size(px(font::BODY))
+                    .text_color(rgb(colors.text_primary))
+                    .child(format!("版本：{}（{}）", env!("CARGO_PKG_VERSION"), COMMIT)),
+            )
             .child(
                 div()
                     .text_size(px(font::BODY))
