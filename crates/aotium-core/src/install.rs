@@ -548,7 +548,29 @@ fn spawn_install_with(
             // what is actually on disk. A failure here fails the install: there
             // is no unmapped profile to fall back to.
             if client_replaced {
-                remap_client(&root, &deps, &list_dir, source, &version, &plan, &sender).await?;
+                // A loader profile runs in the loader's namespace, so that is
+                // what its jar is rewritten into; the launch tells Fabric the
+                // jar is already intermediary and the loader skips its own
+                // game-remap pass.
+                let target = match loader {
+                    Loader::Fabric if crate::mappings::has_intermediary(&version) => {
+                        crate::mappings::Target::Intermediary
+                    }
+                    // A plain install, and a loader on the unobfuscated 26.x
+                    // line where Fabric has no intermediary to translate to.
+                    _ => crate::mappings::Target::Named,
+                };
+                remap_client(
+                    &root,
+                    &deps,
+                    &list_dir,
+                    source,
+                    &version,
+                    target,
+                    &plan,
+                    &sender,
+                )
+                .await?;
             }
 
             // The aria2 list only says what to fetch; natives jars also have to
@@ -606,12 +628,14 @@ fn spawn_install_with(
 ///
 /// Every failure is returned: the install reports the version as failed rather
 /// than leaving an unmapped instance behind.
+#[allow(clippy::too_many_arguments)]
 async fn remap_client(
     root: &std::path::Path,
     deps: &std::path::Path,
     cache: &std::path::Path,
     source: Source,
     version: &str,
+    target: crate::mappings::Target,
     plan: &mdt::plan::DownloadPlan,
     sender: &Sender<InstallEvent>,
 ) -> Result<()> {
@@ -632,6 +656,7 @@ async fn remap_client(
         cache,
         source,
         version,
+        target,
         &jar,
         library_classpath(root, plan),
         move |line| {
@@ -672,6 +697,11 @@ pub(crate) fn library_classpath(
 /// file from the version JSON (1.14.4+), or Feather's Tiny v2 file for the older,
 /// MCP-era releases; a version whose JSON has no mappings and is not that old is
 /// already unobfuscated and is left alone.
+///
+/// `target` selects the namespace: `named` for a plain install, `intermediary`
+/// for a Fabric profile. A loader profile has to be in the loader's own runtime
+/// namespace, and the jar is stamped with it afterwards so the launch knows to
+/// declare it (`fabric.gameMappingNamespace`) and the loader skips remapping.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn remap_jar(
     root: &std::path::Path,
@@ -679,6 +709,7 @@ pub(crate) async fn remap_jar(
     cache: &std::path::Path,
     source: Source,
     mc_version: &str,
+    target: crate::mappings::Target,
     jar: &std::path::Path,
     classpath: Vec<PathBuf>,
     log: impl Fn(String) + Send + 'static,
@@ -696,8 +727,15 @@ pub(crate) async fn remap_jar(
                 Error::network(format!("重映射：无法读取 {mc_version} 的版本清单：{error}"))
             })?;
     let http = crate::http::async_client()?;
-    let Some(mappings) =
-        crate::mappings::resolve(mc_version, Some(&json), cache, client.mirror(), &http).await?
+    let Some(mappings) = crate::mappings::resolve(
+        mc_version,
+        target,
+        Some(&json),
+        cache,
+        client.mirror(),
+        &http,
+    )
+    .await?
     else {
         log(format!("重映射：{mc_version} 的核心文件没有混淆，跳过"));
         return Ok(());
@@ -720,12 +758,17 @@ pub(crate) async fn remap_jar(
         to: mappings.to.to_string(),
         classpath,
     };
+    let namespace = mappings.to;
     tokio::task::spawn_blocking(move || {
         crate::remap::run(&request, log)?;
         Ok::<_, Error>(())
     })
     .await
     .map_err(|error| Error::internal(format!("重映射线程异常结束：{error}")))??;
+    // The launch reads this to know what the jar already is; a loader profile
+    // rewritten into `intermediary` must say so, or the loader remaps it again
+    // from `official` and finds nothing.
+    crate::jar::stamp_mapping_namespace(jar, namespace)?;
     Ok(())
 }
 

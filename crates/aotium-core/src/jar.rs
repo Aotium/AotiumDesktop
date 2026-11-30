@@ -142,20 +142,27 @@ fn rewrite(path: &Path, strip_class_path: bool) -> Result<bool> {
     let _ = fs::remove_file(&tmp);
     // Keep the original until the replacement is complete; a failed rewrite
     // must leave the installed jar untouched and no temporary behind.
-    let result = write_normalized(path, &tmp, strip_class_path).and_then(|()| publish(&tmp, path));
+    let result =
+        write_normalized(path, &tmp, strip_class_path, None).and_then(|()| publish(&tmp, path));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result.map(|()| true)
 }
 
-fn write_normalized(source: &Path, tmp: &Path, strip_class_path: bool) -> Result<()> {
+fn write_normalized(
+    source: &Path,
+    tmp: &Path,
+    strip_class_path: bool,
+    namespace: Option<&str>,
+) -> Result<()> {
     let mut archive = zip::ZipArchive::new(BufReader::new(open(source)?))
         .map_err(|error| Error::invalid(format!("无法解析 {}: {error}", source.display())))?;
     let output = File::create(tmp)
         .map_err(|error| Error::io(format!("无法写入 {}", tmp.display()), error))?;
     let mut writer = zip::ZipWriter::new(output);
     let mut names = std::collections::HashSet::new();
+    let mut saw_manifest = false;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -173,16 +180,21 @@ fn write_normalized(source: &Path, tmp: &Path, strip_class_path: bool) -> Result
         let options =
             zip::write::SimpleFileOptions::default().compression_method(entry.compression());
         if name.eq_ignore_ascii_case("META-INF/MANIFEST.MF") {
+            saw_manifest = true;
             let mut text = String::new();
             entry
                 .read_to_string(&mut text)
                 .map_err(|error| Error::invalid(format!("无法读取 {name}: {error}")))?;
             check_manifest(&text, strip_class_path)?;
+            let mut manifest = cleaned_manifest(&text, strip_class_path);
+            if let Some(namespace) = namespace {
+                manifest = stamped_manifest(&manifest, namespace);
+            }
             writer
                 .start_file(&name, options)
                 .map_err(|error| Error::invalid(format!("无法写入 jar 条目 {name}: {error}")))?;
             writer
-                .write_all(cleaned_manifest(&text, strip_class_path).as_bytes())
+                .write_all(manifest.as_bytes())
                 .map_err(|error| Error::invalid(format!("无法写入 jar 条目 {name}: {error}")))?;
             continue;
         }
@@ -196,6 +208,21 @@ fn write_normalized(source: &Path, tmp: &Path, strip_class_path: bool) -> Result
                 .map_err(|error| Error::invalid(format!("无法写入 jar 条目 {name}: {error}")))?;
             io::copy(&mut entry, &mut writer)
                 .map_err(|error| Error::invalid(format!("无法复制 jar 条目 {name}: {error}")))?;
+        }
+    }
+    // A jar without a manifest (the test fixtures, and some hand-built mods)
+    // still has to carry the stamp.
+    if let Some(namespace) = namespace {
+        if !saw_manifest {
+            writer
+                .start_file(
+                    "META-INF/MANIFEST.MF",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .map_err(|error| Error::invalid(format!("无法写入 manifest: {error}")))?;
+            writer
+                .write_all(stamped_manifest("Manifest-Version: 1.0\n", namespace).as_bytes())
+                .map_err(|error| Error::invalid(format!("无法写入 manifest: {error}")))?;
         }
     }
     writer
@@ -215,6 +242,74 @@ fn publish(tmp: &Path, path: &Path) -> Result<()> {
             .map_err(|error| Error::io(format!("无法重命名 {}", path.display()), error))?;
     }
     Ok(())
+}
+
+/// The namespace the launcher rewrote this jar into, from its manifest.
+///
+/// The launch reads it to decide what the jar already is: a loader profile
+/// rewritten into `intermediary` must tell the loader so, or the loader will
+/// remap it again from `official` and find nothing. A jar without the stamp is
+/// the raw download (or one installed before the remap step existed), and the
+/// loader keeps doing its own remap for it.
+pub(crate) fn mapping_namespace(jar: &Path) -> Option<String> {
+    let mut archive = zip::ZipArchive::new(BufReader::new(File::open(jar).ok()?)).ok()?;
+    let mut manifest = String::new();
+    archive
+        .by_name("META-INF/MANIFEST.MF")
+        .ok()?
+        .read_to_string(&mut manifest)
+        .ok()?;
+    manifest.lines().find_map(|line| {
+        let (name, value) = line.trim_end_matches('\r').split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case(MAPPING_NAMESPACE_ATTRIBUTE)
+            .then(|| value.trim().to_string())
+    })
+}
+
+/// Record the namespace the jar was rewritten into, in its main manifest section.
+///
+/// Idempotent: an existing attribute is replaced, so a second remap or a repair
+/// cannot accumulate copies. The rest of the jar is copied entry by entry and the
+/// original is replaced only once the rewrite is complete.
+pub(crate) fn stamp_mapping_namespace(jar: &Path, namespace: &str) -> Result<()> {
+    let tmp = jar.with_extension("namespace");
+    let _ = fs::remove_file(&tmp);
+    let result =
+        write_normalized(jar, &tmp, false, Some(namespace)).and_then(|()| publish(&tmp, jar));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+const MAPPING_NAMESPACE_ATTRIBUTE: &str = "Aotium-Mapping-Namespace";
+
+/// `manifest` with the mapping attribute set to `namespace`.
+fn stamped_manifest(manifest: &str, namespace: &str) -> String {
+    let mut out = String::with_capacity(manifest.len() + 64);
+    let mut replaced = false;
+    for line in manifest.split_inclusive('\n') {
+        let is_attribute = line.split_once(':').is_some_and(|(name, _)| {
+            name.trim()
+                .eq_ignore_ascii_case(MAPPING_NAMESPACE_ATTRIBUTE)
+        });
+        if is_attribute {
+            if !replaced {
+                out.push_str(&format!("{MAPPING_NAMESPACE_ATTRIBUTE}: {namespace}\n"));
+                replaced = true;
+            }
+            continue;
+        }
+        out.push_str(line);
+    }
+    if !replaced {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&format!("{MAPPING_NAMESPACE_ATTRIBUTE}: {namespace}\n"));
+    }
+    out
 }
 
 /// Unpack a natives archive into `into`.
@@ -404,6 +499,45 @@ mod tests {
         let mut text = String::new();
         entry.read_to_string(&mut text).unwrap();
         text
+    }
+
+    #[test]
+    fn the_mapping_namespace_round_trips_and_survives_normalizing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("client.jar");
+        jar(
+            &path,
+            &[
+                ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n"),
+                ("ave.class", b"class"),
+            ],
+        );
+        assert!(mapping_namespace(&path).is_none(), "a raw jar has no stamp");
+
+        stamp_mapping_namespace(&path, "intermediary").unwrap();
+        assert_eq!(mapping_namespace(&path).as_deref(), Some("intermediary"));
+        assert!(names(&path).contains(&"ave.class".to_string()));
+
+        // Stamping again replaces the attribute instead of duplicating it.
+        stamp_mapping_namespace(&path, "named").unwrap();
+        assert_eq!(mapping_namespace(&path).as_deref(), Some("named"));
+        assert_eq!(
+            manifest(&path).matches("Aotium-Mapping-Namespace:").count(),
+            1
+        );
+
+        // The launch normalizes the class path; the attribute is in the main
+        // section, so it must survive.
+        normalize(&path).unwrap();
+        assert_eq!(mapping_namespace(&path).as_deref(), Some("named"));
+    }
+
+    #[test]
+    fn a_jar_without_a_manifest_has_no_namespace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.jar");
+        jar(&path, &[("a.class", b"class")]);
+        assert!(mapping_namespace(&path).is_none());
     }
 
     #[test]

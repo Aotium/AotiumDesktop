@@ -210,6 +210,13 @@ fn prepare_uses_a_downloaded_runtime_when_it_has_one() {
     .unwrap();
     assert_eq!(launch.command.exe, java, "the managed runtime is used");
     assert_eq!(launch.java_major, 28);
+    // A plain install is named, not intermediary, so nothing claims a loader
+    // namespace.
+    assert!(!launch
+        .command
+        .args
+        .iter()
+        .any(|arg| arg.starts_with("-Dfabric.gameMappingNamespace=")));
 }
 
 #[test]
@@ -656,6 +663,12 @@ fn a_loader_profile_merges_its_parent_and_wins_the_classpath_order() {
         runtimes: Some(managed_runtime(tmp.path(), 28)),
         ..Options::default()
     };
+    // The install rewrote this jar into Fabric's namespace before recording it.
+    crate::jar::stamp_mapping_namespace(
+        &tmp.path().join("versions/1.8.9+Fabric0.15.11/1.8.9.jar"),
+        "intermediary",
+    )
+    .unwrap();
     let launch = prepare(tmp.path(), "1.8.9+Fabric0.15.11", &creds, &options).unwrap();
 
     assert_eq!(
@@ -696,6 +709,42 @@ fn a_loader_profile_merges_its_parent_and_wins_the_classpath_order() {
         .iter()
         .any(|arg| arg.starts_with("-Djava.library.path=")));
     assert!(launch.command.args.iter().any(|arg| arg == "-Xmx2048M"));
+    // The install rewrote the loader's jar to `intermediary`; declaring that as
+    // the game namespace is what makes Fabric skip its own remap pass.
+    assert!(
+        launch
+            .command
+            .args
+            .iter()
+            .any(|arg| arg == "-Dfabric.gameMappingNamespace=intermediary"),
+        "{:?}",
+        launch.command.args
+    );
+}
+
+#[test]
+fn an_unstamped_loader_jar_keeps_the_loaders_own_remap() {
+    // A profile installed before the remap step (or repaired from a raw
+    // download) still carries `official` names; claiming `intermediary` there
+    // would make the loader skip the remap and hand the game a jar it cannot
+    // resolve. The stamp in the jar is what decides, not the profile marker.
+    let tmp = tempfile::tempdir().unwrap();
+    fixture(tmp.path());
+    let creds = Credentials::offline("Steve");
+    let options = Options {
+        runtimes: Some(managed_runtime(tmp.path(), 28)),
+        ..Options::default()
+    };
+    let launch = prepare(tmp.path(), "1.8.9+Fabric0.15.11", &creds, &options).unwrap();
+    assert!(
+        !launch
+            .command
+            .args
+            .iter()
+            .any(|arg| arg.starts_with("-Dfabric.gameMappingNamespace=")),
+        "{:?}",
+        launch.command.args
+    );
 }
 
 #[test]

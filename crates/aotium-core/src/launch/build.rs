@@ -380,6 +380,17 @@ pub(super) fn prepare_inner(
         "-Dminecraft.launcher.version={}",
         env!("CARGO_PKG_VERSION")
     ));
+    // The install rewrote a loader's client jar into `intermediary`, Fabric's
+    // runtime namespace. Telling the loader that is what makes its game-remap
+    // step a no-op: `GameProviderHelper.deobfuscate` returns the input untouched
+    // when the declared game namespace equals the runtime namespace. Without
+    // this, the loader assumes `official`, finds none of the renamed classes,
+    // and hands an intermediary-named runtime a still-named jar.
+    if merged.loader
+        && crate::jar::mapping_namespace(&client_jar).as_deref() == Some("intermediary")
+    {
+        args.push("-Dfabric.gameMappingNamespace=intermediary".to_string());
+    }
     // 1.8.x is the last vanilla line that ships netty 4.0.23, and that netty
     // cannot use its epoll transport on a modern JDK: its `Unsafe` probe is
     // refused, it then prefers heap buffers, and the epoll native read gets a

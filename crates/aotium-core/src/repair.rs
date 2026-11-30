@@ -137,7 +137,7 @@ async fn repair(
         return Err(Error::missing(format!("版本目录不存在：{}", dir.display())));
     }
 
-    let (plan, base_version) =
+    let (plan, base_version, is_loader) =
         plan_for_installed(root, &list_dir, source, version_dir, report).await?;
     if plan.id != version_dir {
         return Err(Error::invalid(format!(
@@ -200,11 +200,26 @@ async fn repair(
         report.log(format!("……另有 {} 个错误文件", bad.len() - 12));
     }
 
+    // What the client jar should say it is. A loader profile must be in the
+    // loader's namespace; everything else is named. The jar's own stamp is the
+    // truth: a jar installed before this step has none, and a jar remapped by an
+    // older launcher that wrote the wrong namespace has the wrong one.
+    let client_jar = root
+        .join("versions")
+        .join(version_dir)
+        .join(format!("{version_dir}.jar"));
+    let expected = if is_loader && crate::mappings::has_intermediary(&base_version) {
+        "intermediary"
+    } else {
+        "named"
+    };
+    let stale_names = crate::jar::mapping_namespace(&client_jar).as_deref() != Some(expected);
+
     if bad.is_empty() {
         // An instance installed before the remap step has nothing wrong on
-        // disk, but its client jar still carries obfuscated names. Remap once
-        // and record that it happened.
-        if !state.remapped {
+        // disk, but its client jar still carries obfuscated (or the wrong)
+        // names. Remap once and record that it happened.
+        if !state.remapped || stale_names {
             remap_client(
                 root,
                 deps,
@@ -212,6 +227,7 @@ async fn repair(
                 source,
                 version_dir,
                 &base_version,
+                is_loader,
                 &plan,
                 report,
             )
@@ -314,7 +330,7 @@ async fn repair(
     // The re-downloaded client jar is Mojang's raw file, and the patch above
     // only runs on that base. Rewrite its names now, before any hash is
     // recorded: a failure fails the repair, exactly like an install.
-    if client_bad || !state.remapped {
+    if client_bad || !state.remapped || stale_names {
         remap_client(
             root,
             deps,
@@ -322,6 +338,7 @@ async fn repair(
             source,
             version_dir,
             &base_version,
+            is_loader,
             &plan,
             report,
         )
@@ -382,9 +399,17 @@ async fn remap_client(
     source: Source,
     version_dir: &str,
     base_version: &str,
+    is_loader: bool,
     plan: &mdt::plan::DownloadPlan,
     report: &Reporter,
 ) -> Result<()> {
+    // A loader profile is rewritten into the loader's own namespace; a plain
+    // install gets readable names.
+    let target = if is_loader && crate::mappings::has_intermediary(base_version) {
+        crate::mappings::Target::Intermediary
+    } else {
+        crate::mappings::Target::Named
+    };
     let jar = root
         .join("versions")
         .join(version_dir)
@@ -403,6 +428,7 @@ async fn remap_client(
         cache,
         source,
         base_version,
+        target,
         &jar,
         crate::install::library_classpath(root, plan),
         move |line| log.log(line),
@@ -432,7 +458,7 @@ async fn plan_for_installed(
     source: Source,
     dir_name: &str,
     report: &Reporter,
-) -> Result<(mdt::plan::DownloadPlan, String)> {
+) -> Result<(mdt::plan::DownloadPlan, String, bool)> {
     let version_dir = root.join("versions").join(dir_name);
     let json_path = version_dir.join(format!("{dir_name}.json"));
     let text = std::fs::read_to_string(&json_path)
@@ -521,7 +547,7 @@ async fn plan_for_installed(
     // Repair only the game tree. Modrinth mods are deliberately left out:
     // resolving "latest" during a repair could add a second copy of a mod
     // beside the installed one.
-    Ok((plan, base))
+    Ok((plan, base, fabric_version.is_some()))
 }
 
 pub(crate) fn is_jar(path: &Path) -> bool {

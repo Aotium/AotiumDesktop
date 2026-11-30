@@ -31,6 +31,31 @@ const FEATHER_METADATA: &str =
     "https://maven.ornithemc.net/releases/net/ornithemc/feather/maven-metadata.xml";
 const FEATHER_REPO: &str = "https://maven.ornithemc.net/releases/net/ornithemc/feather";
 
+/// Fabric's own Maven, for the namespace a loader profile runs in.
+const FABRIC_MAVEN: &str = "https://maven.fabricmc.net/net/fabricmc/intermediary";
+
+/// Which namespace the jar is rewritten into.
+///
+/// A plain install is only ever run by the launcher, so the readable `named`
+/// namespace is the useful target. A loader profile runs inside the loader's own
+/// namespace instead: Fabric's is `intermediary`, and a jar in any other
+/// namespace would be remapped by the loader at first launch (and be broken,
+/// because the loader maps from `official`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Named,
+    Intermediary,
+}
+
+impl Target {
+    fn to(self) -> &'static str {
+        match self {
+            Target::Named => "named",
+            Target::Intermediary => "intermediary",
+        }
+    }
+}
+
 /// One mapping set ready for the remapper.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mappings {
@@ -53,6 +78,15 @@ pub enum Source {
     Feather,
     /// Nothing to do: the core files are already unobfuscated.
     AlreadyNamed,
+}
+
+/// Whether Fabric publishes an `intermediary` mapping for `version`.
+///
+/// Every obfuscated release Fabric supports has one; the unobfuscated 26.x line
+/// does not, because there is nothing to translate. A loader profile on such a
+/// release runs in `official` and needs no remap at all.
+pub fn has_intermediary(version: &str) -> bool {
+    crate::version::McVersion::parse(version).is_some_and(|parsed| parsed.major < 26)
 }
 
 /// What to use for `version` when the version JSON has (or has not) mappings.
@@ -81,6 +115,7 @@ pub fn source_for(version: &str, json_has_mappings: bool) -> Source {
 /// mapping exists — never a fallback for a failed mapping download.
 pub async fn resolve(
     version: &str,
+    target: Target,
     json: Option<&mdt::VersionJson>,
     cache: &Path,
     mirror: &mdt::Mirror,
@@ -89,6 +124,15 @@ pub async fn resolve(
     let dir = cache.join("映射");
     std::fs::create_dir_all(&dir)
         .map_err(|error| Error::io(format!("无法创建 {}", dir.display()), error))?;
+
+    if target == Target::Intermediary {
+        // 26.x ships unobfuscated and Fabric has no intermediary for it; the jar
+        // is already what the loader will run.
+        if !has_intermediary(version) {
+            return Ok(None);
+        }
+        return intermediary(version, &dir, client).await.map(Some);
+    }
 
     let official = json
         .and_then(|json| json.downloads.as_ref())
@@ -203,6 +247,65 @@ async fn feather(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
         from: "official",
         to: "named",
         label: format!("Feather 映射 {artifact}"),
+    })
+}
+
+/// Fabric's intermediary mappings for one release.
+///
+/// This is the namespace Fabric Loader runs production profiles in. A client jar
+/// already rewritten to it, with `fabric.gameMappingNamespace=intermediary` on
+/// the command line, makes the loader's own game-remap step a no-op — it
+/// compares the declared game namespace with the runtime one and returns the
+/// input untouched.
+async fn intermediary(version: &str, dir: &Path, client: &reqwest::Client) -> Result<Mappings> {
+    let tiny = dir.join(format!("{version}-intermediary.tiny"));
+    if tiny.is_file() {
+        return Ok(Mappings {
+            path: tiny,
+            from: "official",
+            to: Target::Intermediary.to(),
+            label: format!("Fabric intermediary {version}"),
+        });
+    }
+
+    let jar_name = format!("intermediary-{version}-v2.jar");
+    let jar_url = format!("{FABRIC_MAVEN}/{version}/{jar_name}");
+    let sha1 = get_text(
+        client,
+        &format!("{jar_url}.sha1"),
+        "Fabric intermediary 校验值",
+    )
+    .await
+    .ok()
+    .map(|text| {
+        text.split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    })
+    .filter(|sha1| sha1.len() == 40);
+
+    let archive = dir.join(format!(".{version}-intermediary.jar"));
+    download(
+        client,
+        &[jar_url],
+        &archive,
+        sha1.as_deref(),
+        "Fabric intermediary 映射",
+    )
+    .await?;
+    let bytes = std::fs::read(&archive)
+        .map_err(|error| Error::io(format!("无法读取 {}", archive.display()), error))?;
+    let body = extract_mappings(&bytes)?;
+    crate::fsutil::write_atomic(&tiny, &body, false)
+        .map_err(|error| Error::io(format!("无法写入 {}", tiny.display()), error))?;
+    let _ = std::fs::remove_file(&archive);
+
+    Ok(Mappings {
+        path: tiny,
+        from: "official",
+        to: Target::Intermediary.to(),
+        label: format!("Fabric intermediary {version}"),
     })
 }
 
@@ -509,6 +612,23 @@ com.mojang.blaze3d.Blaze3D -> cto:
             artifact, "a1.2.6-client+build.26",
             "the client jar is what is installed"
         );
+    }
+
+    #[test]
+    fn the_target_namespace_is_the_loaders_or_named() {
+        assert_eq!(Target::Named.to(), "named");
+        assert_eq!(Target::Intermediary.to(), "intermediary");
+    }
+
+    #[test]
+    fn intermediary_exists_only_before_26() {
+        assert!(has_intermediary("1.14"));
+        assert!(has_intermediary("1.21.11"));
+        // Weekly snapshots are not parsed by `McVersion`; they fall back to the
+        // loader's own remap, which is correct and cached.
+        assert!(!has_intermediary("25w45a"));
+        assert!(!has_intermediary("26.1"));
+        assert!(!has_intermediary("26.3-snapshot-2"));
     }
 
     #[test]

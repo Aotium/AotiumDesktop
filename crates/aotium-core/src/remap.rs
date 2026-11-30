@@ -10,6 +10,10 @@
 //! exits successfully and the file is non-empty. A failed remap leaves the
 //! downloaded jar untouched and returns an error the install reports as a failed
 //! install — there is deliberately no unmapped profile to fall back to.
+//!
+//! The caller stamps the namespace into the jar's manifest afterwards
+//! ([`crate::jar::stamp_mapping_namespace`]); the launch reads it to decide
+//! whether a loader still has to remap the jar.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
