@@ -90,6 +90,9 @@ struct Launcher {
     mods_detail_scroll: ScrollHandle,
     mods_installed_scroll: ScrollHandle,
     mods_log: LogView,
+    /// Modrinth modpacks: search results and version picker.
+    modpacks_scroll: ScrollHandle,
+    modpacks_detail_scroll: ScrollHandle,
     /// Decoded Modrinth icons, keyed by CDN URL. `None` means the fetch failed;
     /// the row then keeps its letter tile instead of retrying every frame.
     mod_icons: HashMap<String, Option<Arc<Image>>>,
@@ -119,6 +122,9 @@ struct Launcher {
     /// The Modrinth search box, created on first use like the download one.
     mods_search: Option<Entity<InputState>>,
     mods_search_sub: Option<Subscription>,
+    /// The modpack search box.
+    modpacks_search: Option<Entity<InputState>>,
+    modpacks_search_sub: Option<Subscription>,
     app_id_input: Option<Entity<InputState>>,
     app_id_sub: Option<Subscription>,
     offline_input: Option<Entity<InputState>>,
@@ -288,6 +294,8 @@ impl Launcher {
             mods_detail_scroll: ScrollHandle::default(),
             mods_installed_scroll: ScrollHandle::default(),
             mods_log: LogView::default(),
+            modpacks_scroll: ScrollHandle::default(),
+            modpacks_detail_scroll: ScrollHandle::default(),
             mod_icons: HashMap::new(),
             mod_icons_loading: std::collections::HashSet::new(),
             icon_client,
@@ -300,6 +308,8 @@ impl Launcher {
             search_sub: None,
             mods_search: None,
             mods_search_sub: None,
+            modpacks_search: None,
+            modpacks_search_sub: None,
             app_id_input: None,
             app_id_sub: None,
             offline_input: None,
@@ -541,13 +551,28 @@ fn titlebar_menu_popup(
         .rounded(px(radius::SM))
         .py(px(space::XS));
     popup = match menu {
-        TitlebarMenu::File => popup.child(titlebar_menu_row(
-            "titlebar-menu-open-data",
-            "打开数据目录(O)…",
-            colors,
-            cx,
-            |this, cx| this.open_data_folder(cx),
-        )),
+        TitlebarMenu::File => popup
+            .child(titlebar_menu_row(
+                "titlebar-menu-import-pack",
+                "导入整合包文件(I)…",
+                colors,
+                cx,
+                |this, cx| this.import_modpack(cx),
+            ))
+            .child(titlebar_menu_row(
+                "titlebar-menu-export-pack",
+                "导出为整合包(E)…",
+                colors,
+                cx,
+                |this, cx| this.export_modpack(cx),
+            ))
+            .child(titlebar_menu_row(
+                "titlebar-menu-open-data",
+                "打开数据目录(O)…",
+                colors,
+                cx,
+                |this, cx| this.open_data_folder(cx),
+            )),
         TitlebarMenu::Account => popup.child(titlebar_menu_row(
             "titlebar-menu-login",
             "登录(L)…",
@@ -640,6 +665,14 @@ impl Launcher {
         // An open menu picks its own letters first: 文件 → 打开数据目录(O)…,
         // 账户 → 登录(L)…
         match (self.titlebar_menu, letter) {
+            (Some(TitlebarMenu::File), 'I') => {
+                self.import_modpack(cx);
+                return true;
+            }
+            (Some(TitlebarMenu::File), 'E') => {
+                self.export_modpack(cx);
+                return true;
+            }
             (Some(TitlebarMenu::File), 'O') => {
                 self.open_data_folder(cx);
                 return true;
@@ -732,6 +765,103 @@ impl Launcher {
     fn export_script_to(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         self.state.request_export_launch_script(path);
         self.refresh(cx);
+    }
+
+    /// 文件 → 导入整合包文件(I)…
+    ///
+    /// Local `.mrpack` import works without the Modrinth page: the player may
+    /// have downloaded the pack in a browser, and the file already contains
+    /// everything the installer needs.
+    fn import_modpack(&mut self, cx: &mut Context<Self>) {
+        self.titlebar_menu = None;
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择 .mrpack 整合包文件".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = match prompt.await {
+                Ok(answer) => answer,
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.state.log(format!("无法打开文件对话框：{error}"));
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            match answer {
+                Ok(Some(paths)) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        let _ = this.update(cx, |this, cx| {
+                            this.state.import_modpack(path);
+                            this.refresh(cx);
+                        });
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.state.log(format!("无法打开文件对话框：{error}"));
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 文件 → 导出为整合包(E)…
+    ///
+    /// The selected instance becomes a self-contained `.mrpack`: its mods,
+    /// configs and resource packs go into `overrides/`.
+    fn export_modpack(&mut self, cx: &mut Context<Self>) {
+        self.titlebar_menu = None;
+        let Some(version) = self.state.selected_version() else {
+            self.state.log("没有选中的版本");
+            cx.notify();
+            return;
+        };
+        let directory = self.state.root.join("versions").join(&version.dir);
+        let suggested = format!("{}.mrpack", version.dir);
+        let prompt = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let answer = match prompt.await {
+                Ok(answer) => answer,
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.state.log(format!("无法打开保存对话框：{error}"));
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            match answer {
+                Ok(Some(path)) => {
+                    let path = if path
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mrpack"))
+                    {
+                        path
+                    } else {
+                        path.with_extension("mrpack")
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        this.state.export_modpack(path);
+                        this.refresh(cx);
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.state.log(format!("无法打开保存对话框：{error}"));
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     /// 文件 → 打开数据目录(O)…
@@ -848,6 +978,7 @@ impl Render for Launcher {
                 Screen::Accounts => self.accounts_screen(cx).into_any_element(),
                 Screen::Login => self.login_screen(window, cx).into_any_element(),
                 Screen::Download => self.download_screen(window, cx).into_any_element(),
+                Screen::Modpacks => self.modpacks_screen(window, cx).into_any_element(),
                 Screen::Java => self.java_screen(window, cx).into_any_element(),
                 Screen::Music => self.music_screen(window, cx).into_any_element(),
                 Screen::Mods => self.mods_screen(window, cx).into_any_element(),

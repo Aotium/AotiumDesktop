@@ -6,8 +6,10 @@
 //! request.
 //!
 //! Everything here is deliberately scoped to Fabric. NeoForge, Forge, Quilt-only
-//! builds, LiteLoader and modpacks are filtered out at the query, not handled
-//! and then hidden: a row the launcher cannot install is worse than no row.
+//! builds and LiteLoader are filtered out at the query, not handled and then
+//! hidden: a row the launcher cannot install is worse than no row. Modpacks use
+//! the same rules in [`crate::modpack`] and have their own search entry points
+//! below; Forge/NeoForge/Quilt packs never reach a row.
 //!
 //! Installed files are tracked in `mods/.aotium-mods.json`. Filenames alone
 //! cannot tell one build from another, and deleting a jar the player put there
@@ -78,6 +80,10 @@ pub struct SearchHit {
     pub environment: Vec<String>,
     #[serde(default)]
     pub game_versions: Vec<String>,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default)]
+    pub project_type: String,
 }
 
 /// One published version, filtered by the caller to Fabric + one game version.
@@ -117,6 +123,14 @@ impl Version {
             .iter()
             .find(|file| file.primary && file.is_mod_jar())
             .or_else(|| self.files.iter().find(|file| file.is_mod_jar()))
+    }
+
+    /// The `.mrpack` this version publishes. A mod version has none.
+    pub fn pack_file(&self) -> Option<&File> {
+        self.files
+            .iter()
+            .find(|file| file.primary && file.is_pack())
+            .or_else(|| self.files.iter().find(|file| file.is_pack()))
     }
 
     pub fn file_size(&self) -> u64 {
@@ -186,6 +200,11 @@ pub struct File {
 }
 
 impl File {
+    fn is_pack(&self) -> bool {
+        self.filename.to_ascii_lowercase().ends_with(".mrpack")
+            && !matches!(self.file_type.as_deref(), Some("sources-jar" | "dev-jar"))
+    }
+
     fn is_mod_jar(&self) -> bool {
         let name = self.filename.to_ascii_lowercase();
         let excluded_type = matches!(
@@ -355,6 +374,23 @@ pub enum VersionsEvent {
     Failed(String),
 }
 
+/// Reports from a modpack search request.
+#[derive(Debug)]
+pub enum PackSearchEvent {
+    Loaded(Vec<SearchHit>),
+    Failed(String),
+}
+
+/// Reports from a modpack's version list.
+#[derive(Debug)]
+pub enum PackVersionsEvent {
+    Loaded {
+        project_id: String,
+        versions: Vec<Version>,
+    },
+    Failed(String),
+}
+
 /// Reports from one install run.
 #[derive(Debug)]
 pub enum InstallEvent {
@@ -381,6 +417,41 @@ pub fn spawn_search(game_version: String, query: String) -> Receiver<SearchEvent
                 let client = crate::http::async_client()?;
                 let hits = search(&client, &game_version, &query).await?;
                 let _ = sender.send(SearchEvent::Loaded { game_version, hits });
+                Ok(())
+            })
+        },
+    )
+}
+
+pub fn spawn_pack_search(query: String) -> Receiver<PackSearchEvent> {
+    crate::task::spawn_reporter(
+        "aotium-modrinth-pack-search",
+        |error| PackSearchEvent::Failed(error.user_message()),
+        move |sender| {
+            let runtime = runtime()?;
+            runtime.block_on(async move {
+                let client = crate::http::async_client()?;
+                let hits = search_packs(&client, &query).await?;
+                let _ = sender.send(PackSearchEvent::Loaded(hits));
+                Ok(())
+            })
+        },
+    )
+}
+
+pub fn spawn_pack_versions(project_id: String) -> Receiver<PackVersionsEvent> {
+    crate::task::spawn_reporter(
+        "aotium-modrinth-pack-versions",
+        |error| PackVersionsEvent::Failed(error.user_message()),
+        move |sender| {
+            let runtime = runtime()?;
+            runtime.block_on(async move {
+                let client = crate::http::async_client()?;
+                let versions = pack_versions_for_project(&client, &project_id).await?;
+                let _ = sender.send(PackVersionsEvent::Loaded {
+                    project_id,
+                    versions,
+                });
                 Ok(())
             })
         },
@@ -510,6 +581,84 @@ async fn search(
                     .any(|value| is_client_environment(value))
         })
         .collect())
+}
+
+async fn search_packs(client: &reqwest::Client, query: &str) -> Result<Vec<SearchHit>> {
+    let facets = "[[\"categories:fabric\"],[\"project_type:modpack\"]]";
+    let index = if query.trim().is_empty() {
+        "downloads"
+    } else {
+        "relevance"
+    };
+    let limit = SEARCH_LIMIT.to_string();
+    let url = query_url(
+        &format!("{API}/search"),
+        &[
+            ("query", query),
+            ("facets", facets),
+            ("index", index),
+            ("limit", limit.as_str()),
+        ],
+    )?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| Error::network(format!("请求 Modrinth 整合包搜索失败：{error}")))?;
+    let response = success(response, "Modrinth 整合包搜索").await?;
+    let parsed: SearchResponse = response
+        .json()
+        .await
+        .map_err(|error| Error::network(format!("Modrinth 整合包搜索结果无法解析：{error}")))?;
+    Ok(parsed
+        .hits
+        .into_iter()
+        .filter(|hit| hit.project_type == "modpack")
+        .filter(|hit| hit.categories.iter().any(|value| value == "fabric"))
+        // A pack that also advertises Forge/NeoForge/Quilt is not a Fabric-only
+        // pack; its version list would be empty, so it is not a row at all.
+        .filter(|hit| {
+            !hit.categories.iter().any(|value| {
+                matches!(
+                    value.as_str(),
+                    "forge" | "neoforge" | "quilt" | "liteloader" | "risugami"
+                )
+            })
+        })
+        .collect())
+}
+
+/// Modpack versions that are Fabric and carry a `.mrpack` file.
+///
+/// The search facet already asks for Fabric, but a project can publish a Forge
+/// pack later; the version filter is what keeps that row out of the picker.
+async fn pack_versions_for_project(
+    client: &reqwest::Client,
+    project_id: &str,
+) -> Result<Vec<Version>> {
+    let url = query_url(
+        &format!("{API}/project/{project_id}/version"),
+        &[("loaders", "[\"fabric\"]"), ("include_changelog", "false")],
+    )?;
+    let response =
+        client.get(url).send().await.map_err(|error| {
+            Error::network(format!("请求 Modrinth 整合包版本列表失败：{error}"))
+        })?;
+    let response = success(response, "Modrinth 整合包版本列表").await?;
+    let mut versions: Vec<Version> = response
+        .json()
+        .await
+        .map_err(|error| Error::network(format!("Modrinth 整合包版本列表无法解析：{error}")))?;
+    versions.retain(|version| {
+        version.pack_file().is_some()
+            && version.loaders.iter().any(|loader| loader == "fabric")
+            && !version
+                .loaders
+                .iter()
+                .any(|loader| matches!(loader.as_str(), "forge" | "neoforge" | "quilt"))
+    });
+    versions.sort_by(|a, b| b.date_published.cmp(&a.date_published));
+    Ok(versions)
 }
 
 async fn versions_for_project(

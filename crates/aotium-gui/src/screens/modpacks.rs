@@ -1,0 +1,389 @@
+//! Modrinth modpacks: Fabric-only search and install.
+//!
+//! The pack downloads its own Minecraft and Fabric versions, so this page does
+//! not require an instance to be selected. Installation hands over to the
+//! normal download progress screen, which owns the aria2 run and its log.
+
+use crate::widgets::*;
+use crate::*;
+
+impl Launcher {
+    pub(crate) fn modpacks_screen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let colors = theme::colors(cx);
+        let search = self.ensure_modpacks_search(window, cx);
+        let packs = self.state.modpacks.clone();
+        let status = self.state.status.clone();
+
+        let toolbar = div()
+            .h_flex()
+            .items_center()
+            .gap(px(space::MD))
+            .mb(px(space::MD))
+            .child(
+                div().flex_1().min_w(px(0.0)).child(
+                    Input::new(&search)
+                        .appearance(true)
+                        .text_size(px(font::BODY)),
+                ),
+            )
+            .child(primary_button("搜索", cx, |this, cx| {
+                this.state.search_modpacks();
+                this.refresh(cx);
+            }));
+
+        let mut results = div()
+            .id("modpacks-results")
+            .v_flex()
+            .size_full()
+            .min_h(px(0.0))
+            .p(px(space::XS))
+            .track_scroll(&self.modpacks_scroll)
+            .overflow_y_scroll();
+        if packs.searching {
+            results = results.child(
+                div()
+                    .p(px(space::MD))
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child("正在搜索 Modrinth…"),
+            );
+        } else if packs.hits.is_empty() {
+            results = results.child(
+                div()
+                    .p(px(space::MD))
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child("没有找到 Fabric 整合包"),
+            );
+        }
+        if let Some(error) = &packs.error {
+            results = results.child(
+                div()
+                    .p(px(space::MD))
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.status_warning))
+                    .child(error.clone()),
+            );
+        }
+        for (index, hit) in packs.hits.iter().enumerate() {
+            let picked = index == packs.selected;
+            let title = hit.title.clone();
+            let description = hit.description.clone();
+            let downloads = hit.downloads;
+            let initial = title.chars().next().unwrap_or('?').to_string();
+            let focused = focus::register_scrolled_row(
+                cx,
+                move |this, cx| {
+                    this.state.select_modpack_hit(index);
+                    this.refresh(cx);
+                },
+                self.modpacks_scroll.clone(),
+                index,
+            );
+            results = results.child(
+                div()
+                    .id(format!("modpack-hit-{index}"))
+                    .h_flex()
+                    .items_center()
+                    .gap(px(space::MD))
+                    .px(px(space::MD))
+                    .py(px(space::SM))
+                    .border_b(px(stroke::THIN))
+                    .border_color(rgb(if focused {
+                        colors.border_focus
+                    } else {
+                        colors.border_default
+                    }))
+                    .bg(rgb(if picked {
+                        colors.selected
+                    } else if focused {
+                        colors.hover
+                    } else {
+                        colors.canvas
+                    }))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(rgb(colors.hover)))
+                    .on_click(
+                        cx.listener(move |this: &mut Launcher, _event, _window, cx| {
+                            this.state.select_modpack_hit(index);
+                            this.refresh(cx);
+                        }),
+                    )
+                    .child(pack_icon(colors, &initial))
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .gap(px(space::XXS))
+                            .child(
+                                div()
+                                    .text_size(px(font::BODY))
+                                    .text_color(rgb(if picked {
+                                        colors.text_accent
+                                    } else {
+                                        colors.text_primary
+                                    }))
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(font::CAPTION))
+                                    .text_color(rgb(colors.text_secondary))
+                                    .child(description),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(font::CAPTION))
+                            .text_color(rgb(colors.text_secondary))
+                            .child(format!("{} 次下载", downloads)),
+                    ),
+            );
+        }
+
+        let results_shell = div()
+            .relative()
+            .flex_1()
+            .w_full()
+            .min_h(px(0.0))
+            .child(results)
+            .child(
+                div().absolute().inset_0().child(
+                    Scrollbar::vertical(&self.modpacks_scroll)
+                        .mode(ScrollbarMode::Always)
+                        .viewport_from_layout(),
+                ),
+            );
+
+        let left = panel(
+            colors,
+            &format!("Fabric 整合包 ({})", packs.hits.len()),
+            div()
+                .v_flex()
+                .size_full()
+                .min_h(px(0.0))
+                .p(px(space::MD))
+                .child(toolbar)
+                .child(results_shell),
+            true,
+        );
+
+        let right = div()
+            .v_flex()
+            .w(px(layout::DETAILS))
+            .h_full()
+            .min_h(px(0.0))
+            .child(panel(
+                colors,
+                "所选整合包",
+                self.modpacks_detail(colors, &packs, cx),
+                true,
+            ));
+
+        div()
+            .v_flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .gap(px(space::MD))
+            .child(screen_title(colors, "整合包"))
+            .child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child("仅显示 Fabric 整合包；Forge、NeoForge 和 Quilt 包会被明确拒绝，不会出现在这里。"),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .flex_1()
+                    .h_full()
+                    .items_stretch()
+                    .min_h(px(0.0))
+                    .gap(px(space::MD))
+                    .child(left)
+                    .child(right),
+            )
+            .child(footer_bar(colors, &status))
+            .into_any_element()
+    }
+
+    fn modpacks_detail(
+        &mut self,
+        colors: &'static color::Palette,
+        packs: &aotium_core::app::ModpacksUi,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut body = div()
+            .id("modpacks-detail")
+            .v_flex()
+            .size_full()
+            .min_h(px(0.0))
+            .gap(px(space::XS))
+            .px(px(space::XS))
+            .track_scroll(&self.modpacks_detail_scroll)
+            .overflow_y_scroll();
+
+        let Some(hit) = packs.selected_hit() else {
+            return div()
+                .p(px(space::LG))
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(colors.text_secondary))
+                .child("从左侧选择一个整合包")
+                .into_any_element();
+        };
+        body = body
+            .child(
+                div()
+                    .text_size(px(font::BODY))
+                    .text_color(rgb(colors.text_primary))
+                    .child(hit.title.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child(hit.description.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child(format!("{} · {} 次下载", hit.author, hit.downloads)),
+            );
+
+        if packs.loading_versions {
+            body = body.child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child("正在读取适用版本…"),
+            );
+        } else if packs.versions.is_empty() {
+            body = body.child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child(if packs.versions_for.is_some() {
+                        "没有适用于 Fabric 的 .mrpack 版本"
+                    } else {
+                        "选择整合包后读取版本"
+                    }),
+            );
+        }
+        for (index, version) in packs.versions.iter().enumerate() {
+            let picked = index == packs.version_pick;
+            let label = format!("{} · {}", version.version_number, version.version_type);
+            let date = version
+                .date_published
+                .get(..10)
+                .unwrap_or(&version.date_published);
+            body = body.child(
+                div()
+                    .id(format!("modpack-version-{index}"))
+                    .h_flex()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .px(px(space::SM))
+                    .py(px(space::XS))
+                    .cursor_pointer()
+                    .bg(rgb(if picked {
+                        colors.selected
+                    } else {
+                        colors.canvas
+                    }))
+                    .hover(move |style| style.bg(rgb(colors.hover)))
+                    .on_click(
+                        cx.listener(move |this: &mut Launcher, _event, _window, cx| {
+                            this.state.select_modpack_version(index);
+                            this.refresh(cx);
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(font::CAPTION))
+                            .text_color(rgb(colors.text_primary))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(font::CAPTION))
+                            .text_color(rgb(colors.text_secondary))
+                            .child(date.to_string()),
+                    ),
+            );
+        }
+
+        if packs.installing {
+            body = body.child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child(
+                        packs
+                            .message
+                            .clone()
+                            .unwrap_or_else(|| "正在安装…".to_string()),
+                    ),
+            );
+        } else if !packs.versions.is_empty() {
+            body = body.child(primary_button("安装整合包", cx, |this, cx| {
+                this.state.install_selected_modpack();
+                this.refresh(cx);
+            }));
+        }
+        body.into_any_element()
+    }
+
+    fn ensure_modpacks_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(state) = &self.modpacks_search {
+            return state.clone();
+        }
+        let state = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("搜索 Fabric 整合包，例如 Fabulously Optimized")
+        });
+        let initial = self.state.modpacks.query.clone();
+        state.update(cx, |state, cx| state.set_value(initial, window, cx));
+        self.modpacks_search_sub = Some(cx.subscribe(
+            &state,
+            |this: &mut Launcher, state, event: &InputEvent, cx| {
+                match event {
+                    InputEvent::Change => {
+                        let text = state.read(cx).value().to_string();
+                        this.state.set_modpacks_query(&text);
+                    }
+                    _ => return,
+                }
+                this.refresh(cx);
+            },
+        ));
+        self.modpacks_search = Some(state.clone());
+        state
+    }
+}
+
+fn pack_icon(colors: &'static color::Palette, initial: &str) -> AnyElement {
+    div()
+        .w(px(40.0))
+        .h(px(40.0))
+        .border(px(stroke::THIN))
+        .border_color(rgb(colors.border_default))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(font::BODY))
+        .text_color(rgb(colors.text_accent))
+        .child(initial.to_string())
+        .into_any_element()
+}

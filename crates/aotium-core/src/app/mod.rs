@@ -40,6 +40,8 @@ pub enum Screen {
     Music,
     /// Modrinth: Fabric mods for the selected instance.
     Mods,
+    /// Modrinth: Fabric modpacks, independent of the selected instance.
+    Modpacks,
     /// Settings. The page exists so the sidebar has somewhere to go; the body
     /// is still empty.
     Settings,
@@ -126,6 +128,19 @@ pub enum Effect {
         version_dir: PathBuf,
         filename: String,
     },
+    /// Search Modrinth for Fabric modpacks.
+    SearchModpacks { query: String },
+    /// Read one Fabric modpack project's versions.
+    FetchModpackVersions { project_id: String },
+    /// Download and install one chosen modpack version.
+    InstallModpack {
+        version: Box<crate::modrinth::Version>,
+        title: String,
+    },
+    /// Install a local `.mrpack`.
+    ImportModpack { path: PathBuf },
+    /// Export the selected instance as a `.mrpack`.
+    ExportModpack { dir: String, path: PathBuf },
 }
 
 /// Something only the window can do: the clipboard, the browser, the audio
@@ -239,6 +254,14 @@ pub enum TaskKind {
     ModInstall,
     /// Removing one launcher-owned mod jar.
     ModRemove,
+    /// Modrinth modpack search.
+    PackSearch,
+    /// One modpack project's version list.
+    PackVersions,
+    /// One modpack being installed from Modrinth or a local file.
+    PackInstall,
+    /// Exporting an instance as a `.mrpack`.
+    PackExport,
 }
 
 impl TaskKind {
@@ -265,6 +288,10 @@ impl TaskKind {
             TaskKind::ModVersions => "Mod 版本",
             TaskKind::ModInstall => "Mod 安装",
             TaskKind::ModRemove => "Mod 移除",
+            TaskKind::PackSearch => "整合包搜索",
+            TaskKind::PackVersions => "整合包版本",
+            TaskKind::PackInstall => "整合包安装",
+            TaskKind::PackExport => "整合包导出",
         }
     }
 }
@@ -347,6 +374,7 @@ mod disk;
 mod download;
 mod java;
 mod login;
+mod modpacks;
 mod mods;
 mod music;
 
@@ -356,6 +384,7 @@ pub use self::disk::DiskUi;
 pub use self::download::{DownloadStage, DownloadUi, InstallSummary, RepairSummary, VersionFilter};
 pub use self::java::{JavaStage, JavaUi};
 pub use self::login::{LoginStep, LoginUi};
+pub use self::modpacks::ModpacksUi;
 pub use self::mods::ModsUi;
 pub use self::music::{MusicFocus, MusicKind, MusicUi, PlayOrder};
 
@@ -414,6 +443,8 @@ pub struct App {
     pub music: MusicUi,
     /// The Modrinth page's state.
     pub mods: ModsUi,
+    /// The Modrinth modpack page's state.
+    pub modpacks: ModpacksUi,
     /// The settings page's disk-cleaning block.
     pub disk: DiskUi,
     /// The AOT training run started from the main page. One at a time: the
@@ -471,6 +502,7 @@ impl App {
             aria2: Aria2Ui::default(),
             music: MusicUi::default(),
             mods: ModsUi::default(),
+            modpacks: ModpacksUi::default(),
             disk: DiskUi::default(),
             aot: AotProgress::default(),
             uninstall_confirm: None,
@@ -950,7 +982,7 @@ impl App {
         let label = kind.label();
         self.log(format!("{label}后台任务意外结束，没有报告结果"));
         match kind {
-            TaskKind::Install | TaskKind::Repair => {
+            TaskKind::Install | TaskKind::Repair | TaskKind::PackInstall => {
                 if self.install_running {
                     self.install_running = false;
                     self.download.stage = DownloadStage::Failed;
@@ -1019,6 +1051,19 @@ impl App {
             TaskKind::ModInstall => {
                 self.mods.installing = false;
                 self.mods.error = Some(format!("{label}线程意外结束"));
+                self.status = format!("{label}：后台任务意外结束");
+            }
+            TaskKind::PackSearch => {
+                self.modpacks.searching = false;
+                self.modpacks.error = Some(format!("{label}线程意外结束"));
+                self.status = format!("{label}：后台任务意外结束");
+            }
+            TaskKind::PackVersions => {
+                self.modpacks.loading_versions = false;
+                self.modpacks.error = Some(format!("{label}线程意外结束"));
+                self.status = format!("{label}：后台任务意外结束");
+            }
+            TaskKind::PackExport => {
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::Versions

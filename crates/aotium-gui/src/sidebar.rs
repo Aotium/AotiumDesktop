@@ -8,6 +8,7 @@ pub(crate) enum Page {
     Home,
     Accounts,
     Download,
+    Modpacks,
     Runtimes,
     Music,
     Mods,
@@ -15,10 +16,11 @@ pub(crate) enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
+    const ALL: [Page; 7] = [
         Page::Home,
         Page::Accounts,
         Page::Download,
+        Page::Modpacks,
         Page::Runtimes,
         Page::Music,
         Page::Mods,
@@ -29,6 +31,7 @@ impl Page {
             Page::Home => "主页",
             Page::Accounts => "账户",
             Page::Download => "下载",
+            Page::Modpacks => "整合包",
             Page::Runtimes => "依赖",
             Page::Music => "音乐",
             Page::Mods => "Modrinth",
@@ -41,6 +44,7 @@ impl Page {
             Page::Home => "page-home",
             Page::Accounts => "page-accounts",
             Page::Download => "page-download",
+            Page::Modpacks => "page-modpacks",
             Page::Runtimes => "page-runtimes",
             Page::Music => "page-music",
             Page::Mods => "page-mods",
@@ -54,6 +58,7 @@ impl Page {
             Screen::Main | Screen::Login => Page::Home,
             Screen::Accounts => Page::Accounts,
             Screen::Download => Page::Download,
+            Screen::Modpacks => Page::Modpacks,
             Screen::Java => Page::Runtimes,
             Screen::Music => Page::Music,
             Screen::Mods => Page::Mods,
@@ -71,6 +76,7 @@ impl Page {
             Page::Home => Icon::Home,
             Page::Accounts => Icon::User,
             Page::Download => Icon::Download,
+            Page::Modpacks => Icon::Package,
             Page::Runtimes => Icon::Package,
             Page::Music => Icon::Music,
             Page::Mods => Icon::Blocks,
@@ -148,6 +154,7 @@ impl Launcher {
             Page::Home => self.state.show_main(),
             Page::Accounts => self.state.open_accounts(),
             Page::Download => self.state.open_download(),
+            Page::Modpacks => self.state.open_modpacks(),
             Page::Runtimes => self.state.open_java(),
             Page::Music => self.state.open_music(),
             Page::Mods => self.state.open_mods(),

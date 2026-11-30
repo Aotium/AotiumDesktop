@@ -173,6 +173,7 @@ mod disk;
 mod java_runtimes;
 mod loader_bases;
 mod login_overlay;
+mod modpacks;
 mod mods;
 mod music;
 mod page_state;

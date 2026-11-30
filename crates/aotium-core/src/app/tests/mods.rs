@@ -23,6 +23,8 @@ fn search_hit() -> crate::modrinth::SearchHit {
         downloads: 42,
         environment: vec!["client_only".into()],
         game_versions: vec!["1.20.1".into()],
+        categories: vec![],
+        project_type: "mod".into(),
     }
 }
 

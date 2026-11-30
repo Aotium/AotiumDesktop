@@ -178,12 +178,78 @@ pub fn spawn_versions(
 pub fn spawn_install(
     root: PathBuf,
     deps: PathBuf,
+    list_dir: Option<PathBuf>,
+    source: Source,
+    proxy: String,
+    version: String,
+    loader: Loader,
+) -> Receiver<InstallEvent> {
+    spawn_install_with(
+        root,
+        deps,
+        list_dir,
+        source,
+        proxy,
+        version,
+        loader,
+        PackInstall {
+            fabric_api: true,
+            ..PackInstall::default()
+        },
+    )
+}
+
+/// Install a parsed Modrinth pack. The caller has already decided the instance
+/// name; the base profile is a normal Fabric install with the pack's exact
+/// loader version and no extra Fabric API (the pack owns its mod list).
+pub(crate) fn spawn_install_pack(
+    root: PathBuf,
+    deps: PathBuf,
+    list_dir: Option<PathBuf>,
+    source: Source,
+    proxy: String,
+    pack: crate::modpack::Pack,
+    instance_id: String,
+) -> Receiver<InstallEvent> {
+    spawn_install_with(
+        root,
+        deps,
+        list_dir,
+        source,
+        proxy,
+        pack.minecraft.clone(),
+        Loader::Fabric,
+        PackInstall {
+            instance_id: Some(instance_id),
+            loader_version: Some(pack.fabric_loader.clone()),
+            fabric_api: false,
+            pack: Some(pack),
+        },
+    )
+}
+
+#[derive(Default)]
+struct PackInstall {
+    /// Rename MDT's generated `<mc>-fabric-<loader>` profile to this directory.
+    instance_id: Option<String>,
+    /// Use this loader version instead of the newest one.
+    loader_version: Option<String>,
+    /// Add Fabric API outside the pack list.
+    fabric_api: bool,
+    pack: Option<crate::modpack::Pack>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_install_with(
+    root: PathBuf,
+    deps: PathBuf,
     // Where the aria2 list goes (`data/缓存`); `None` keeps it in `<root>/列表`.
     list_dir: Option<PathBuf>,
     source: Source,
     proxy: String,
     version: String,
     loader: Loader,
+    options: PackInstall,
 ) -> Receiver<InstallEvent> {
     spawn_worker(move |sender| {
         // A cleanup sweep must not delete libraries while this install writes
@@ -203,16 +269,30 @@ pub fn spawn_install(
             let loader_version = match loader.to_mdt() {
                 None => None,
                 Some(mdt_loader) => {
-                    let _ = sender.send(InstallEvent::Log(format!(
-                        "解析 {} 的最新版本…",
-                        loader.label()
-                    )));
-                    let resolved = resolve_loader_version(&client, mdt_loader, &version).await?;
-                    let _ = sender.send(InstallEvent::Log(format!(
-                        "{} 版本 {}",
-                        loader.label(),
-                        resolved
-                    )));
+                    let resolved = match &options.loader_version {
+                        Some(version) => {
+                            let _ = sender.send(InstallEvent::Log(format!(
+                                "{} 版本 {}（整合包指定）",
+                                loader.label(),
+                                version
+                            )));
+                            version.clone()
+                        }
+                        None => {
+                            let _ = sender.send(InstallEvent::Log(format!(
+                                "解析 {} 的最新版本…",
+                                loader.label()
+                            )));
+                            let resolved =
+                                resolve_loader_version(&client, mdt_loader, &version).await?;
+                            let _ = sender.send(InstallEvent::Log(format!(
+                                "{} 版本 {}",
+                                loader.label(),
+                                resolved
+                            )));
+                            resolved
+                        }
+                    };
                     Some(resolved)
                 }
             };
@@ -238,7 +318,21 @@ pub fn spawn_install(
                     .await
                     .map_err(|error| describe(&error))?,
             };
-            let mods_added = add_fabric_api(&mut plan, loader, &version, &sender).await;
+            if let Some(instance_id) = &options.instance_id {
+                rename_plan(&mut plan, &root, instance_id)?;
+            }
+            let mods_added = if options.fabric_api {
+                add_fabric_api(&mut plan, loader, &version, &sender).await
+            } else {
+                false
+            };
+            if let Some(pack) = &options.pack {
+                let added = add_pack_files(&mut plan, pack);
+                let _ = sender.send(InstallEvent::Log(format!(
+                    "整合包文件：{added} 个（共 {} 个下载条目）",
+                    plan.entries.len()
+                )));
+            }
             let fastutil_added = crate::fastutil::add_plan_entry(&mut plan, &version);
 
             // The 1.8.9 patch is not pinned in the binary: its release index is
@@ -436,6 +530,16 @@ pub fn spawn_install(
                 )));
             }
 
+            if let Some(pack) = &options.pack {
+                let written = install_overrides(client.root_dir(), &plan.id, pack)?;
+                if written > 0 {
+                    let _ = sender.send(InstallEvent::Log(format!(
+                        "整合包覆盖文件：{written} 个"
+                    )));
+                }
+                crate::modpack::write_metadata(client.root_dir(), &plan.id, pack)?;
+            }
+
             // The game writes its language choice in `options.txt` under its
             // own game directory, which for Aotium is the version directory.
             // Setting it here means a fresh install opens in Simplified Chinese
@@ -452,7 +556,7 @@ pub fn spawn_install(
             crate::repair::record_install_jars(client.root_dir(), &plan)?;
 
             let _ = sender.send(InstallEvent::Finished {
-                version,
+                version: plan.id.clone(),
                 loader: loader_version.map(|v| format!("{} {v}", loader.label())),
                 bytes: total_bytes,
             });
@@ -592,6 +696,135 @@ fn set_language(root: &std::path::Path, dir: &str, language: &str) -> Result<()>
     body.push('\n');
     crate::fsutil::write_atomic(&path, body.as_bytes(), false)
         .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))
+}
+
+/// Move MDT's generated loader profile to the pack's own instance directory.
+///
+/// `plan_loader` names a profile `<mc>-fabric-<loader>` and writes it before a
+/// download starts. Two packs on the same Minecraft/Fabric combination would
+/// otherwise share one directory, so the plan's id, every planned path and the
+/// profile JSON are rewritten together.
+fn rename_plan(
+    plan: &mut mdt::plan::DownloadPlan,
+    root: &std::path::Path,
+    new_id: &str,
+) -> Result<()> {
+    let old_id = plan.id.clone();
+    if old_id == new_id {
+        return Ok(());
+    }
+    let old_dir = root.join("versions").join(&old_id);
+    let new_dir = root.join("versions").join(new_id);
+    if new_dir.exists() {
+        return Err(Error::busy(format!(
+            "实例目录已存在：{}",
+            new_dir.display()
+        )));
+    }
+    std::fs::rename(&old_dir, &new_dir).map_err(|error| {
+        Error::io(
+            format!("无法把 {} 移动到 {}", old_dir.display(), new_dir.display()),
+            error,
+        )
+    })?;
+
+    let old_json = new_dir.join(format!("{old_id}.json"));
+    let new_json = new_dir.join(format!("{new_id}.json"));
+    let text = std::fs::read_to_string(&old_json)
+        .map_err(|error| Error::io(format!("无法读取 {}", old_json.display()), error))?;
+    let mut profile: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| Error::invalid(format!("版本文件无法解析：{error}")))?;
+    if let Some(object) = profile.as_object_mut() {
+        object.insert(
+            "id".to_string(),
+            serde_json::Value::String(new_id.to_string()),
+        );
+        if object.get("jar").and_then(|value| value.as_str()) == Some(old_id.as_str()) {
+            object.insert(
+                "jar".to_string(),
+                serde_json::Value::String(new_id.to_string()),
+            );
+        }
+        if object.get("inheritsFrom").and_then(|value| value.as_str()) == Some(old_id.as_str()) {
+            object.remove("inheritsFrom");
+        }
+    }
+    let body = serde_json::to_vec_pretty(&profile)
+        .map_err(|error| Error::internal(format!("无法写入版本文件：{error}")))?;
+    crate::fsutil::write_atomic(&new_json, &body, false)
+        .map_err(|error| Error::io(format!("无法写入 {}", new_json.display()), error))?;
+    if old_json != new_json {
+        let _ = std::fs::remove_file(&old_json);
+    }
+
+    let old_prefix = PathBuf::from("versions").join(&old_id);
+    let new_prefix = PathBuf::from("versions").join(new_id);
+    let old_jar = format!("{old_id}.jar");
+    let new_jar = format!("{new_id}.jar");
+    for entry in &mut plan.entries {
+        if let Ok(rest) = entry.path.strip_prefix(&old_prefix) {
+            entry.path = if rest == std::path::Path::new(&old_jar) {
+                new_prefix.join(&new_jar)
+            } else {
+                new_prefix.join(rest)
+            };
+        }
+    }
+    for extraction in &mut plan.extractions {
+        if let Ok(rest) = extraction.jar.strip_prefix(&old_prefix) {
+            extraction.jar = new_prefix.join(rest);
+        }
+        if let Ok(rest) = extraction.into.strip_prefix(&old_prefix) {
+            extraction.into = new_prefix.join(rest);
+        }
+    }
+    plan.id = new_id.to_string();
+    Ok(())
+}
+
+/// Add every file a `.mrpack` lists to the same aria2 plan as the game files.
+fn add_pack_files(plan: &mut mdt::plan::DownloadPlan, pack: &crate::modpack::Pack) -> usize {
+    let prefix = PathBuf::from("versions").join(&plan.id);
+    let mut added = 0;
+    for file in &pack.files {
+        let path = prefix.join(&file.path);
+        if plan.entries.iter().any(|entry| entry.path == path) {
+            continue;
+        }
+        plan.entries.push(mdt::plan::PlanEntry {
+            url: file.url.clone(),
+            path,
+            size: file.size,
+            sha1: file.sha1.clone(),
+        });
+        added += 1;
+    }
+    added
+}
+
+/// Write `overrides/` and `client-overrides/` after the download verified.
+fn install_overrides(
+    root: &std::path::Path,
+    instance: &str,
+    pack: &crate::modpack::Pack,
+) -> Result<usize> {
+    let dir = root.join("versions").join(instance);
+    for file in &pack.overrides {
+        let target = dir.join(&file.path);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| Error::io(format!("无法创建 {}", parent.display()), error))?;
+        }
+        std::fs::write(&target, &file.data)
+            .map_err(|error| Error::io(format!("无法写入 {}", target.display()), error))?;
+        if target
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
+        {
+            let _ = crate::jar::normalize(&target)?;
+        }
+    }
+    Ok(pack.overrides.len())
 }
 
 /// Append a jar to `<install>/mods/`, unless the same path is already planned.
@@ -910,6 +1143,71 @@ mod tests {
             sha1: Some("584d303f646287ee6be059ecb2fc451255be9ee9".into()),
             size: 2_453_884,
         }
+    }
+
+    #[test]
+    fn renaming_a_plan_moves_the_profile_and_every_planned_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let old = "1.20.1-fabric-0.15.11";
+        let dir = root.join("versions").join(old);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{old}.json")),
+            serde_json::json!({"id": old, "jar": old}).to_string(),
+        )
+        .unwrap();
+        let mut plan = mdt::plan::DownloadPlan::new(
+            old.to_string(),
+            vec![mdt::plan::PlanEntry::new(
+                "https://example/client.jar",
+                PathBuf::from("versions")
+                    .join(old)
+                    .join(format!("{old}.jar")),
+                1,
+            )],
+        );
+
+        rename_plan(&mut plan, root, "pack-test-1.0.0").unwrap();
+
+        assert_eq!(plan.id, "pack-test-1.0.0");
+        assert_eq!(
+            plan.entries[0].path,
+            PathBuf::from("versions/pack-test-1.0.0/pack-test-1.0.0.jar")
+        );
+        let profile =
+            std::fs::read_to_string(root.join("versions/pack-test-1.0.0/pack-test-1.0.0.json"))
+                .unwrap();
+        let profile: serde_json::Value = serde_json::from_str(&profile).unwrap();
+        assert_eq!(profile["id"], "pack-test-1.0.0");
+        assert_eq!(profile["jar"], "pack-test-1.0.0");
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn pack_files_are_placed_under_the_instance() {
+        let mut plan = mdt::plan::DownloadPlan::new("pack-test-1.0.0".to_string(), Vec::new());
+        let pack = crate::modpack::Pack {
+            name: "Test".into(),
+            version_id: "1".into(),
+            summary: String::new(),
+            minecraft: "1.20.1".into(),
+            fabric_loader: "0.15.11".into(),
+            files: vec![crate::modpack::PackFile {
+                path: PathBuf::from("mods/a.jar"),
+                url: "https://example/a.jar".into(),
+                size: 12,
+                sha1: None,
+            }],
+            overrides: Vec::new(),
+        };
+
+        assert_eq!(add_pack_files(&mut plan, &pack), 1);
+        assert_eq!(
+            plan.entries[0].path,
+            PathBuf::from("versions/pack-test-1.0.0/mods/a.jar")
+        );
+        assert_eq!(add_pack_files(&mut plan, &pack), 0);
     }
 
     /// A forced mod lands in the install's own `mods/`, next to its version JSON.

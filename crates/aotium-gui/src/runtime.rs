@@ -318,6 +318,77 @@ impl Launcher {
                     self.tasks
                         .watch(TaskKind::ModRemove, rx, deliver_mod_remove, mod_remove_done);
                 }
+                Effect::SearchModpacks { query } => {
+                    let rx = aotium_core::modrinth::spawn_pack_search(query);
+                    self.tasks.watch(
+                        TaskKind::PackSearch,
+                        rx,
+                        deliver_pack_search,
+                        pack_search_done,
+                    );
+                }
+                Effect::FetchModpackVersions { project_id } => {
+                    let rx = aotium_core::modrinth::spawn_pack_versions(project_id);
+                    self.tasks.watch(
+                        TaskKind::PackVersions,
+                        rx,
+                        deliver_pack_versions,
+                        pack_versions_done,
+                    );
+                }
+                Effect::InstallModpack { version, title } => {
+                    if self.tasks.running(TaskKind::PackInstall) {
+                        self.state.modpacks.installing = false;
+                        self.state.log("已有整合包安装在进行，忽略新的请求");
+                        continue;
+                    }
+                    let rx = aotium_core::modpack::spawn_install_url(
+                        self.state.root.clone(),
+                        self.state.dependencies.clone(),
+                        self.state.cache.clone(),
+                        self.state.source,
+                        self.state.settings.github_proxy.clone(),
+                        self.cache_dir.clone(),
+                        *version,
+                        title,
+                    );
+                    self.tasks.watch(
+                        TaskKind::PackInstall,
+                        rx,
+                        deliver_pack_install,
+                        install_done,
+                    );
+                }
+                Effect::ImportModpack { path } => {
+                    if self.tasks.running(TaskKind::PackInstall) {
+                        self.state.modpacks.installing = false;
+                        self.state.log("已有整合包安装在进行，忽略新的请求");
+                        continue;
+                    }
+                    let rx = aotium_core::modpack::spawn_install_file(
+                        self.state.root.clone(),
+                        self.state.dependencies.clone(),
+                        self.state.cache.clone(),
+                        self.state.source,
+                        self.state.settings.github_proxy.clone(),
+                        path,
+                    );
+                    self.tasks.watch(
+                        TaskKind::PackInstall,
+                        rx,
+                        deliver_pack_install,
+                        install_done,
+                    );
+                }
+                Effect::ExportModpack { dir, path } => {
+                    let rx = aotium_core::modpack::spawn_export(self.state.root.clone(), dir, path);
+                    self.tasks.watch(
+                        TaskKind::PackExport,
+                        rx,
+                        deliver_pack_export,
+                        pack_export_done,
+                    );
+                }
                 Effect::TrainAot { dir, credentials } => {
                     let cancel = self.tasks.stop_flag();
                     let rx = aot::spawn(
@@ -587,6 +658,30 @@ fn mod_remove_done(event: &modrinth::RemoveEvent) -> bool {
     )
 }
 
+fn pack_search_done(event: &aotium_core::modrinth::PackSearchEvent) -> bool {
+    matches!(
+        event,
+        aotium_core::modrinth::PackSearchEvent::Loaded(_)
+            | aotium_core::modrinth::PackSearchEvent::Failed(_)
+    )
+}
+
+fn pack_versions_done(event: &aotium_core::modrinth::PackVersionsEvent) -> bool {
+    matches!(
+        event,
+        aotium_core::modrinth::PackVersionsEvent::Loaded { .. }
+            | aotium_core::modrinth::PackVersionsEvent::Failed(_)
+    )
+}
+
+fn pack_export_done(event: &aotium_core::modpack::ExportEvent) -> bool {
+    matches!(
+        event,
+        aotium_core::modpack::ExportEvent::Finished { .. }
+            | aotium_core::modpack::ExportEvent::Failed(_)
+    )
+}
+
 fn game_done(event: &launch::GameEvent) -> bool {
     matches!(
         event,
@@ -709,6 +804,22 @@ fn deliver_mod_install(launcher: &mut Launcher, event: modrinth::InstallEvent) {
 
 fn deliver_mod_remove(launcher: &mut Launcher, event: modrinth::RemoveEvent) {
     launcher.state.handle_mod_remove_event(event);
+}
+
+fn deliver_pack_search(launcher: &mut Launcher, event: aotium_core::modrinth::PackSearchEvent) {
+    launcher.state.handle_pack_search_event(event);
+}
+
+fn deliver_pack_versions(launcher: &mut Launcher, event: aotium_core::modrinth::PackVersionsEvent) {
+    launcher.state.handle_pack_versions_event(event);
+}
+
+fn deliver_pack_install(launcher: &mut Launcher, event: InstallEvent) {
+    launcher.state.handle_pack_install_event(event);
+}
+
+fn deliver_pack_export(launcher: &mut Launcher, event: aotium_core::modpack::ExportEvent) {
+    launcher.state.handle_modpack_export_event(event);
 }
 
 fn deliver_game(launcher: &mut Launcher, event: launch::GameEvent) {

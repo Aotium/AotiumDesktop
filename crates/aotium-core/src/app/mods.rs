@@ -4,8 +4,8 @@
 //! the public Modrinth index for the instance's exact Minecraft version, shows
 //! the versions Modrinth marks as Fabric/client-compatible, and installs the
 //! chosen jar plus its required Fabric dependencies into that instance's
-//! `mods/`. Optional dependencies are reported but not installed; modpacks and
-//! every non-Fabric loader are out of scope.
+//! `mods/`. Optional dependencies are reported but not installed; modpacks live
+//! on their own page and every non-Fabric loader is out of scope.
 
 use super::*;
 use crate::modrinth;

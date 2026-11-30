@@ -35,7 +35,7 @@ impl Launcher {
                     div()
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_secondary))
-                        .child("先在主页选择一个 Fabric 实例。Phase 1 只支持 Fabric 客户端模组，不处理模组整合包和其他加载器。"),
+                        .child("先在主页选择一个 Fabric 实例。这里只支持 Fabric 客户端模组；整合包在左侧「整合包」页，其他加载器不显示。"),
                 )
                 .child(
                     div().h_flex().child(button("返回主页", cx, |this, cx| {

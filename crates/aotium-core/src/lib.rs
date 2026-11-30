@@ -25,6 +25,7 @@ pub mod java;
 pub mod launch;
 pub mod logfile;
 pub mod login;
+pub mod modpack;
 pub mod modrinth;
 pub mod music;
 pub mod patch;
