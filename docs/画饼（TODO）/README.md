@@ -9,8 +9,10 @@
 >
 > **2026-11-30 实测（Fabulously Optimized 26.3 / Fabric 0.20.1）**：
 > 原包可烘焙但运行时被 ModernFix、OptiGUI/Zoomify（Kotlin 服务资源）、
-> ImmediatelyFast、Dynamic FPS 依次挡住；去掉这 5 个顶层 mod 后能进主菜单，
-> 烘焙产物无 cache 25.26 s，训练 260 MB AOT cache 后 14.78 / 14.80 s。
+> ImmediatelyFast、Dynamic FPS 依次挡住。补上嵌套 jar 资源复制后，
+> OptiGUI / Zoomify / Dynamic FPS 已能保留在包里，只剩 ModernFix 和
+> ImmediatelyFast 仍需移除；该配置 baked 启动 24.0 s。之前的 5-mod
+> 配置训练 260 MB AOT cache 后为 14.78 / 14.80 s，新配置尚未重测 AOT。
 > 详见 5.2。
 
 ---
@@ -207,7 +209,12 @@ Sodium 的 `ServiceLoader` 找不到 `PlatformRuntimeInformation` 就 NPE。**mo
 2026-11-30 补记：顶层的 mod jar 还在也不够。Fabric Language Kotlin 这类 jar 的
 `META-INF/services` 在**嵌套 jar**里，烘焙产物只抄 `.class`；OptiGUI、Zoomify 的
 Kotlin 反射因此报 `No MetadataExtensions instances found in the classpath`。
-嵌套 jar 的服务资源也要进入产物或一个随 baked classpath 加载的资源 jar。
+Dynamic FPS 的默认配置也在嵌套 jar 的 `assets/dynamic_fps/data/default_config.json`。
+
+`demo/bake` 现在会扫描 cwd/mods 下的顶层 mod jar，递归读取 `META-INF/jars/*.jar`，
+把非 class 资源复制到 baked 根；`META-INF/services` 按 provider 行合并去重。
+实测 OptiGUI / Zoomify / Dynamic FPS 已能随 baked 产物正常启动。产品端仍需把
+这一步纳入正式的 bake 产物格式和 manifest。
 
 ### 4.6 自己实现离线 Mixin 服务 / 复刻插件求值 —— **不必要，已从路线里删掉**
 
@@ -292,9 +299,17 @@ Kotlin 反射因此报 `No MetadataExtensions instances found in the classpath`�
 - 同一 classpath + 260 MB AOT cache：**14.78 / 14.80 s**。
 - AOT 训练必须带 `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects`。
 
-这些 mod 不一定是“永远不兼容”：它们代表三类未完成的适配——Mixin 插件实例、
-嵌套 jar 服务资源、以及烘焙后仍依赖正常初始化顺序的配置系统。产品上应先进拒绝清单，
-再逐类实现。
+继续补嵌套资源后，只移除 ModernFix 和 ImmediatelyFast：
+
+- Loader 展开 145 个模块，枚举 64,819 类；
+- `ok=62,047 / mixinSkipped=2,284 / failed=488`，加载阶段 46.3 s；
+- 复制 1,120 个嵌套 jar 资源（services、assets/data、默认配置）；
+- baked 产物无 cache 进入主菜单：**24.02 s**；
+- OptiGUI、Zoomify、Dynamic FPS 不再需要移除。
+
+剩下的 ModernFix / ImmediatelyFast 不是配置资源缺失，而是 Mixin 插件生命周期问题：
+ModernFix 的 plugin instance 为 null；ImmediatelyFast 的 `onLoad` 才能初始化 config，
+Mixin 不启动时 config 一直为 null。它们需要 5.2 的“Mixin 记账”，不能靠复制资源解决。
 
 #### 另一个包：26.3-2.3
 
@@ -356,7 +371,8 @@ Kotlin 反射因此报 `No MetadataExtensions instances found in the classpath`�
       54 mods 的包 15.6 s → 8.3 s。要把这个开关固化进训练流程，并在 manifest 里记下来。
 - [ ] **运行时仍要 Mixin 的 mod**（5.2）：ModernFix、Jasione、OptiGUI/Zoomify 等；
       “Mixin 记账”方案或进拒绝清单。
-- [ ] **嵌套 jar 的 `META-INF/services`**（4.5）：把服务资源带进 baked 产物/资源 jar。
+- [x] **嵌套 jar 的 `META-INF/services` 与默认配置**（4.5）：demo/bake 已复制并合并，
+      产品端待接入正式产物格式。
 - [ ] **preload 策略**：全量 preload（458 MB，菜单慢 0.3 s）vs 精确 preload（169 MB）；
       可以考虑 `-XX:AOTCodePreloadStart/Stop` 把“到菜单”和“进世界”分开优化。
 - [ ] 缓存失效处理扩展到 manifest（classpath 变化、JVM 变化、产物重写时拒绝或重训）。

@@ -1,18 +1,23 @@
 package aotium.demo.bake;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -90,12 +95,32 @@ public final class Bake {
                 roots.add(p);
             }
         }
+        // Mods are discovered from cwd/mods by the loader, not put on the
+        // classpath. Their jars still have to be scanned for META-INF/jars.
+        Path modsDir = Paths.get("mods");
+        if (Files.isDirectory(modsDir)) {
+            try (var stream = Files.list(modsDir)) {
+                stream.filter(path -> path.toString().endsWith(".jar")).forEach(roots::add);
+            }
+        }
 
         TreeSet<String> names = new TreeSet<>();
         for (Path root : roots) {
             collect(root, names);
         }
         System.out.println("classes = " + names.size());
+
+        // 2b) 嵌套 jar 的类由 agent 落盘，资源不会。Fabric Language Kotlin
+        // 的 META-INF/services、Dynamic FPS 的默认配置都在 META-INF/jars/*.jar
+        // 里；只把顶层 mod jar 放回 classpath 时，app classloader 看不到它们。
+        // 把嵌套 jar 的资源复制到 baked 根，类仍然来自 agent。
+        int resources = 0;
+        for (Path root : roots) {
+            if (Files.isRegularFile(root) && root.toString().endsWith(".jar")) {
+                resources += copyNestedResources(root, out);
+            }
+        }
+        System.out.println("nested resources = " + resources);
 
         // 3) 强制加载：字节由 agent 在 defineClass 处落盘。
         ClassLoader cl = knot.getTargetClassLoader();
@@ -201,6 +226,89 @@ public final class Bake {
             }
         }
         return names;
+    }
+
+    /**
+     * Copy resources from a jar's META-INF/jars/*.jar entries into the baked root.
+     *
+     * Resources are deliberately not taken from the top-level jar: it stays on
+     * the runtime classpath, so its own assets are already visible. Only the
+     * nested jars disappear from that classpath, and they are where Fabric
+     * Language Kotlin keeps its service files and Dynamic FPS keeps its default
+     * config.
+     */
+    private static int copyNestedResources(Path jarPath, Path out) throws IOException {
+        int copied = 0;
+        try (JarFile jar = new JarFile(jarPath.toFile())) {
+            for (JarEntry entry : Collections.list(jar.entries())) {
+                if (!entry.getName().startsWith("META-INF/jars/")
+                        || !entry.getName().endsWith(".jar")) {
+                    continue;
+                }
+                try (InputStream in = jar.getInputStream(entry)) {
+                    copied += copyNestedJar(in.readAllBytes(), out, 0);
+                }
+            }
+        }
+        return copied;
+    }
+
+    private static int copyNestedJar(byte[] archive, Path out, int depth) throws IOException {
+        if (depth > 8) {
+            return 0;
+        }
+        int copied = 0;
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (entry.isDirectory() || name.endsWith(".class")) {
+                    continue;
+                }
+                if (name.startsWith("META-INF/jars/") && name.endsWith(".jar")) {
+                    copied += copyNestedJar(zip.readAllBytes(), out, depth + 1);
+                    continue;
+                }
+                // Manifests, signatures and per-mod metadata are loader input,
+                // not resources the baked app classloader should see.
+                if (name.equalsIgnoreCase("fabric.mod.json")
+                        || (name.toUpperCase().startsWith("META-INF/")
+                                && !name.startsWith("META-INF/services/"))) {
+                    continue;
+                }
+                Path target = out.resolve(name).normalize();
+                if (!target.startsWith(out.normalize())) {
+                    continue;
+                }
+                byte[] bytes = zip.readAllBytes();
+                if (name.startsWith("META-INF/services/")) {
+                    mergeService(target, bytes);
+                } else if (!Files.exists(target)) {
+                    Files.createDirectories(target.getParent());
+                    Files.write(target, bytes);
+                    copied++;
+                }
+            }
+        }
+        return copied;
+    }
+
+    private static void mergeService(Path target, byte[] bytes) throws IOException {
+        LinkedHashSet<String> lines = new LinkedHashSet<>();
+        if (Files.isRegularFile(target)) {
+            for (String line : Files.readAllLines(target)) {
+                if (!line.isBlank() && !line.trim().startsWith("#")) {
+                    lines.add(line.trim());
+                }
+            }
+        }
+        for (String line : new String(bytes, java.nio.charset.StandardCharsets.UTF_8).split("\\R")) {
+            if (!line.isBlank() && !line.trim().startsWith("#")) {
+                lines.add(line.trim());
+            }
+        }
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, String.join("\n", lines) + "\n");
     }
 
     /**
