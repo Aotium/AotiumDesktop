@@ -6,6 +6,12 @@
 > - 【已验证】有可复现的数字，见第 3 节与 3.0 的基线表；
 > - 【不可行】是试过并拿到反证，不是猜测；
 > - 【未探索】不是“不行”，只是还没做，不许拿去当结论。
+>
+> **2026-11-30 实测（Fabulously Optimized 26.3 / Fabric 0.20.1）**：
+> 原包可烘焙但运行时被 ModernFix、OptiGUI/Zoomify（Kotlin 服务资源）、
+> ImmediatelyFast、Dynamic FPS 依次挡住；去掉这 5 个顶层 mod 后能进主菜单，
+> 烘焙产物无 cache 25.26 s，训练 260 MB AOT cache 后 14.78 / 14.80 s。
+> 详见 5.2。
 
 ---
 
@@ -74,12 +80,20 @@ client.jar + mods/*.jar + 全部依赖库
   → Knot(CLIENT).init(args)                          // 真实 Loader：解析、AW、Tweaker、Mixin、插件求值
   → -javaagent 挂 ClassFileTransformer，在 defineClass 处捕获字节
   → 枚举整个运行时 classpath + Loader 解析结果的 zipfs 根，逐个 Class.forName(name,false,loader)
+    （随后 getDeclaredMethods/Fields 强制链接，让 Mixin 生成 Args$N 合成类）
   → 扫尾：产物里“被引用但缺失”的类再 forName 一遍（Mixin 的 $Anonymous$ 等），直到收敛
   → 写出 baked 产物 + bake-manifest
 ```
 
 实测：48,821 类 → 加载 47,145 / 跳过 mixin 1,601 / 失败 75（全部是可选依赖的 `NoClassDefFoundError`），
 **14.7 s**，落盘 45,173 个类。
+
+2026-11-30 补记：只 `forName(..., false)` 不够。FO 的 `DirectoryLister` 被 Mixin
+改写成调用 `org/spongepowered/asm/synthetic/args/Args$4`，这个类在链接方法描述符时才由
+Mixin 生成；不强制解析，agent 拿不到它，启动直接
+`NoClassDefFoundError: org/spongepowered/asm/synthetic/args/Args$4`。
+`demo/bake/Bake.java` 现在会在加载后解析字段/方法，`BakeAgent` 也允许捕获
+`org/spongepowered/asm/synthetic/args/`。
 
 为什么必须是 agent（见 4.1）：`getClassByteArray` 那条路不保真。agent 路径下
 `MappedRegistry` 从 26,999 B 变成 **46,870 B 且含 `ListenableRegistry`**（vanilla 实际是 46,895 B），
@@ -190,6 +204,11 @@ setLauncher → provider.locateGame → setGameProvider → initialize
 Sodium 的 `ServiceLoader` 找不到 `PlatformRuntimeInformation` 就 NPE。**mod jar 必须留在 classpath 上**
 （排在烘焙产物之后，类仍然来自烘焙产物）。
 
+2026-11-30 补记：顶层的 mod jar 还在也不够。Fabric Language Kotlin 这类 jar 的
+`META-INF/services` 在**嵌套 jar**里，烘焙产物只抄 `.class`；OptiGUI、Zoomify 的
+Kotlin 反射因此报 `No MetadataExtensions instances found in the classpath`。
+嵌套 jar 的服务资源也要进入产物或一个随 baked classpath 加载的资源 jar。
+
 ### 4.6 自己实现离线 Mixin 服务 / 复刻插件求值 —— **不必要，已从路线里删掉**
 
 跑真 Loader 之后，“插件求值能否在只有 jar 的条件下跑通”“跨 jar target 合并顺序”“`@Overwrite` 双重覆盖”
@@ -244,11 +263,45 @@ Sodium 的 `ServiceLoader` 找不到 `PlatformRuntimeInformation` 就 NPE。**mo
 （后者其实一直没生效：`LazyConstantImpl` 需要 `--add-opens java.base/jdk.internal.lang=ALL-UNNAMED`，
 日志里能看到 `clear cache failed`）。
 
-### 5.2 ModernFix 的 mixin 插件运行时状态【未解决】
+### 5.2 运行时仍要 Mixin 的 mod【未解决】
+
+#### ModernFix
 
 它的烘后代码会读 `ModernFixMixinPlugin.instance`，不初始化 Mixin 时为 `null` → NPE。
 方向是“Mixin 只记账”（实例化插件、读配置，但永不调用 transformer），这次没做通：
 `MappingConfiguration` 是假的，Mixin 解析 config 时报错。
+
+#### 2026-11-30 Fabulously Optimized 实测
+
+测试对象：FO 15.0.0-beta.5，Minecraft 26.3 / Fabric Loader 0.20.1，48 个顶层 mod。
+按 docs 的 demo 烘焙；每次只去掉一个模组，直到主菜单出现。
+
+| 去掉的模组 | 去掉后仍出现的阻塞 |
+|---|---|
+| ModernFix 5.27.20 | `ModernFixMixinPlugin.instance` null |
+| OptiGUI 2.3.0-beta.11 | Kotlin `MetadataExtensions` 缺失 |
+| Zoomify 2.17.0 | 同上（嵌套 jar 的 `META-INF/services`） |
+| ImmediatelyFast 1.17.1 | `Config not loaded yet` |
+| Dynamic FPS 3.11.10 | `Failed to load Dynamic FPS config` |
+
+去掉以上 5 个顶层 mod 后：
+
+- 烘焙枚举 64,241 类；`ok=61,492 / mixinSkipped=2,267 / failed=482`，加载阶段 43.4 s；
+- 正常 Fabric Knot 启动到主菜单：32.2 / 37.1 s（两次，机器有波动）；
+- baked 产物无 cache：25.26 s；
+- 同一 classpath + 260 MB AOT cache：**14.78 / 14.80 s**。
+- AOT 训练必须带 `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects`。
+
+这些 mod 不一定是“永远不兼容”：它们代表三类未完成的适配——Mixin 插件实例、
+嵌套 jar 服务资源、以及烘焙后仍依赖正常初始化顺序的配置系统。产品上应先进拒绝清单，
+再逐类实现。
+
+#### 另一个包：26.3-2.3
+
+同样是 26.3 / Fabric 0.20.1，37 个顶层 mod；烘焙完成（53,719 个 class，约 353 MB），
+但 baked 启动在 Jasione 的 `preLaunch` 报
+`MixinException: Environment conflict ... didn't call MixinBootstrap.init()`。
+它和 ModernFix 是同一类问题：mod 在运行时要真实的 Mixin 环境。
 
 ### 5.3 行为等价【未验证】
 
@@ -301,7 +354,9 @@ Sodium 的 `ServiceLoader` 找不到 `PlatformRuntimeInformation` 就 NPE。**mo
 
 - [x] **Sodium × AOT**（5.1）：装配 JVM 加 `-XX:+UnlockDiagnosticVMOptions -XX:+AOTStreamableObjects` 即可，
       54 mods 的包 15.6 s → 8.3 s。要把这个开关固化进训练流程，并在 manifest 里记下来。
-- [ ] **ModernFix 类 mod**（5.2）：“Mixin 记账”方案或进拒绝清单。
+- [ ] **运行时仍要 Mixin 的 mod**（5.2）：ModernFix、Jasione、OptiGUI/Zoomify 等；
+      “Mixin 记账”方案或进拒绝清单。
+- [ ] **嵌套 jar 的 `META-INF/services`**（4.5）：把服务资源带进 baked 产物/资源 jar。
 - [ ] **preload 策略**：全量 preload（458 MB，菜单慢 0.3 s）vs 精确 preload（169 MB）；
       可以考虑 `-XX:AOTCodePreloadStart/Stop` 把“到菜单”和“进世界”分开优化。
 - [ ] 缓存失效处理扩展到 manifest（classpath 变化、JVM 变化、产物重写时拒绝或重训）。

@@ -113,8 +113,17 @@ public final class Bake {
                 continue;
             }
             try {
-                Class.forName(name, false, cl);
+                Class<?> loaded = Class.forName(name, false, cl);
                 ok++;
+                // 只 define 不链接时，方法描述符里的 Mixin Args$N 仍然不会被
+                // 解析，agent 也就抓不到运行时生成的合成类。强制解析一遍字段和
+                // 方法，让 defineClass 在 agent 仍挂着时发生。
+                try {
+                    loaded.getDeclaredMethods();
+                    loaded.getDeclaredFields();
+                } catch (Throwable ignored) {
+                    // 链接失败不算加载失败：扫尾和运行时会再发现缺什么。
+                }
             } catch (Throwable t) {
                 failed++;
             }

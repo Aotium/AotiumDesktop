@@ -56,13 +56,18 @@ public final class BakeAgent {
                 }
                 // JDK 自身与工具链不参与烘焙：它们随 JVM 走，不进 baked 产物，
                 // 而且数量巨大（会白白撑大输出目录）。
-                if (className.startsWith("java/")
+                //
+                // synthetic/args 是例外：Mixin 会给 @ModifyVariable 之类生成
+                // Args$N 类，烘后的目标类会直接引用它们。漏掉时启动报
+                // NoClassDefFoundError: org/spongepowered/asm/synthetic/args/Args$4。
+                boolean syntheticArgs = className.startsWith("org/spongepowered/asm/synthetic/args/");
+                if (!syntheticArgs && (className.startsWith("java/")
                         || className.startsWith("jdk/")
                         || className.startsWith("sun/")
                         || className.startsWith("com/sun/")
                         || className.startsWith("org/spongepowered/")
                         || className.startsWith("org/objectweb/asm/")
-                        || className.startsWith("net/fabricmc/loader/")) {
+                        || className.startsWith("net/fabricmc/loader/"))) {
                     return null;
                 }
                 try {
