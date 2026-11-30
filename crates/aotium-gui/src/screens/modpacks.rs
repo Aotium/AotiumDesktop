@@ -244,16 +244,6 @@ impl Launcher {
         packs: &aotium_core::app::ModpacksUi,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut body = div()
-            .id("modpacks-detail")
-            .v_flex()
-            .size_full()
-            .min_h(px(0.0))
-            .gap(px(space::XS))
-            .px(px(space::XS))
-            .track_scroll(&self.modpacks_detail_scroll)
-            .overflow_y_scroll();
-
         let Some(hit) = packs.selected_hit() else {
             return div()
                 .p(px(space::LG))
@@ -262,6 +252,17 @@ impl Launcher {
                 .child("从左侧选择一个整合包")
                 .into_any_element();
         };
+
+        let mut body = div()
+            .id("modpacks-detail")
+            .v_flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .gap(px(space::XS))
+            .px(px(space::XS))
+            .track_scroll(&self.modpacks_detail_scroll)
+            .overflow_y_scroll();
+
         body = body
             .child(
                 div()
@@ -308,6 +309,16 @@ impl Launcher {
                 .date_published
                 .get(..10)
                 .unwrap_or(&version.date_published);
+            let focused = focus::register_scrolled_row(
+                cx,
+                move |this, cx| {
+                    this.state.select_modpack_version(index);
+                    this.refresh(cx);
+                },
+                self.modpacks_detail_scroll.clone(),
+                // Title, description and metadata come before the rows.
+                3 + index,
+            );
             body = body.child(
                 div()
                     .id(format!("modpack-version-{index}"))
@@ -317,6 +328,12 @@ impl Launcher {
                     .px(px(space::SM))
                     .py(px(space::XS))
                     .cursor_pointer()
+                    .border(px(stroke::THIN))
+                    .border_color(rgb(if focused {
+                        colors.border_focus
+                    } else {
+                        colors.border_default
+                    }))
                     .bg(rgb(if picked {
                         colors.selected
                     } else {
@@ -333,6 +350,7 @@ impl Launcher {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
+                            .truncate()
                             .text_size(px(font::CAPTION))
                             .text_color(rgb(colors.text_primary))
                             .child(label),
@@ -346,25 +364,34 @@ impl Launcher {
             );
         }
 
-        if packs.installing {
-            body = body.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(
-                        packs
-                            .message
-                            .clone()
-                            .unwrap_or_else(|| "正在安装…".to_string()),
-                    ),
-            );
+        let action = div().w_full().p(px(space::XS)).child(if packs.installing {
+            div()
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(colors.text_secondary))
+                .child(
+                    packs
+                        .message
+                        .clone()
+                        .unwrap_or_else(|| "正在安装…".to_string()),
+                )
+                .into_any_element()
         } else if !packs.versions.is_empty() {
-            body = body.child(primary_button("安装整合包", cx, |this, cx| {
+            primary_button("安装所选整合包", cx, |this, cx| {
                 this.state.install_selected_modpack();
                 this.refresh(cx);
-            }));
-        }
-        body.into_any_element()
+            })
+            .into_any_element()
+        } else {
+            div().into_any_element()
+        });
+
+        div()
+            .v_flex()
+            .size_full()
+            .min_h(px(0.0))
+            .child(body)
+            .child(action)
+            .into_any_element()
     }
 
     fn ensure_modpacks_search(
