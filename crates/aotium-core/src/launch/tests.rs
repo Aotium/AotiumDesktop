@@ -107,12 +107,14 @@ fn offline_credentials_are_stable_and_legacy() {
 }
 
 /// A managed runtime at `<root>/依赖/java/<version>/bin/java`, as the picker
-/// leaves it. Returns the runtimes directory.
+/// leaves it. A JDK is recognised by `javac`, so the fixture writes one beside
+/// `java`. Returns the runtimes directory.
 fn managed_runtime(root: &Path, major: u32) -> PathBuf {
     let version = format!("{major}.0.1+1");
     let bin = crate::java::install_dir(&root.join("依赖").join("java"), &version).join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     fake_java(&bin, major);
+    std::fs::write(bin.join("javac"), b"#!/bin/sh\n").unwrap();
     root.join("依赖").join("java")
 }
 

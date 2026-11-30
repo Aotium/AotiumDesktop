@@ -1,4 +1,4 @@
-//! The dependency page. It holds one thing today — the Java 28 EA runtime —
+//! The dependency page. It holds one thing today — the Java 28 EA JDK —
 //! so the Java block is a compact card instead of a page-filling list; the
 //! space below is where the next dependency goes.
 
@@ -48,7 +48,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_primary))
-                    .child(format!("Java {} EA", crate::java::FEATURE)),
+                    .child(format!("Java {} EA JDK", crate::java::FEATURE)),
             )
             .children(installed.then(|| chip(colors, "已装", colors.status_success)))
             .children((installed && update).then(|| chip(colors, "可更新", colors.status_warning)));

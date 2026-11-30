@@ -65,6 +65,24 @@ pub enum DownloadStage {
     Failed,
 }
 
+/// The two things every install needs before a version list makes sense.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockedOn {
+    /// The Java 28 EA JDK is not on disk; nothing installed could start.
+    Java,
+    /// The download engine (`aria2c`) is missing.
+    Aria2,
+}
+
+/// Why the picker has no list, and where the fix lives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocked {
+    /// The sentence the page shows.
+    pub reason: String,
+    /// The dependency page holds the fix for both, but the action differs.
+    pub on: BlockedOn,
+}
+
 /// What a finished install cost, for the result page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallSummary {
@@ -161,9 +179,9 @@ pub struct DownloadUi {
     pub repairing: Option<String>,
     /// The result shown once a repair finishes.
     pub repair: Option<RepairSummary>,
-    /// Why the page cannot be used at all, when the download engine is missing.
+    /// Why the page cannot be used at all, when a dependency is missing.
     /// `None` whenever [`DownloadStage::Unavailable`] is not the stage.
-    pub blocked: Option<String>,
+    pub blocked: Option<Blocked>,
     fetching: bool,
 }
 
@@ -332,22 +350,49 @@ impl App {
         self.set_source(self.source.next());
     }
 
-    /// Why the download page cannot be used, when the engine is missing.
+    /// Why the download page cannot be used, when a dependency is missing.
     ///
-    /// `None` when aria2 is installed. The reason is user-facing and names the
-    /// page the binary is one click away on, because the picker is not a place
-    /// where anything can be done about it.
-    pub fn download_blocked(&self) -> Option<String> {
+    /// Java comes first: without the JDK the launcher cannot run a single
+    /// profile, so a version list would offer installs that cannot start. Both
+    /// reasons name the page the fix is one click away on, because the picker is
+    /// not a place where anything can be done about it.
+    pub fn download_blocked(&self) -> Option<Blocked> {
+        if let Some(blocked) = self.java_blocked() {
+            return Some(blocked);
+        }
         if self.aria2_ready() {
             return None;
         }
-        Some(if self.aria2.build.is_some() {
-            format!(
-                "还没安装 aria2c，下载列表暂时不可用。先在依赖页安装 aria2 {}",
-                crate::aria2::VERSION
-            )
-        } else {
-            "还没安装 aria2c，而且当前平台没有固定构建，下载列表暂时不可用".to_string()
+        Some(Blocked {
+            reason: if self.aria2.build.is_some() {
+                format!(
+                    "还没安装 aria2c，下载列表暂时不可用。先在依赖页安装 aria2 {}",
+                    crate::aria2::VERSION
+                )
+            } else {
+                "还没安装 aria2c，而且当前平台没有固定构建，下载列表暂时不可用".to_string()
+            },
+            on: BlockedOn::Aria2,
+        })
+    }
+
+    /// Why no version can be installed yet: the JDK that runs it is missing.
+    ///
+    /// A JRE of the same feature version does not count. The download brought the
+    /// JDK for its tools, and every launch path now insists on one.
+    pub fn java_blocked(&self) -> Option<Blocked> {
+        if crate::java::installed_runtimes(&self.runtimes)
+            .iter()
+            .any(|runtime| runtime.jdk)
+        {
+            return None;
+        }
+        Some(Blocked {
+            reason: format!(
+                "还没安装 Java {} EA JDK，下载列表暂时不可用。先在依赖页安装它",
+                crate::java::FEATURE
+            ),
+            on: BlockedOn::Java,
         })
     }
 
@@ -365,18 +410,39 @@ impl App {
             self.status = "下载任务进行中，请等待完成".to_string();
             return;
         }
+        // Nothing can be installed without the JDK that runs it. The picker is
+        // closed until Java is here, and the click lands on the page whose card
+        // installs it — this is the one page with something to do about it.
+        if let Some(blocked) = self.java_blocked() {
+            self.download.blocked = Some(blocked.clone());
+            self.download.stage = DownloadStage::Unavailable;
+            self.log(blocked.reason.clone());
+            self.open_java();
+            self.status = blocked.reason;
+            return;
+        }
         self.screen = Screen::Download;
         // Every install — and every repair — is one `aria2c` run, so the list
         // without the engine is a picker whose 安装 button cannot work. The page
         // says that instead of offering versions, the same way the Modrinth page
         // refuses an instance that is not Fabric.
-        if let Some(reason) = self.download_blocked() {
-            self.download.blocked = Some(reason.clone());
+        if let Some(blocked) = self.download_blocked() {
+            self.download.blocked = Some(blocked.clone());
             self.download.stage = DownloadStage::Unavailable;
-            self.status = reason;
+            self.status = blocked.reason;
             return;
         }
         self.download.blocked = None;
+        // A page blocked earlier keeps its stage; now that the dependency is
+        // here it has to return to the list it already holds, or the picker stays
+        // hidden behind a stale "Unavailable".
+        if self.download.stage == DownloadStage::Unavailable {
+            self.download.stage = if self.download.all.is_empty() {
+                DownloadStage::LoadingVersions
+            } else {
+                DownloadStage::Picking
+            };
+        }
         // Never loaded, or the last fetch failed: the list is what the page is
         // for, so ask for it. A request still in flight is left alone.
         if self.download.all.is_empty() && !self.download.fetching {
@@ -463,11 +529,11 @@ impl App {
         // The picker cannot be reached without the engine, but a front-end (or a
         // stale window) can still press the button on a page that no longer has
         // a working download path.
-        if let Some(reason) = self.download_blocked() {
-            self.download.blocked = Some(reason.clone());
+        if let Some(blocked) = self.download_blocked() {
+            self.download.blocked = Some(blocked.clone());
             self.download.stage = DownloadStage::Unavailable;
-            self.status = reason.clone();
-            self.log(reason);
+            self.status = blocked.reason.clone();
+            self.log(blocked.reason);
             return;
         }
         let Some(version) = self.download.picked_version().map(|v| v.id.clone()) else {

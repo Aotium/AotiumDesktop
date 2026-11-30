@@ -136,10 +136,12 @@ fn aot_lookup(version_dir: &Path, version_dir_name: &str, runtimes: &Path) -> Ao
     }
     let Some(java) = crate::java::installed_runtimes(runtimes)
         .into_iter()
-        .find(|runtime| runtime.version == meta.java_version && runtime.major == meta.java_major)
+        .find(|runtime| {
+            runtime.jdk && runtime.version == meta.java_version && runtime.major == meta.java_major
+        })
     else {
         return AotLookup::Broken(format!(
-            "训练时使用的 Java {}（major {}）已不在依赖目录",
+            "训练时使用的 Java {}（major {}）已不在依赖目录，或已被换成了 JRE",
             meta.java_version, meta.java_major
         ));
     };

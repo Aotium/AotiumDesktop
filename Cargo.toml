@@ -19,10 +19,10 @@ panic = "abort"
 codegen-units = 1
 # Size wins for the great majority of the binary (the GUI, the state machine,
 # the argument builders). The two CPU-heavy paths — SHA-1/SHA-256 verification
-# and gzip/zip extraction during a JRE install — are opted back into speed below.
+# and gzip/zip extraction during a JDK install — are opted back into speed below.
 opt-level = "z"
 
-# A JRE install is dominated by hashing and decompression. At `opt-level = "z"`
+# A JDK install is dominated by hashing and decompression. At `opt-level = "z"`
 # those crates lose 10–30% throughput for a handful of kilobytes, so they are
 # pinned to 3. Listing them explicitly also keeps them fast if the global
 # setting is ever tuned again.

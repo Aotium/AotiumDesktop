@@ -92,7 +92,7 @@ fn the_java_page_does_not_ask_adoptium_again_while_a_request_is_in_flight() {
 fn a_loaded_java_list_survives_a_page_switch() {
     let mut app = app();
     app.open_java();
-    app.handle_java_event(crate::java::Event::Listed(vec![java_runtime(21)]));
+    app.handle_java_event(crate::java::Event::Listed(vec![java_runtime()]));
     app.java.selected = 0;
     app.take_effects();
 

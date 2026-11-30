@@ -1,5 +1,5 @@
-//! The Java runtime picker: the one runtime this launcher offers (Java 28 EA)
-//! and its minor-version updates. The GitHub proxy is a global setting.
+//! The Java runtime picker: the one runtime this launcher offers (the Java 28 EA
+//! JDK) and its minor-version updates. The GitHub proxy is a global setting.
 
 use super::*;
 
@@ -79,17 +79,23 @@ impl JavaUi {
 
     /// The installed build when the API has a newer one for this feature.
     ///
+    /// A JRE left over from an older launcher has the same directory name and
+    /// the same version, so a missing `javac` counts as something to replace:
+    /// the diagnostic tools and the AOT replay both need the JDK.
+    ///
     /// Only launcher-managed directory names are compared: a hand-made
-    /// `依赖/java/21` is the user's copy, not something an update should replace.
+    /// `依赖/java/28` is the user's copy, not something an update should replace.
     pub fn update_for(&self, runtime: &crate::java::Runtime) -> Option<&crate::java::Installed> {
         let installed = self
             .installed
             .iter()
             .find(|installed| installed.major == runtime.major && installed.managed)?;
-        crate::java::is_newer(&runtime.version(), &installed.version).then_some(installed)
+        (!installed.jdk || crate::java::is_newer(&runtime.version(), &installed.version))
+            .then_some(installed)
     }
 
-    /// How many offered features have a newer build on disk than the API's.
+    /// How many offered features have something to replace on disk: an older
+    /// build, or a leftover JRE where the JDK belongs.
     pub fn update_count(&self) -> usize {
         self.runtimes
             .iter()

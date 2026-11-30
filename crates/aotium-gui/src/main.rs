@@ -27,8 +27,8 @@ use gpui_kit::*;
 use crate::platform::{copy_to_clipboard, open_browser, open_folder};
 use crate::widgets::{button, LogView};
 use aotium_core::app::{
-    App as State, DownloadStage, Effect, JavaStage, LoginStep, ModrinthTab, MusicFocus, MusicKind,
-    Screen, TaskKind, UiRequest, VersionFilter,
+    App as State, BlockedOn, DownloadStage, Effect, JavaStage, LoginStep, ModrinthTab, MusicFocus,
+    MusicKind, Screen, TaskKind, UiRequest, VersionFilter,
 };
 use aotium_core::install::{self, InstallEvent};
 use aotium_core::launch;

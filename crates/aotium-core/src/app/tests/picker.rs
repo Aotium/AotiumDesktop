@@ -6,6 +6,7 @@ use super::*;
 fn tree_picker() -> App {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
     aria2_ready(&mut app);
+    java_ready(&mut app);
     app.open_download();
     app.handle_install_event(InstallEvent::Versions(vec![
         remote("1.21.8", "release"),
@@ -108,6 +109,7 @@ fn uninstall_plan_only_exists_while_a_confirmation_is_pending() {
 fn opening_the_picker_asks_for_the_version_list() {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
     aria2_ready(&mut app);
+    java_ready(&mut app);
     app.open_download();
     assert_eq!(app.screen, Screen::Download);
     assert_eq!(app.download.stage, DownloadStage::LoadingVersions);
@@ -115,18 +117,84 @@ fn opening_the_picker_asks_for_the_version_list() {
 }
 
 #[test]
+fn the_download_page_is_closed_until_java_is_installed() {
+    // A version installed without the JDK that runs it is a profile that cannot
+    // start, so the picker never opens: the click lands on the dependency page,
+    // where the fix is.
+    let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    aria2_ready(&mut app);
+    app.open_download();
+
+    assert_eq!(app.screen, Screen::Java, "the fix is one page over");
+    assert_eq!(app.download.stage, DownloadStage::Unavailable);
+    assert!(
+        app.download
+            .blocked
+            .as_ref()
+            .is_some_and(|blocked| blocked.on == BlockedOn::Java),
+        "{:?}",
+        app.download.blocked
+    );
+    assert!(app.status.contains("Java 28"), "{}", app.status);
+    assert!(app.download.all.is_empty());
+    assert!(!has_fetch_versions(&app));
+
+    // Having the engine is not enough, and the 安装 button cannot bypass it.
+    app.start_install();
+    assert!(!app.install_running);
+    assert_eq!(app.download.stage, DownloadStage::Unavailable);
+}
+
+#[test]
+fn a_leftover_jre_does_not_open_the_download_page() {
+    let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    aria2_ready(&mut app);
+    let runtimes = std::env::temp_dir().join("aotium-test-jre-only");
+    write_runtime(&runtimes, "28+23-ea-beta", false);
+    app.set_runtimes(runtimes);
+
+    app.open_download();
+    assert_eq!(app.screen, Screen::Java);
+    assert_eq!(app.download.stage, DownloadStage::Unavailable);
+}
+
+#[test]
+fn installing_java_reopens_a_page_that_was_blocked() {
+    let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    aria2_ready(&mut app);
+    app.open_download();
+    assert_eq!(app.download.stage, DownloadStage::Unavailable);
+
+    // A list can already be here (fetched before the runtime went away); the
+    // blocked stage must not hide it once the JDK is back.
+    app.handle_install_event(InstallEvent::Versions(vec![remote("1.20.1", "release")]));
+    app.download.stage = DownloadStage::Unavailable;
+    java_ready(&mut app);
+    // Opening the Java page probes aria2 again; the fixture's fake binary is
+    // not on disk, so put the engine back the way a real install would.
+    aria2_ready(&mut app);
+    app.open_download();
+
+    assert_eq!(app.screen, Screen::Download);
+    assert_eq!(app.download.stage, DownloadStage::Picking);
+    assert!(app.download.blocked.is_none());
+    assert!(!has_fetch_versions(&app), "the list on disk is reused");
+}
+
+#[test]
 fn the_download_list_stays_shut_without_the_engine() {
     // Every install is one `aria2c` run, so without the binary the page has
     // nothing to offer — the Modrinth page's rule for a non-Fabric instance.
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    java_ready(&mut app);
     app.open_download();
     assert_eq!(app.screen, Screen::Download);
     assert_eq!(app.download.stage, DownloadStage::Unavailable);
     assert!(
         app.download
             .blocked
-            .as_deref()
-            .is_some_and(|reason| reason.contains("aria2")),
+            .as_ref()
+            .is_some_and(|blocked| blocked.reason.contains("aria2")),
         "{:?}",
         app.download.blocked
     );
@@ -167,6 +235,7 @@ fn the_version_list_arrives_and_loaders_are_filtered_per_version() {
 fn mixed_picker() -> App {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
     aria2_ready(&mut app);
+    java_ready(&mut app);
     app.open_download();
     app.handle_install_event(InstallEvent::Versions(vec![
         remote("1.20.1", "release"),

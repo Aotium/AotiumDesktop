@@ -64,7 +64,7 @@ pub enum Effect {
     Repair { dir: String },
     /// Refresh the saved session in this credential file before launching.
     RefreshSession(PathBuf),
-    /// Ask Adoptium for the latest JRE of every offered feature.
+    /// Ask Adoptium for the latest Java 28 EA JDK.
     FetchJavaList,
     /// Download one Java runtime from the first URL that works.
     InstallJava {
@@ -379,7 +379,9 @@ mod music;
 pub use self::account_manager::AccountsUi;
 pub use self::aria2::Aria2Ui;
 pub use self::disk::DiskUi;
-pub use self::download::{DownloadStage, DownloadUi, InstallSummary, RepairSummary, VersionFilter};
+pub use self::download::{
+    Blocked, BlockedOn, DownloadStage, DownloadUi, InstallSummary, RepairSummary, VersionFilter,
+};
 pub use self::java::{JavaStage, JavaUi};
 pub use self::login::{LoginStep, LoginUi};
 pub use self::modpacks::ModpacksUi;

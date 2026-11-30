@@ -222,18 +222,38 @@ fn with_accounts() -> (tempfile::TempDir, App) {
     (tmp, app)
 }
 
-fn java_runtime(major: u32) -> crate::java::Runtime {
+/// The one runtime the launcher offers, as Adoptium names it.
+fn java_runtime() -> crate::java::Runtime {
     let (os, arch) = crate::java::platform();
     crate::java::Runtime {
-        major,
-        release: format!("jdk-{major}.0.1+1"),
-        name: format!("OpenJDK{major}U-jre_{arch}_{os}_hotspot_{major}.0.1_1.tar.gz"),
+        major: crate::java::FEATURE,
+        release: "jdk-28+23-ea-beta".to_string(),
+        name: format!("OpenJDK-jdk_{arch}_{os}_hotspot_28_23-ea-beta.tar.gz"),
         size: 50 * 1024 * 1024,
         sha256: "a".repeat(64),
-        link: format!(
-            "https://github.com/adoptium/temurin{major}-binaries/releases/download/jdk-{major}.0.1%2B1/x.tar.gz"
-        ),
+        link: "https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28%2B23-ea-beta/x.tar.gz".to_string(),
     }
+}
+
+/// Write a runtime directory: `bin/java`, plus `bin/javac` when it is a JDK.
+fn write_runtime(runtimes: &Path, version: &str, jdk: bool) {
+    let dir = crate::java::install_dir(runtimes, version);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    std::fs::write(dir.join("bin/java"), b"#!/bin/sh\n").unwrap();
+    if jdk {
+        std::fs::write(dir.join("bin/javac"), b"#!/bin/sh\n").unwrap();
+    }
+}
+
+/// Give `app` a runtime directory holding the one build it accepts.
+///
+/// The picker is closed without Java, so every fixture that opens it needs a
+/// JDK on disk. The directory name is stable, so the fixture is idempotent and
+/// needs no cleanup.
+fn java_ready(app: &mut App) {
+    let runtimes = std::env::temp_dir().join(format!("aotium-test-java-{}", std::process::id()));
+    write_runtime(&runtimes, "28+23-ea-beta", true);
+    app.set_runtimes(runtimes);
 }
 
 fn remote(id: &str, kind: &str) -> RemoteVersion {
@@ -246,6 +266,7 @@ fn remote(id: &str, kind: &str) -> RemoteVersion {
 fn downloader() -> App {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
     aria2_ready(&mut app);
+    java_ready(&mut app);
     app.open_download();
     app.handle_install_event(InstallEvent::Versions(vec![
         remote("1.20.1", "release"),

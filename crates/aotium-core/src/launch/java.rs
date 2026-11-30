@@ -55,20 +55,26 @@ pub fn uses_launchwrapper(main_class: Option<&str>) -> bool {
     main_class == Some(LAUNCHWRAPPER)
 }
 
-/// Find the Java 28 EA this launcher installed, and check that it runs.
+/// Find the Java 28 EA JDK this launcher installed, and check that it runs.
 ///
-/// Only `data/依赖/java` is consulted. The runtime is probed once so a
-/// half-unpacked download fails with a message instead of a confusing game crash.
+/// Only `data/依赖/java` is consulted, and only a JDK counts: a leftover JRE has
+/// the same `bin/java` but none of the tools that attach a diagnostic agent, so
+/// it is reported as something to replace rather than run. The runtime is probed
+/// once so a half-unpacked download fails with a message instead of a confusing
+/// game crash.
 pub fn find_java(runtimes: &Path) -> Result<(PathBuf, u32)> {
-    let Some((major, path)) = crate::java::installed(runtimes)
-        .into_iter()
-        .find(|(major, _)| *major == FEATURE)
-    else {
-        return Err(Error::missing(format!(
-            "还没有下载 Java {FEATURE} EA（去依赖页装一个，{}）",
-            runtimes.display()
-        )));
+    let found = crate::java::installed_runtimes(runtimes);
+    let Some(runtime) = found.iter().find(|runtime| runtime.jdk) else {
+        return Err(Error::missing(if found.is_empty() {
+            format!(
+                "还没有下载 Java {FEATURE} EA JDK（去依赖页装一个，{}）",
+                runtimes.display()
+            )
+        } else {
+            format!("依赖页里的 Java {FEATURE} 是 JRE，不是启动器需要的 JDK（到依赖页重新下载）")
+        }));
     };
+    let (path, major) = (runtime.java.clone(), runtime.major);
 
     match probe_java(&path) {
         Some(probed) if probed == major => Ok((path, probed)),
@@ -77,7 +83,7 @@ pub fn find_java(runtimes: &Path) -> Result<(PathBuf, u32)> {
             path.display()
         ))),
         None => Err(Error::invalid(format!(
-            "{} 跑不起来（到依赖页重新下载 Java {FEATURE} EA）",
+            "{} 跑不起来（到依赖页重新下载 Java {FEATURE} EA JDK）",
             path.display()
         ))),
     }

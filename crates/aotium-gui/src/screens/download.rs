@@ -18,22 +18,33 @@ impl Launcher {
         }
     }
 
-    /// The download page when the engine is missing.
+    /// The download page when a dependency is missing.
     ///
-    /// Every install and every repair is one `aria2c` run, so a version list here
-    /// would be a 安装 button that cannot work. Same shape as the Modrinth page
-    /// without a Fabric instance: say why, and point at the fix.
+    /// Every install needs the Java 28 EA JDK to run and `aria2c` to transfer, so
+    /// a version list here would be a 安装 button that cannot work. Same shape as
+    /// the Modrinth page without a Fabric instance: say why, and point at the
+    /// fix.
     fn download_unavailable(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         let status = self.state.status.clone();
-        let reason = self
-            .state
-            .download
-            .blocked
-            .clone()
-            .unwrap_or_else(|| "还没安装 aria2c，下载列表不可用".to_string());
+        let blocked = self.state.download.blocked.clone();
+        let on_java = blocked
+            .as_ref()
+            .is_some_and(|blocked| blocked.on == BlockedOn::Java);
+        let reason = blocked.map_or_else(
+            || "还没安装 aria2c，下载列表不可用".to_string(),
+            |blocked| blocked.reason,
+        );
         let mut actions = div().h_flex().gap(px(space::SM));
-        if self.state.aria2.build.is_some() {
+        if on_java {
+            actions = actions.child(primary_button(
+                "安装 Java 28 EA JDK",
+                cx,
+                |this: &mut Launcher, cx| {
+                    this.navigate(crate::sidebar::Page::Runtimes, cx);
+                },
+            ));
+        } else if self.state.aria2.build.is_some() {
             actions = actions.child(primary_button(
                 "安装 aria2",
                 cx,
@@ -48,6 +59,11 @@ impl Launcher {
             this.refresh(cx);
         }));
 
+        let hint = if on_java {
+            "下载和启动都需要 Java 28 EA JDK；装好之后这个页面会照常显示版本列表。"
+        } else {
+            "下载和修复都由 aria2 执行；装好之后这个页面会照常显示版本列表。"
+        };
         let body = div()
             .v_flex()
             .gap(px(space::MD))
@@ -62,7 +78,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("下载和修复都由 aria2 执行；装好之后这个页面会照常显示版本列表。"),
+                    .child(hint),
             )
             .child(actions);
 

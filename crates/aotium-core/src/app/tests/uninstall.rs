@@ -383,6 +383,8 @@ fn a_spawned_game_is_watched_with_its_version_directory() {
     let runtimes = tmp.path().join("依赖").join("java");
     let bin = crate::java::install_dir(&runtimes, "28.0.1+1").join("bin");
     std::fs::create_dir_all(&bin).unwrap();
+    // The installed runtime is a JDK; `javac` is how the launcher tells.
+    std::fs::write(bin.join("javac"), b"#!/bin/sh\n").unwrap();
     let java = bin.join("java");
     std::fs::write(
         &java,

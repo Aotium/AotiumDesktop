@@ -85,7 +85,7 @@ impl Paths {
         self.launchers().join(APP_IDS_FILE)
     }
 
-    /// `data/依赖/java` — the JREs the launcher downloaded, named by version.
+    /// `data/依赖/java` — the Java 28 EA JDKs the launcher downloaded, named by version.
     pub fn runtimes(&self) -> PathBuf {
         self.dependencies().join(JAVA)
     }

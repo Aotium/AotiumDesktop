@@ -1,10 +1,16 @@
-//! The one Java runtime this launcher offers: Java 28 EA.
+//! The one Java runtime this launcher offers: the Java 28 EA **JDK**.
 //!
 //! Only one feature version is offered. The launch shims (the applet renamer,
 //! the LaunchWrapper entry point, the netty workaround, the ASCII natives
 //! mirror) are only tested on 28, and an AOT cache only replays on the JVM that
 //! wrote it, so shipping a picker of older runtimes would only invite launches
 //! that fail in ways the shims cannot explain.
+//!
+//! It is a JDK, not a JRE: everything that looks inside the running game needs
+//! the tools a JRE does not ship — `jdk.attach` for attaching a diagnostic
+//! agent, `jcmd`/`jps` for finding the process, `javac` and `javadoc` for the
+//! class-file work. A JRE of the same build cannot do any of that, so one is
+//! never offered and a leftover one is treated as an outdated install.
 //!
 //! Metadata comes from Adoptium's public v3 `feature_releases/28/ea` endpoint,
 //! which hands out the file name, the size and the SHA-256 in a single request;
@@ -48,9 +54,9 @@ pub const API_BASE: &str = "https://api.adoptium.net/v3";
 pub struct Runtime {
     /// The feature version this runtime satisfies (`21` for `21.0.13+9`).
     pub major: u32,
-    /// `jdk-21.0.13+9`, the API's name for the release.
+    /// `jdk-28+23-ea-beta`, the API's name for the release.
     pub release: String,
-    /// The archive's file name, e.g. `OpenJDK21U-jre_x64_linux_hotspot_….tar.gz`.
+    /// The archive's file name, e.g. `OpenJDK28U-jdk_x64_linux_hotspot_….tar.gz`.
     pub name: String,
     pub size: u64,
     /// Lowercase hex SHA-256 of the archive, as published by the API.
@@ -61,20 +67,16 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// `21.0.13+9` / `8u512-b09` — what the picker shows.
+    /// `28+23-ea-beta` — what the picker shows.
     ///
-    /// The API names every release `jdk-<version>`, except Java 8, which is
-    /// `jdk8u512-b09`; both are rewritten into the spelling `java -version`
-    /// prints, so the number in the picker is the number the user can compare
-    /// against a runtime they already have.
+    /// The API names every release `jdk-<version>`; dropping the prefix leaves
+    /// the spelling `java -version` prints, so the number in the picker is the
+    /// number the user can compare against the runtime on disk.
     pub fn version(&self) -> String {
-        if let Some(rest) = self.release.strip_prefix("jdk-") {
-            rest.to_string()
-        } else if let Some(rest) = self.release.strip_prefix("jdk8u") {
-            format!("8u{rest}")
-        } else {
-            self.release.clone()
-        }
+        self.release
+            .strip_prefix("jdk-")
+            .unwrap_or(&self.release)
+            .to_string()
     }
 }
 
@@ -107,7 +109,7 @@ pub fn platform() -> (&'static str, &'static str) {
 pub fn api_ea_url(feature: u32, (os, arch): (&str, &str)) -> String {
     format!(
         "{API_BASE}/assets/feature_releases/{feature}/ea\
-         ?os={os}&architecture={arch}&image_type=jre&vendor=eclipse&heap_size=normal&project=jdk\
+         ?os={os}&architecture={arch}&image_type=jdk&vendor=eclipse&heap_size=normal&project=jdk\
          &page=0&page_size=1&sort_method=DATE&sort_order=DESC"
     )
 }
@@ -124,7 +126,7 @@ pub fn candidates(runtime: &Runtime, proxy: &str) -> Vec<String> {
     crate::http::github_candidates(&runtime.link, proxy)
 }
 
-/// Where one runtime lives: `data/依赖/java/<version>`, e.g. `…/21.0.13+9`.
+/// Where one runtime lives: `data/依赖/java/<version>`, e.g. `…/28+23-ea-beta`.
 ///
 /// Named by version rather than by feature version, so an older build of the same
 /// feature is a different directory and can be kept or pruned knowingly.
@@ -132,8 +134,7 @@ pub fn install_dir(runtimes: &Path, version: &str) -> PathBuf {
     runtimes.join(version)
 }
 
-/// The feature version a runtime directory name belongs to (`21.0.13+9` → 21,
-/// `8u512-b09` → 8).
+/// The feature version a runtime directory name belongs to (`28+23-ea-beta` → 28).
 pub fn major_of(name: &str) -> Option<u32> {
     let digits: String = name.chars().take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
@@ -143,15 +144,29 @@ pub fn major_of(name: &str) -> Option<u32> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
     pub major: u32,
-    /// The directory name, i.e. the version spelling (`8u512-b09`).
+    /// The directory name, i.e. the version spelling (`28+23-ea-beta`).
     pub version: String,
     pub java: PathBuf,
+    /// Whether the directory is a JDK. A JRE of the same build has the same
+    /// directory name and the same `bin/java`, so this is what tells a leftover
+    /// JRE from the install the launcher now needs.
+    pub jdk: bool,
     /// Whether the directory has the spelling [`install_dir`] writes. A
-    /// hand-made `依赖/java/21` is usable but not the launcher's to replace.
+    /// hand-made `依赖/java/28` is usable but not the launcher's to replace.
     pub managed: bool,
 }
 
-/// Every runtime directory, newest first.
+/// Whether a runtime directory is a JDK.
+///
+/// `bin/javac` ships only in a JDK, so its presence is the one check that works
+/// on every platform without running the JVM.
+pub fn is_jdk(dir: &Path) -> bool {
+    ["bin/javac", "bin/javac.exe"]
+        .into_iter()
+        .any(|name| dir.join(name).is_file())
+}
+
+/// Every Java 28 runtime directory, newest first.
 pub fn installed_runtimes(runtimes: &Path) -> Vec<Installed> {
     let Ok(entries) = fs::read_dir(runtimes) else {
         return Vec::new();
@@ -165,9 +180,15 @@ pub fn installed_runtimes(runtimes: &Path) -> Vec<Installed> {
                 return None;
             }
             let major = major_of(&name)?;
+            // Only the one feature version this launcher offers. An old
+            // `依赖/java/21` is somebody's copy and is neither shown nor run.
+            if major != FEATURE {
+                return None;
+            }
             let java = java_binary(&entry.path())?;
             Some(Installed {
                 major,
+                jdk: is_jdk(&entry.path()),
                 managed: is_install_dir_name(&name),
                 version: name,
                 java,
@@ -182,22 +203,11 @@ pub fn installed_runtimes(runtimes: &Path) -> Vec<Installed> {
     found
 }
 
-/// Every runtime this launcher installed, as `(feature, bin/java)`.
-///
-/// Sorted newest first (by feature version, then by name) so a newer runtime is
-/// offered before an older one.
-pub fn installed(runtimes: &Path) -> Vec<(u32, PathBuf)> {
-    installed_runtimes(runtimes)
-        .into_iter()
-        .map(|runtime| (runtime.major, runtime.java))
-        .collect()
-}
-
 /// Whether `latest` is a newer build than `installed`.
 ///
 /// Adoptium's spellings are numeric runs separated by `u`, `.`, `+` and `-`:
-/// `8u512-b09`, `21.0.13+9`, `28+23-ea-beta`. Comparing the numbers is enough
-/// to avoid offering a downgrade when the API lags behind a local build.
+/// `28+23-ea-beta`. Comparing the numbers is enough to avoid offering a
+/// downgrade when the API lags behind a local build.
 pub fn is_newer(latest: &str, installed: &str) -> bool {
     fn numbers(text: &str) -> Vec<u64> {
         let mut values = Vec::new();
@@ -224,14 +234,15 @@ pub fn is_newer(latest: &str, installed: &str) -> bool {
     }
 }
 
-/// Make sure the Java 28 EA runtime is installed, downloading it if needed.
+/// Make sure the Java 28 EA JDK is installed, downloading it if needed.
 ///
-/// Used by the forced AOT training: it must not silently fall back to an older
-/// JVM, because the cache is tied to the exact build.
+/// Used by the forced AOT training: it must not silently fall back to a JRE or
+/// an older JVM, because the cache is tied to the exact build and replaying it
+/// needs the tools only the JDK has.
 pub fn ensure_feature(runtimes: &Path, proxy: &str) -> Result<Installed> {
     if let Some(found) = installed_runtimes(runtimes)
         .into_iter()
-        .find(|runtime| runtime.major == FEATURE)
+        .find(|runtime| runtime.jdk)
     {
         return Ok(found);
     }
@@ -244,8 +255,8 @@ pub fn ensure_feature(runtimes: &Path, proxy: &str) -> Result<Installed> {
     install(&client, runtimes, &runtime, &urls, &sender)?;
     installed_runtimes(runtimes)
         .into_iter()
-        .find(|installed| installed.major == FEATURE)
-        .ok_or_else(|| Error::missing(format!("Java {FEATURE} 安装后没有找到 bin/java")))
+        .find(|installed| installed.jdk)
+        .ok_or_else(|| Error::missing(format!("Java {FEATURE} JDK 安装后没有找到 bin/javac")))
 }
 
 /// `bin/java` under an unpacked runtime, if there is one.
@@ -256,7 +267,7 @@ pub fn java_binary(dir: &Path) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Fetch the Java 28 EA JRE.
+/// Fetch the Java 28 EA JDK.
 pub fn spawn_list() -> Receiver<Event> {
     spawn(move |sender| {
         let client = blocking_client()?;
@@ -383,9 +394,9 @@ fn install(
 /// Remove other builds of `major`, keeping `keep`.
 ///
 /// Only directories named like the ones this launcher writes are considered:
-/// `21.0.13+9` (feature.minor.patch+build) or `8u512-b09`. A hand-made
-/// `依赖/java/21` or `依赖/java/jdk-21` is somebody's own copy — usable for
-/// launching, but not the launcher's to delete.
+/// `28+23-ea-beta` (feature+build). A hand-made `依赖/java/28` or
+/// `依赖/java/jdk-28` is somebody's own copy — usable for launching, but not
+/// the launcher's to delete.
 fn prune_older(runtimes: &Path, major: u32, keep: &Path, sender: &Sender<Event>) {
     let Ok(entries) = fs::read_dir(runtimes) else {
         return;
@@ -405,15 +416,12 @@ fn prune_older(runtimes: &Path, major: u32, keep: &Path, sender: &Sender<Event>)
     }
 }
 
-/// Whether `name` is the spelling [`install_dir`] gives a downloaded runtime.
+/// Whether `name` is the spelling [`install_dir`] gives a downloaded JDK.
+///
+/// The one build is `28+23-ea-beta`; a bare `28` is a hand-made directory, not
+/// the launcher's to replace.
 pub fn is_install_dir_name(name: &str) -> bool {
-    match major_of(name) {
-        // Java 8 is `8u512-b09`.
-        Some(8) => name.starts_with("8u") && name.contains("-b"),
-        // Everything else is `21.0.13+9`, and an EA build is `28+23-ea-beta`.
-        Some(_) => name.contains('+'),
-        None => false,
-    }
+    major_of(name) == Some(FEATURE) && name.contains('+')
 }
 
 /// Stream `url` into `path`, reporting progress as it goes.
@@ -581,8 +589,8 @@ pub fn parse_ea_assets(text: &str, feature: u32) -> Result<Runtime> {
     let binary = release
         .binaries
         .into_iter()
-        .find(|binary| binary.image_type == "jre")
-        .ok_or_else(|| Error::missing(format!("Adoptium 没有 Java {feature} EA 的 JRE")))?;
+        .find(|binary| binary.image_type == "jdk")
+        .ok_or_else(|| Error::missing(format!("Adoptium 没有 Java {feature} EA 的 JDK")))?;
     Ok(Runtime {
         major: feature,
         release: release.release_name,
@@ -633,11 +641,11 @@ mod tests {
         Runtime {
             major: FEATURE,
             release: "jdk-28+23-ea-beta".to_string(),
-            name: "OpenJDK-jre_x64_linux_hotspot_28_23-ea-beta.tar.gz".to_string(),
+            name: "OpenJDK-jdk_x64_linux_hotspot_28_23-ea-beta.tar.gz".to_string(),
             size: 79777499,
             sha256: "b95395db6acc6aa4ff46495b0c58814356676787d2f50f64dbfed77d76ae9523"
                 .to_string(),
-            link: "https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28%2B23-ea-beta/OpenJDK-jre_x64_linux_hotspot_28_23-ea-beta.tar.gz".to_string(),
+            link: "https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28%2B23-ea-beta/OpenJDK-jdk_x64_linux_hotspot_28_23-ea-beta.tar.gz".to_string(),
         }
     }
 
@@ -654,8 +662,8 @@ mod tests {
                 let ea = &runtimes[0];
                 assert_eq!(ea.major, FEATURE);
                 assert!(
-                    ea.name.contains("jre"),
-                    "only a JRE is downloaded: {}",
+                    ea.name.contains("jdk"),
+                    "only the JDK is downloaded: {}",
                     ea.name
                 );
                 assert!(!ea.link.is_empty());
@@ -668,25 +676,26 @@ mod tests {
     fn early_access_uses_the_feature_releases_endpoint() {
         assert_eq!(
             api_ea_url(28, ("linux", "x64")),
-            "https://api.adoptium.net/v3/assets/feature_releases/28/ea?os=linux&architecture=x64&image_type=jre&vendor=eclipse&heap_size=normal&project=jdk&page=0&page_size=1&sort_method=DATE&sort_order=DESC"
+            "https://api.adoptium.net/v3/assets/feature_releases/28/ea?os=linux&architecture=x64&image_type=jdk&vendor=eclipse&heap_size=normal&project=jdk&page=0&page_size=1&sort_method=DATE&sort_order=DESC"
         );
     }
 
     #[test]
     fn an_ea_response_has_a_binaries_array_not_a_single_binary() {
+        // The JRE entry comes first: the pick is by `image_type`, not by order.
         let text = r#"[{
             "release_name": "jdk-28+23-ea-beta",
             "release_type": "ea",
             "binaries": [
-                {"image_type": "jdk", "package": {"name": "jdk.tar.gz", "size": 1, "checksum": "0", "link": "https://example/jdk"}},
-                {"image_type": "jre", "package": {"name": "OpenJDK-jre_x64_linux_hotspot_28_23-ea.tar.gz", "size": 79777499, "checksum": "b95395db6acc6aa4ff46495b0c58814356676787d2f50f64dbfed77d76ae9523", "link": "https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28%2B23-ea-beta/OpenJDK-jre_x64_linux_hotspot_28_23-ea.tar.gz"}}
+                {"image_type": "jre", "package": {"name": "OpenJDK-jre_x64_linux_hotspot_28_23-ea.tar.gz", "size": 1, "checksum": "0", "link": "https://example/jre"}},
+                {"image_type": "jdk", "package": {"name": "OpenJDK-jdk_x64_linux_hotspot_28_23-ea.tar.gz", "size": 79777499, "checksum": "b95395db6acc6aa4ff46495b0c58814356676787d2f50f64dbfed77d76ae9523", "link": "https://github.com/adoptium/temurin28-binaries/releases/download/jdk-28%2B23-ea-beta/OpenJDK-jdk_x64_linux_hotspot_28_23-ea.tar.gz"}}
             ]
         }]"#;
         let runtime = parse_ea_assets(text, 28).unwrap();
         assert_eq!(runtime.major, 28);
         assert_eq!(runtime.version(), "28+23-ea-beta");
         assert_eq!(runtime.size, 79777499);
-        assert!(runtime.name.starts_with("OpenJDK-jre"));
+        assert!(runtime.name.starts_with("OpenJDK-jdk"));
     }
 
     #[test]
@@ -702,27 +711,58 @@ mod tests {
     #[test]
     fn ea_install_directories_are_recognised() {
         assert!(is_install_dir_name("28+23-ea-beta"));
-        assert!(is_install_dir_name("21.0.13+9"));
+        assert!(is_install_dir_name("28+22-ea-beta"));
         assert!(
             !is_install_dir_name("28"),
             "a hand-made directory is not ours"
+        );
+        assert!(
+            !is_install_dir_name("21.0.13+9"),
+            "other features are not supported at all"
         );
     }
 
     #[test]
     fn newer_builds_are_compared_by_their_numbers() {
-        assert!(is_newer("8u512-b09", "8u502-b07"));
-        assert!(!is_newer("8u502-b07", "8u512-b09"));
-        assert!(!is_newer("8u512-b09", "8u512-b09"));
-        assert!(is_newer("17.0.21+9", "17.0.10+1"));
-        assert!(is_newer("28+23-ea-beta", "28+22-ea-beta"));
-        assert!(!is_newer("21.0.13+9", "21.0.13+10"));
+        assert!(is_newer("28+24-ea-beta", "28+23-ea-beta"));
+        assert!(!is_newer("28+23-ea-beta", "28+24-ea-beta"));
+        assert!(!is_newer("28+23-ea-beta", "28+23-ea-beta"));
+        assert!(!is_newer("28+22-ea-beta", "28+23-ea-beta"));
     }
 
     #[test]
     fn installed_runtimes_keep_the_version_and_whether_they_are_ours() {
         let tmp = tempfile::tempdir().unwrap();
-        for version in ["8u502-b07", "21.0.13+9", "21"] {
+        for version in ["28+22-ea-beta", "28+23-ea-beta", "28"] {
+            let dir = install_dir(tmp.path(), version);
+            fs::create_dir_all(dir.join("bin")).unwrap();
+            fs::write(dir.join("bin/java"), b"#!/bin/sh\n").unwrap();
+        }
+        // A JDK is recognised by its `javac`; the other build is a leftover JRE.
+        let jdk = install_dir(tmp.path(), "28+23-ea-beta");
+        fs::write(jdk.join("bin/javac"), b"#!/bin/sh\n").unwrap();
+
+        let found = installed_runtimes(tmp.path());
+        assert_eq!(
+            found
+                .iter()
+                .map(|runtime| runtime.version.as_str())
+                .collect::<Vec<_>>(),
+            ["28+23-ea-beta", "28+22-ea-beta", "28"]
+        );
+        assert!(found[0].jdk);
+        assert!(
+            !found[1].jdk,
+            "no javac means a JRE, not the JDK we install"
+        );
+        assert!(found[0].managed);
+        assert!(!found[2].managed, "a bare 28 is the user's own copy");
+    }
+
+    #[test]
+    fn other_feature_versions_are_not_even_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        for version in ["21.0.13+9", "28+23-ea-beta"] {
             let dir = install_dir(tmp.path(), version);
             fs::create_dir_all(dir.join("bin")).unwrap();
             fs::write(dir.join("bin/java"), b"#!/bin/sh\n").unwrap();
@@ -733,10 +773,8 @@ mod tests {
                 .iter()
                 .map(|runtime| runtime.version.as_str())
                 .collect::<Vec<_>>(),
-            ["21.0.13+9", "21", "8u502-b07"]
+            ["28+23-ea-beta"]
         );
-        assert!(found[0].managed);
-        assert!(!found[1].managed, "a bare 21 is the user's own copy");
     }
 
     #[test]
@@ -751,7 +789,7 @@ mod tests {
         assert_eq!(urls.len(), 3, "{urls:?}");
         assert_eq!(
             urls[0],
-            "https://gh-proxy.com/github.com/adoptium/temurin28-binaries/releases/download/jdk-28%2B23-ea-beta/OpenJDK-jre_x64_linux_hotspot_28_23-ea-beta.tar.gz"
+            "https://gh-proxy.com/github.com/adoptium/temurin28-binaries/releases/download/jdk-28%2B23-ea-beta/OpenJDK-jdk_x64_linux_hotspot_28_23-ea-beta.tar.gz"
         );
         // The spelling other proxies want, then the direct URL.
         assert!(urls[1].starts_with("https://gh-proxy.com/https://github.com/"));
@@ -785,16 +823,16 @@ mod tests {
     }
 
     #[test]
-    fn a_response_without_a_jre_is_an_error_not_a_panic() {
-        let text = r#"[{"release_name":"jdk-28+23-ea-beta","binaries":[{"image_type":"jdk","package":{"name":"x","size":1,"checksum":"0","link":"https://example/x"}}]}]"#;
+    fn a_response_without_a_jdk_is_an_error_not_a_panic() {
+        let text = r#"[{"release_name":"jdk-28+23-ea-beta","binaries":[{"image_type":"jre","package":{"name":"x","size":1,"checksum":"0","link":"https://example/x"}}]}]"#;
         let error = parse_ea_assets(text, 28).unwrap_err();
         assert_eq!(error.kind(), crate::error::Kind::Missing);
         assert!(error.to_string().contains("Java 28"), "{error}");
     }
 
     #[test]
-    #[ignore = "network: downloads the Java 28 EA JRE from GitHub"]
-    fn live_install_java28_ea_produces_a_runnable_jre() {
+    #[ignore = "network: downloads the Java 28 EA JDK from GitHub"]
+    fn live_install_java28_ea_produces_a_runnable_jdk() {
         let receiver = spawn_list();
         let runtime = match receiver
             .recv_timeout(Duration::from_secs(120))
@@ -806,7 +844,7 @@ mod tests {
                 .expect("Java 28 is offered"),
             other => panic!("unexpected event: {other:?}"),
         };
-        assert!(runtime.name.contains("jre"), "only a JRE is downloaded");
+        assert!(runtime.name.contains("jdk"), "only the JDK is downloaded");
         let dir = tempfile::tempdir().unwrap();
         let urls = candidates(&runtime, "");
         let events = spawn_install(dir.path().to_path_buf(), runtime, urls);
@@ -824,6 +862,8 @@ mod tests {
         }
         let (java, version) = installed.expect("an Installed event");
         assert!(java.is_file(), "{}", java.display());
+        let dir = java.parent().and_then(Path::parent).expect("runtime root");
+        assert!(is_jdk(dir), "a JDK ships javac next to java");
         assert!(version.starts_with("28+"), "{version}");
     }
 
@@ -846,48 +886,25 @@ mod tests {
     #[test]
     fn only_the_launchers_own_directory_names_are_pruned() {
         // What `install_dir` writes.
-        assert!(is_install_dir_name("21.0.13+9"));
-        assert!(is_install_dir_name("8u512-b09"));
+        assert!(is_install_dir_name("28+23-ea-beta"));
         // Somebody else's copy: usable, but not ours to delete.
-        assert!(!is_install_dir_name("21"));
-        assert!(!is_install_dir_name("jdk-21.0.1"));
-        assert!(!is_install_dir_name("17.0.1"));
+        assert!(!is_install_dir_name("28"));
+        assert!(!is_install_dir_name("jdk-28+23-ea-beta"));
+        assert!(!is_install_dir_name("21.0.13+9"));
         assert!(!is_install_dir_name("runtime"));
     }
 
     #[test]
-    fn installed_lists_version_named_directories_newest_first() {
-        let tmp = tempfile::tempdir().unwrap();
-        for version in ["8u512-b09", "21.0.13+9", "17.0.21+9"] {
-            let dir = install_dir(tmp.path(), version);
-            fs::create_dir_all(dir.join("bin")).unwrap();
-            fs::write(dir.join("bin/java"), b"#!/bin/sh\n").unwrap();
-        }
-        // Neither an empty directory nor a leftover work directory is a runtime.
-        fs::create_dir_all(tmp.path().join("junk")).unwrap();
-        fs::create_dir_all(tmp.path().join(".incoming-21/bin")).unwrap();
-
-        let found = installed(tmp.path());
-        assert_eq!(
-            found.iter().map(|(major, _)| *major).collect::<Vec<_>>(),
-            [21, 17, 8]
-        );
-        assert!(
-            found[0].1.ends_with("21.0.13+9/bin/java"),
-            "{:?}",
-            found[0].1
-        );
-    }
-
-    #[test]
-    fn ensure_feature_reuses_an_existing_runtime_without_network() {
+    fn ensure_feature_reuses_an_existing_jdk_without_network() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = install_dir(tmp.path(), "28+23-ea-beta");
         fs::create_dir_all(dir.join("bin")).unwrap();
         fs::write(dir.join("bin/java"), b"#!/bin/sh\n").unwrap();
+        fs::write(dir.join("bin/javac"), b"#!/bin/sh\n").unwrap();
         let found = ensure_feature(tmp.path(), "").unwrap();
         assert_eq!(found.major, 28);
         assert_eq!(found.version, "28+23-ea-beta");
+        assert!(found.jdk);
     }
 
     #[test]
@@ -956,32 +973,28 @@ mod tests {
     fn installing_a_newer_build_removes_the_older_one_of_that_feature() {
         let tmp = tempfile::tempdir().unwrap();
         let runtimes = tmp.path();
-        for version in ["17.0.21+9", "21.0.1+1", "21.0.13+9"] {
+        for version in ["28+22-ea-beta", "28+23-ea-beta"] {
             fs::create_dir_all(install_dir(runtimes, version).join("bin")).unwrap();
         }
-        fs::create_dir_all(runtimes.join(".incoming-21")).unwrap();
+        fs::create_dir_all(runtimes.join(".incoming-28")).unwrap();
         let (sender, receiver) = mpsc::channel();
 
-        let keep = install_dir(runtimes, "21.0.13+9");
-        prune_older(runtimes, 21, &keep, &sender);
+        let keep = install_dir(runtimes, "28+23-ea-beta");
+        prune_older(runtimes, 28, &keep, &sender);
 
         assert!(keep.is_dir(), "the new build stays");
         assert!(
-            !install_dir(runtimes, "21.0.1+1").exists(),
-            "the old 21 goes"
+            !install_dir(runtimes, "28+22-ea-beta").exists(),
+            "the old 28 goes"
         );
         assert!(
-            install_dir(runtimes, "17.0.21+9").is_dir(),
-            "17 is untouched"
-        );
-        assert!(
-            runtimes.join(".incoming-21").is_dir(),
+            runtimes.join(".incoming-28").is_dir(),
             "work dirs are left alone"
         );
         assert!(
             receiver.try_iter().any(|event| matches!(
                 event,
-                Event::Log(line) if line.contains("21.0.1+1")
+                Event::Log(line) if line.contains("28+22-ea-beta")
             )),
             "removal is reported"
         );
@@ -990,8 +1003,8 @@ mod tests {
     #[test]
     fn install_directories_are_named_by_version() {
         assert_eq!(
-            install_dir(Path::new("/data/依赖/java"), "17.0.21+9"),
-            Path::new("/data/依赖/java/17.0.21+9")
+            install_dir(Path::new("/data/依赖/java"), "28+23-ea-beta"),
+            Path::new("/data/依赖/java/28+23-ea-beta")
         );
     }
 

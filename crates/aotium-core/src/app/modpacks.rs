@@ -94,10 +94,10 @@ impl App {
             self.log(self.status.clone());
             return;
         }
-        if let Some(reason) = self.download_blocked() {
-            self.modpacks.error = Some(reason.clone());
-            self.status = reason.clone();
-            self.log(reason);
+        if let Some(blocked) = self.download_blocked() {
+            self.modpacks.error = Some(blocked.reason.clone());
+            self.status = blocked.reason.clone();
+            self.log(blocked.reason);
             return;
         }
         let Some(version) = self.modpacks.selected_version().cloned() else {
@@ -135,9 +135,9 @@ impl App {
             self.log(self.status.clone());
             return;
         }
-        if let Some(reason) = self.download_blocked() {
-            self.status = reason.clone();
-            self.log(reason);
+        if let Some(blocked) = self.download_blocked() {
+            self.status = blocked.reason.clone();
+            self.log(blocked.reason);
             return;
         }
         self.modpacks.installing = true;

@@ -168,16 +168,17 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         return Ok(());
     }
 
-    // Java 28 EA only: the cache is bound to the JVM build that wrote it.
+    // Java 28 EA JDK only: the cache is bound to the JVM build that wrote it,
+    // and the training agent needs the tools a JRE does not ship.
     let java = match java::installed_runtimes(runtimes)
         .into_iter()
-        .find(|runtime| runtime.major == java::FEATURE)
+        .find(|runtime| runtime.jdk)
     {
         Some(java) => java,
         None => {
             let _ = sender.send(Event::Preparing {
                 version: version.to_string(),
-                message: "正在安装 Java 28 EA…".to_string(),
+                message: "正在安装 Java 28 EA JDK…".to_string(),
             });
             java::ensure_feature(runtimes, proxy)?
         }
