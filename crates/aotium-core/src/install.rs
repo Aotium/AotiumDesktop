@@ -547,20 +547,19 @@ fn spawn_install_with(
             // and before the hashes are recorded, so the repair state describes
             // what is actually on disk. A failure here fails the install: there
             // is no unmapped profile to fall back to.
-            if client_replaced {
-                // A loader profile runs in the loader's namespace, so that is
-                // what its jar is rewritten into; the launch tells Fabric the
-                // jar is already intermediary and the loader skips its own
-                // game-remap pass.
-                let target = match loader {
-                    Loader::Fabric if crate::mappings::has_intermediary(&version) => {
-                        crate::mappings::Target::Intermediary
-                    }
-                    // A plain install, and a loader on the unobfuscated 26.x
-                    // line where Fabric has no intermediary to translate to.
-                    _ => crate::mappings::Target::Named,
-                };
-                remap_client(
+            // A loader profile runs in the loader's namespace, so that is what
+            // its jar is rewritten into; the launch tells Fabric the jar is
+            // already intermediary and the loader skips its own game-remap pass.
+            let target = match loader {
+                Loader::Fabric if crate::mappings::has_intermediary(&version) => {
+                    crate::mappings::Target::Intermediary
+                }
+                // A plain install, and a loader on the unobfuscated 26.x line
+                // where Fabric has no intermediary to translate to.
+                _ => crate::mappings::Target::Named,
+            };
+            let remap = if client_replaced {
+                match remap_client(
                     &root,
                     &deps,
                     &list_dir,
@@ -570,8 +569,15 @@ fn spawn_install_with(
                     &plan,
                     &sender,
                 )
-                .await?;
-            }
+                .await?
+                {
+                    Some(namespace) => crate::repair::Remap::Namespace(namespace),
+                    None => crate::repair::Remap::Unobfuscated,
+                }
+            } else {
+                // The jar was already there; do not claim it was remapped now.
+                crate::repair::Remap::Untouched
+            };
 
             // The aria2 list only says what to fetch; natives jars also have to
             // be unpacked, or a pre-1.19 launch looks for a `<id>-natives`
@@ -612,7 +618,7 @@ fn spawn_install_with(
             // Record the final hash of every jar now that normalization and the
             // 1.8.9 patch are done. A repair checks jars against this file; the
             // plan's Mojang SHA-1 only describes the raw download.
-            crate::repair::record_install_jars(client.root_dir(), &plan, client_replaced)?;
+            crate::repair::record_install_jars(client.root_dir(), &plan, remap)?;
 
             let _ = sender.send(InstallEvent::Finished {
                 version: plan.id.clone(),
@@ -638,7 +644,7 @@ async fn remap_client(
     target: crate::mappings::Target,
     plan: &mdt::plan::DownloadPlan,
     sender: &Sender<InstallEvent>,
-) -> Result<()> {
+) -> Result<Option<&'static str>> {
     let jar = root
         .join("versions")
         .join(&plan.id)
@@ -713,7 +719,7 @@ pub(crate) async fn remap_jar(
     jar: &std::path::Path,
     classpath: Vec<PathBuf>,
     log: impl Fn(String) + Send + 'static,
-) -> Result<()> {
+) -> Result<Option<&'static str>> {
     let client = MdtClient::builder()
         .mirror(source.to_mdt())
         .root_dir(root)
@@ -738,7 +744,7 @@ pub(crate) async fn remap_jar(
     .await?
     else {
         log(format!("重映射：{mc_version} 的核心文件没有混淆，跳过"));
-        return Ok(());
+        return Ok(None);
     };
 
     let (java, _) = crate::launch::find_java(&deps.join(crate::paths::JAVA))?;
@@ -769,7 +775,7 @@ pub(crate) async fn remap_jar(
     // rewritten into `intermediary` must say so, or the loader remaps it again
     // from `official` and finds nothing.
     crate::jar::stamp_mapping_namespace(jar, namespace)?;
-    Ok(())
+    Ok(Some(namespace))
 }
 
 /// A jar that an install forces into `mods/`.

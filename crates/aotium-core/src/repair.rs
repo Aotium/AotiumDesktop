@@ -9,8 +9,15 @@
 //! The client jar is the one jar the repair cannot simply replace: a
 //! re-downloaded copy is Mojang's raw, obfuscated file. It goes through the same
 //! remap step an install uses, plus the 1.8.9 patch, and the state remembers
-//! that it happened — an instance installed before that step existed is remapped
-//! once, on its first repair, even though nothing on disk is "wrong".
+//! what that step produced (`mapping`).
+//!
+//! Two cases need the jar fetched again rather than remapped in place: a jar
+//! whose stamp names the wrong namespace (remapping it again would find none of
+//! the names), and a jar the recorded state says was written by a build with
+//! different bookkeeping. The plan's entry is put back on the download list and
+//! aria2 fetches the raw file first. An instance installed before the remap step
+//! existed is different: its jar is the untouched download, so it is remapped
+//! where it lies.
 //!
 //! An instance installed before that sidecar existed gets a conservative
 //! baseline: existing jars are recorded as-is, so the repair does not mass
@@ -45,6 +52,38 @@ struct IntegrityState {
     /// do.
     #[serde(default)]
     remapped: bool,
+    /// The namespace that rewrite produced: `named`, `intermediary`, `none`
+    /// (the jar shipped unobfuscated), or empty for an install that predates
+    /// this bookkeeping.
+    ///
+    /// A repair uses it to tell "already done" from "done by a build that wrote
+    /// the wrong namespace" without guessing from the version.
+    #[serde(default)]
+    mapping: String,
+}
+
+impl IntegrityState {
+    /// Record the namespace the client jar now carries.
+    fn set_mapping(&mut self, namespace: Option<&str>) {
+        self.mapping = namespace.unwrap_or("none").to_string();
+        self.remapped = true;
+    }
+
+    /// Whether the client jar needs no namespace at all (unobfuscated build).
+    fn mapping_is_none(&self) -> bool {
+        self.mapping == "none"
+    }
+}
+
+/// What an install did to the client jar's names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remap {
+    /// Rewritten into this namespace.
+    Namespace(&'static str),
+    /// Nothing to rewrite: the core files shipped unobfuscated.
+    Unobfuscated,
+    /// This run did not replace the jar; the previous answer stands.
+    Untouched,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -213,14 +252,40 @@ async fn repair(
     } else {
         "named"
     };
-    let stale_names = crate::jar::mapping_namespace(&client_jar).as_deref() != Some(expected);
+    let client_entry = PathBuf::from("versions")
+        .join(version_dir)
+        .join(format!("{version_dir}.jar"));
+    let client_bad = bad.iter().any(|entry| entry.path == client_entry);
+    let stamp = crate::jar::mapping_namespace(&client_jar);
+
+    // The recorded namespace separates "already done" from "done by a build
+    // that wrote the wrong one". An empty mapping predates the bookkeeping, so
+    // the jar's own stamp is all there is; `none` means the version ships
+    // unobfuscated and no namespace is expected at all.
+    let stamp_wrong =
+        state.remapped && !state.mapping_is_none() && stamp.as_deref() != Some(expected);
+
+    // A wrong stamp cannot be fixed in place: the official names are gone from
+    // the jar, so remapping it again would match nothing. Put the plan's entry
+    // back on the download list and let aria2 fetch the raw jar first.
+    if stamp_wrong && !client_bad {
+        if let Some(entry) = plan.entries.iter().find(|entry| entry.path == client_entry) {
+            report.log(format!(
+                "重映射：client.jar 的命名空间不是 {expected}，重新下载原始 jar"
+            ));
+            bad.push(entry.clone());
+        }
+    }
+    // Forcing the entry above changes the answer the download and patch steps
+    // depend on.
+    let client_bad = bad.iter().any(|entry| entry.path == client_entry);
 
     if bad.is_empty() {
         // An instance installed before the remap step has nothing wrong on
-        // disk, but its client jar still carries obfuscated (or the wrong)
-        // names. Remap once and record that it happened.
-        if !state.remapped || stale_names {
-            remap_client(
+        // disk, but its client jar still carries obfuscated names. It is the
+        // raw download, so remapping in place is correct.
+        if !state.remapped {
+            let namespace = remap_client(
                 root,
                 deps,
                 &list_dir,
@@ -232,7 +297,7 @@ async fn repair(
                 report,
             )
             .await?;
-            state.remapped = true;
+            state.set_mapping(namespace);
         }
         record_jars(root, &plan, &mut state)?;
         save_state(&state_path, &state)?;
@@ -257,11 +322,6 @@ async fn repair(
         bad.len(),
         crate::discover::human_size(bad.iter().map(|entry| entry.size).sum())
     ));
-
-    let client_entry = PathBuf::from("versions")
-        .join(version_dir)
-        .join(format!("{version_dir}.jar"));
-    let client_bad = bad.iter().any(|entry| entry.path == client_entry);
 
     // 1.8.9's client jar is not usable until the Celeritas patch is applied.
     // A re-downloaded jar is Mojang's raw client, so fetch the patch in the same
@@ -330,8 +390,8 @@ async fn repair(
     // The re-downloaded client jar is Mojang's raw file, and the patch above
     // only runs on that base. Rewrite its names now, before any hash is
     // recorded: a failure fails the repair, exactly like an install.
-    if client_bad || !state.remapped || stale_names {
-        remap_client(
+    if client_bad || !state.remapped {
+        let namespace = remap_client(
             root,
             deps,
             &list_dir,
@@ -343,7 +403,7 @@ async fn repair(
             report,
         )
         .await?;
-        state.remapped = true;
+        state.set_mapping(namespace);
     }
 
     // Check the subset again: non-jars against the plan, jars after the
@@ -402,7 +462,7 @@ async fn remap_client(
     is_loader: bool,
     plan: &mdt::plan::DownloadPlan,
     report: &Reporter,
-) -> Result<()> {
+) -> Result<Option<&'static str>> {
     // A loader profile is rewritten into the loader's own namespace; a plain
     // install gets readable names.
     let target = if is_loader && crate::mappings::has_intermediary(base_version) {
@@ -631,19 +691,22 @@ fn save_state(path: &Path, state: &IntegrityState) -> Result<()> {
 ///
 /// Public because [`crate::install`] calls this once the 1.8.9 patch and every
 /// jar rewrite are done.
-/// `remapped` says whether this install rewrote the client jar. When it did not
-/// (the jar was already on disk), the previous answer is kept: a reinstall must
-/// not bless a jar it never touched.
+/// Record the final jar hashes, and what the install did to the client jar.
+///
+/// [`Remap::Untouched`] keeps the previous answer: a reinstall must not bless
+/// (or claim to have remapped) a jar it never touched.
 pub fn record_install_jars(
     root: &Path,
     plan: &mdt::plan::DownloadPlan,
-    remapped: bool,
+    remap: Remap,
 ) -> Result<()> {
     let version_dir = root.join("versions").join(&plan.id);
     let mut state = load_state(&version_dir.join(STATE_FILE)).unwrap_or_default();
     record_jars(root, plan, &mut state)?;
-    if remapped {
-        state.remapped = true;
+    match remap {
+        Remap::Namespace(namespace) => state.set_mapping(Some(namespace)),
+        Remap::Unobfuscated => state.set_mapping(None),
+        Remap::Untouched => {}
     }
     save_state(&version_dir.join(STATE_FILE), &state)
 }
@@ -721,31 +784,43 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(STATE_FILE);
         std::fs::write(&path, br#"{"version":1,"files":{}}"#).unwrap();
-        assert!(!load_state(&path).unwrap().remapped);
+        let state = load_state(&path).unwrap();
+        assert!(!state.remapped);
+        assert!(state.mapping.is_empty(), "an old state knows no namespace");
         std::fs::write(&path, br#"{"version":1,"files":{},"remapped":true}"#).unwrap();
         assert!(load_state(&path).unwrap().remapped);
     }
 
     #[test]
-    fn an_install_marks_the_state_remapped_only_when_it_did_it() {
+    fn an_install_records_what_it_did_to_the_client_jar() {
         let tmp = tempfile::tempdir().unwrap();
         let version_dir = tmp.path().join("versions").join("1.20.1");
         std::fs::create_dir_all(&version_dir).unwrap();
         let plan = mdt::plan::DownloadPlan::new("1.20.1".to_string(), Vec::new());
         let state_path = version_dir.join(STATE_FILE);
 
-        // A fresh install that rewrote the jar records it.
-        record_install_jars(tmp.path(), &plan, true).unwrap();
-        assert!(load_state(&state_path).unwrap().remapped);
+        // A fresh install that rewrote the jar records its namespace.
+        record_install_jars(tmp.path(), &plan, Remap::Namespace("named")).unwrap();
+        let state = load_state(&state_path).unwrap();
+        assert!(state.remapped);
+        assert_eq!(state.mapping, "named");
 
-        // A reinstall that left the jar alone must not bless it: start from a
-        // state that was never remapped and record without remapping.
+        // An unobfuscated build records that no namespace is expected.
+        record_install_jars(tmp.path(), &plan, Remap::Unobfuscated).unwrap();
+        let state = load_state(&state_path).unwrap();
+        assert!(state.remapped);
+        assert!(state.mapping_is_none());
+
+        // A reinstall that left the jar alone must not claim anything: start
+        // from a state that was never remapped and record without remapping.
         std::fs::write(&state_path, br#"{"version":1,"files":{}}"#).unwrap();
-        record_install_jars(tmp.path(), &plan, false).unwrap();
+        record_install_jars(tmp.path(), &plan, Remap::Untouched).unwrap();
+        let state = load_state(&state_path).unwrap();
         assert!(
-            !load_state(&state_path).unwrap().remapped,
+            !state.remapped,
             "a skipped remap must preserve the old answer"
         );
+        assert!(state.mapping.is_empty());
     }
 
     #[test]
