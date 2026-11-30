@@ -35,5 +35,6 @@ pub mod repair;
 pub mod session;
 pub mod settings;
 pub mod task;
+pub mod tinyremapper;
 pub mod version;
 pub mod version_tree;

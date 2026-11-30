@@ -1,6 +1,8 @@
-//! The dependency page. It holds one thing today — the Java 28 EA JDK —
-//! so the Java block is a compact card instead of a page-filling list; the
-//! space below is where the next dependency goes.
+//! The dependency page: the Java 28 EA JDK, aria2c and TinyRemapper. Each is a
+//! compact card instead of a page-filling list — one pinned build, one button —
+//! because the launcher offers exactly one of each. All three are required
+//! before a version can be installed, and the download page says which one is
+//! missing.
 
 use crate::widgets::*;
 use crate::*;
@@ -259,6 +261,116 @@ impl Launcher {
                 )),
         );
 
+        // The remapping tool: one universal jar from Fabric's Maven, so there is
+        // no platform to pick and no build to miss.
+        let tr = &self.state.tiny_remapper;
+        let tr_installed = tr.installed.clone();
+        let tr_busy = tr.downloading;
+        let tr_update = tr.update_available();
+        let tr_progress = tr.progress_text();
+        let tr_fraction = if tr.progress.1 > 0 {
+            tr.progress.0 as f32 / tr.progress.1 as f32
+        } else {
+            0.0
+        };
+        let tr_message = tr.message.clone();
+
+        let (tr_label, tr_can_click) = match (tr_installed.is_some(), tr_update) {
+            (false, _) => ("下载", true),
+            (true, true) => ("更新", true),
+            (true, false) => ("更新", false),
+        };
+        let tr_can_click = tr_can_click && !tr_busy;
+
+        let mut tr_card = div().v_flex().gap(px(space::SM)).p(px(space::LG));
+        let mut tr_summary = div()
+            .h_flex()
+            .items_center()
+            .gap(px(space::MD))
+            .child(
+                div()
+                    .text_size(px(font::BODY))
+                    .text_color(rgb(colors.text_primary))
+                    .child("TinyRemapper"),
+            )
+            .children(
+                tr_installed
+                    .is_some()
+                    .then(|| chip(colors, "已装", colors.status_success)),
+            )
+            .children(
+                (tr_installed.is_some() && tr_update)
+                    .then(|| chip(colors, "可更新", colors.status_warning)),
+            );
+        if let Some(version) = &tr_installed {
+            tr_summary = tr_summary.child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child(version.clone()),
+            );
+        }
+        tr_card = tr_card.child(tr_summary);
+        tr_card = tr_card.child(
+            div()
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(colors.text_secondary))
+                .child(format!(
+                    "{} · 通用 JAR · {} · Fabric Maven",
+                    tinyremapper::VERSION,
+                    discover::human_size(tinyremapper::SIZE)
+                )),
+        );
+        if !tr_progress.is_empty() {
+            tr_card = tr_card
+                .child(
+                    div()
+                        .text_size(px(font::CAPTION))
+                        .text_color(rgb(colors.text_primary))
+                        .child(tr_progress),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(layout::PROGRESS_HEIGHT))
+                        .rounded(px(radius::SM))
+                        .bg(rgb(colors.raised))
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded(px(radius::SM))
+                                .bg(rgb(colors.fill_primary))
+                                .w(relative(tr_fraction.max(0.001))),
+                        ),
+                );
+        }
+        if let Some(message) = tr_message {
+            tr_card = tr_card.child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child(message),
+            );
+        }
+        tr_card = tr_card.child(
+            div()
+                .h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(space::MD))
+                .child(div().flex_1())
+                .children(tr_busy.then(|| chip(colors, "下载中", colors.status_warning)))
+                .child(primary_button_when(
+                    tr_label,
+                    tr_can_click,
+                    cx,
+                    |this, cx| {
+                        this.state.start_tiny_remapper_install();
+                        this.refresh(cx);
+                    },
+                )),
+        );
+
         let status = self.state.status.clone();
         div()
             .v_flex()
@@ -284,7 +396,12 @@ impl Launcher {
                             .flex_1()
                             .min_w(px(0.0))
                             .child(panel_fit(colors, "aria2", aria2_card)),
-                    ),
+                    )
+                    .child(div().v_flex().flex_1().min_w(px(0.0)).child(panel_fit(
+                        colors,
+                        "TinyRemapper",
+                        tr_card,
+                    ))),
             )
             .child(div().flex_1())
             .child(footer_bar(colors, &status))

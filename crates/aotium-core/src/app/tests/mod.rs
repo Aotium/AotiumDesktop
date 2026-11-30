@@ -5,6 +5,7 @@
 
 use super::*;
 
+use std::io::Write as _;
 use std::path::Path;
 
 /// The one login request the app queued, if any.
@@ -48,6 +49,13 @@ fn java_effect(app: &App) -> Option<(crate::java::Runtime, Vec<String>)> {
         Effect::InstallJava { runtime, urls } => Some((runtime.clone(), urls.clone())),
         _ => None,
     })
+}
+
+/// Whether a TinyRemapper download was queued.
+fn tiny_remapper_effect(app: &App) -> bool {
+    app.effects()
+        .iter()
+        .any(|effect| matches!(effect, Effect::InstallTinyRemapper))
 }
 
 fn aria2_effect(app: &App) -> Option<(crate::aria2::Build, String)> {
@@ -265,6 +273,8 @@ fn remote(id: &str, kind: &str) -> RemoteVersion {
 
 fn downloader() -> App {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    tiny_remapper_ready(&mut app);
+    // `set_dependencies` re-probes aria2, so its fake path goes in afterwards.
     aria2_ready(&mut app);
     java_ready(&mut app);
     app.open_download();
@@ -281,6 +291,41 @@ fn type_search(app: &mut App, text: &str) {
 
 /// Pretend the download engine is installed, the way `refresh_aria2` reports it
 /// after probing `<data>/依赖/aria2`.
+/// Give `app` a dependency directory holding the pinned TinyRemapper.
+///
+/// The jar only has to answer `probe`: a manifest with the version and the main
+/// class is what the dependency page reads, so a minimal zip is enough.
+fn tiny_remapper_ready(app: &mut App) {
+    // One directory for the whole test binary, written once: `probe` parses the
+    // jar, so a second test rewriting it under a reader would see a half zip.
+    static DEPS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let deps = DEPS.get_or_init(|| {
+        let deps = std::env::temp_dir().join(format!("aotium-test-deps-{}", std::process::id()));
+        let dir = crate::tinyremapper::install_dir(&deps);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::tinyremapper::jar(&deps);
+        let staging = dir.join(".manifest.tmp");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&staging).unwrap());
+        zip.start_file(
+            "META-INF/MANIFEST.MF",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(
+            format!(
+                "Manifest-Version: 1.0\r\nImplementation-Version: {}\r\nMain-Class: net.fabricmc.tinyremapper.Main\r\n",
+                crate::tinyremapper::VERSION
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        std::fs::rename(&staging, &path).unwrap();
+        deps
+    });
+    app.set_dependencies(deps.clone());
+}
+
 fn aria2_ready(app: &mut App) {
     app.aria2.path = Some(PathBuf::from("/deps/aria2/aria2c"));
     app.aria2.installed = Some(crate::aria2::VERSION.to_string());

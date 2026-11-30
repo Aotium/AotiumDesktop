@@ -64,9 +64,13 @@ impl Aria2Ui {
 
 impl App {
     /// Where the helper programs live.
+    ///
+    /// Every card on the dependency page is re-read from that directory: the
+    /// main loop calls this once at startup, after `data/依赖` is known.
     pub fn set_dependencies(&mut self, dependencies: PathBuf) {
         self.dependencies = dependencies;
         self.refresh_aria2();
+        self.refresh_tiny_remapper();
     }
 
     /// Whether the download engine is on disk.

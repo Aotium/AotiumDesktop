@@ -1,4 +1,5 @@
-//! The aria2 card on the 依赖 page: probing, downloading, reporting.
+//! The aria2 and TinyRemapper cards on the 依赖 page: probing, downloading,
+//! reporting.
 
 use super::*;
 
@@ -119,4 +120,107 @@ fn a_dead_worker_does_not_leave_the_card_disabled() {
     app.start_aria2_install();
     app.handle_task_gone(TaskKind::Aria2Install);
     assert!(!app.aria2.downloading);
+}
+
+#[test]
+fn the_tiny_remapper_card_starts_with_nothing_installed() {
+    let mut app = app();
+    app.open_java();
+    assert!(app.tiny_remapper.installed.is_none());
+    assert!(app.tiny_remapper.path.is_none());
+    assert!(!app.tiny_remapper.downloading);
+    assert!(!app.tiny_remapper_ready());
+    assert!(!tiny_remapper_effect(&app));
+}
+
+#[test]
+fn the_tiny_remapper_card_downloads_the_pinned_jar_once() {
+    let mut app = app();
+    app.open_java();
+    app.start_tiny_remapper_install();
+    assert!(tiny_remapper_effect(&app));
+    assert!(app.tiny_remapper.downloading);
+    assert!(app.status.contains("TinyRemapper"), "{}", app.status);
+
+    // A second press while it runs must not queue a second download.
+    app.start_tiny_remapper_install();
+    let queued = app
+        .effects()
+        .iter()
+        .filter(|effect| matches!(effect, Effect::InstallTinyRemapper))
+        .count();
+    assert_eq!(queued, 1);
+}
+
+#[test]
+fn tiny_remapper_progress_then_installed_records_the_version() {
+    let mut app = app();
+    app.open_java();
+    app.start_tiny_remapper_install();
+
+    app.handle_tiny_remapper_event(crate::tinyremapper::Event::Progress {
+        done: 200 * 1024,
+        total: 823 * 1024,
+        speed: 100.0 * 1024.0,
+    });
+    assert!(app.tiny_remapper.progress_text().contains("KiB/s"));
+    assert!(app.status.contains("TinyRemapper"), "{}", app.status);
+
+    app.handle_tiny_remapper_event(crate::tinyremapper::Event::Installed {
+        version: crate::tinyremapper::VERSION.to_string(),
+        path: std::path::PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
+    });
+    assert!(!app.tiny_remapper.downloading);
+    assert_eq!(
+        app.tiny_remapper.installed.as_deref(),
+        Some(crate::tinyremapper::VERSION)
+    );
+    assert!(app.tiny_remapper_ready());
+    assert!(app.status.contains("已安装"), "{}", app.status);
+}
+
+#[test]
+fn the_tiny_remapper_update_lights_up_only_for_an_older_jar() {
+    let mut app = app();
+    app.open_java();
+    assert!(!app.tiny_remapper.update_available());
+
+    app.handle_tiny_remapper_event(crate::tinyremapper::Event::Installed {
+        version: crate::tinyremapper::VERSION.to_string(),
+        path: std::path::PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
+    });
+    assert!(
+        !app.tiny_remapper.update_available(),
+        "the pinned jar is current"
+    );
+
+    app.handle_tiny_remapper_event(crate::tinyremapper::Event::Installed {
+        version: "0.14.1".to_string(),
+        path: std::path::PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
+    });
+    assert!(app.tiny_remapper.update_available());
+}
+
+#[test]
+fn a_failed_tiny_remapper_download_re_enables_the_button_and_says_why() {
+    let mut app = app();
+    app.open_java();
+    app.start_tiny_remapper_install();
+    app.handle_tiny_remapper_event(crate::tinyremapper::Event::Failed("哈希不匹配".to_string()));
+    assert!(
+        !app.tiny_remapper.downloading,
+        "the card must offer a retry"
+    );
+    assert_eq!(app.tiny_remapper.message.as_deref(), Some("哈希不匹配"));
+    assert_eq!(app.status, "TinyRemapper 下载失败");
+    assert!(app.log.iter().any(|line| line.contains("哈希不匹配")));
+}
+
+#[test]
+fn a_dead_tiny_remapper_worker_does_not_leave_the_card_disabled() {
+    let mut app = app();
+    app.open_java();
+    app.start_tiny_remapper_install();
+    app.handle_task_gone(TaskKind::TinyRemapperInstall);
+    assert!(!app.tiny_remapper.downloading);
 }

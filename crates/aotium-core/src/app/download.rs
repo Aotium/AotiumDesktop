@@ -65,11 +65,13 @@ pub enum DownloadStage {
     Failed,
 }
 
-/// The two things every install needs before a version list makes sense.
+/// What every install needs before a version list makes sense.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockedOn {
     /// The Java 28 EA JDK is not on disk; nothing installed could start.
     Java,
+    /// TinyRemapper is not on disk; the jar cannot be remapped.
+    TinyRemapper,
     /// The download engine (`aria2c`) is missing.
     Aria2,
 }
@@ -352,12 +354,15 @@ impl App {
 
     /// Why the download page cannot be used, when a dependency is missing.
     ///
-    /// Java comes first: without the JDK the launcher cannot run a single
-    /// profile, so a version list would offer installs that cannot start. Both
-    /// reasons name the page the fix is one click away on, because the picker is
-    /// not a place where anything can be done about it.
+    /// The order is the order of the fix: a JDK to run the game, TinyRemapper
+    /// to rewrite the jar, aria2 to move the files. Every reason names the page
+    /// the fix is one click away on, because the picker is not a place where
+    /// anything can be done about it.
     pub fn download_blocked(&self) -> Option<Blocked> {
         if let Some(blocked) = self.java_blocked() {
+            return Some(blocked);
+        }
+        if let Some(blocked) = self.tiny_remapper_blocked() {
             return Some(blocked);
         }
         if self.aria2_ready() {
@@ -396,6 +401,23 @@ impl App {
         })
     }
 
+    /// Why no version can be installed yet: the remapping tool is missing.
+    ///
+    /// A version install has to rewrite every class name before the jar lands on
+    /// disk, so without the tool there is nothing to install.
+    pub fn tiny_remapper_blocked(&self) -> Option<Blocked> {
+        if self.tiny_remapper_ready() {
+            return None;
+        }
+        Some(Blocked {
+            reason: format!(
+                "还没安装 TinyRemapper {}，下载列表暂时不可用。先在依赖页安装它",
+                crate::tinyremapper::VERSION
+            ),
+            on: BlockedOn::TinyRemapper,
+        })
+    }
+
     /// Open the picker and ask the main loop to fetch the version list.
     /// Show the download page, keeping what it already holds.
     ///
@@ -410,10 +432,11 @@ impl App {
             self.status = "下载任务进行中，请等待完成".to_string();
             return;
         }
-        // Nothing can be installed without the JDK that runs it. The picker is
-        // closed until Java is here, and the click lands on the page whose card
-        // installs it — this is the one page with something to do about it.
-        if let Some(blocked) = self.java_blocked() {
+        // Nothing can be installed without the JDK that runs it or the tool
+        // that rewrites it. The picker is closed until both are here, and the
+        // click lands on the page whose cards install them — this is the one
+        // page with something to do about it.
+        if let Some(blocked) = self.java_blocked().or_else(|| self.tiny_remapper_blocked()) {
             self.download.blocked = Some(blocked.clone());
             self.download.stage = DownloadStage::Unavailable;
             self.log(blocked.reason.clone());

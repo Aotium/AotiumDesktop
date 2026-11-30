@@ -5,6 +5,7 @@ use super::*;
 /// A picker whose "全部" list contains a real snapshot cycle.
 fn tree_picker() -> App {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    tiny_remapper_ready(&mut app);
     aria2_ready(&mut app);
     java_ready(&mut app);
     app.open_download();
@@ -108,6 +109,7 @@ fn uninstall_plan_only_exists_while_a_confirmation_is_pending() {
 #[test]
 fn opening_the_picker_asks_for_the_version_list() {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    tiny_remapper_ready(&mut app);
     aria2_ready(&mut app);
     java_ready(&mut app);
     app.open_download();
@@ -146,6 +148,32 @@ fn the_download_page_is_closed_until_java_is_installed() {
 }
 
 #[test]
+fn the_download_page_is_closed_until_tinyremapper_is_installed() {
+    // A downloaded jar has to be rewritten before it lands; without the tool
+    // there is nothing the picker could install.
+    let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    java_ready(&mut app);
+    aria2_ready(&mut app);
+    app.open_download();
+
+    assert_eq!(app.screen, Screen::Java, "the fix is one page over");
+    assert_eq!(app.download.stage, DownloadStage::Unavailable);
+    assert!(
+        app.download
+            .blocked
+            .as_ref()
+            .is_some_and(|blocked| blocked.on == BlockedOn::TinyRemapper),
+        "{:?}",
+        app.download.blocked
+    );
+    assert!(app.status.contains("TinyRemapper"), "{}", app.status);
+    assert!(!has_fetch_versions(&app));
+
+    app.start_install();
+    assert!(!app.install_running);
+}
+
+#[test]
 fn a_leftover_jre_does_not_open_the_download_page() {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
     aria2_ready(&mut app);
@@ -170,8 +198,10 @@ fn installing_java_reopens_a_page_that_was_blocked() {
     app.handle_install_event(InstallEvent::Versions(vec![remote("1.20.1", "release")]));
     app.download.stage = DownloadStage::Unavailable;
     java_ready(&mut app);
-    // Opening the Java page probes aria2 again; the fixture's fake binary is
-    // not on disk, so put the engine back the way a real install would.
+    // Opening the Java page re-probes the dependency directory; the fixture's
+    // fake jar and binary are not on disk, so put both back the way a real
+    // install would.
+    tiny_remapper_ready(&mut app);
     aria2_ready(&mut app);
     app.open_download();
 
@@ -186,6 +216,7 @@ fn the_download_list_stays_shut_without_the_engine() {
     // Every install is one `aria2c` run, so without the binary the page has
     // nothing to offer — the Modrinth page's rule for a non-Fabric instance.
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    tiny_remapper_ready(&mut app);
     java_ready(&mut app);
     app.open_download();
     assert_eq!(app.screen, Screen::Download);
@@ -234,6 +265,7 @@ fn the_version_list_arrives_and_loaders_are_filtered_per_version() {
 
 fn mixed_picker() -> App {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    tiny_remapper_ready(&mut app);
     aria2_ready(&mut app);
     java_ready(&mut app);
     app.open_download();

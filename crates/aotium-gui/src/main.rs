@@ -36,7 +36,7 @@ use aotium_core::login::{self, LoginEvent};
 use aotium_core::version::VersionKind;
 use aotium_core::{
     accounts, aot, aria2, audio, cleanup, discover, instance, java, logfile, modrinth, music,
-    paths::Paths, repair, session, version_tree::RowKind,
+    paths::Paths, repair, session, tinyremapper, version_tree::RowKind,
 };
 
 use crate::design_tokens::{color, font, layout, radius, space, stroke, weight};

@@ -224,6 +224,15 @@ impl Launcher {
                         command_done_script,
                     );
                 }
+                Effect::InstallTinyRemapper => {
+                    let rx = tinyremapper::spawn_install(self.state.dependencies.clone());
+                    self.tasks.watch(
+                        TaskKind::TinyRemapperInstall,
+                        rx,
+                        deliver_tiny_remapper,
+                        tiny_remapper_done,
+                    );
+                }
                 Effect::InstallAria2 { build, proxy } => {
                     let rx = aria2::spawn_install(self.state.dependencies.clone(), build, proxy);
                     self.tasks
@@ -600,6 +609,13 @@ fn java_done(event: &java::Event) -> bool {
     )
 }
 
+fn tiny_remapper_done(event: &tinyremapper::Event) -> bool {
+    matches!(
+        event,
+        tinyremapper::Event::Installed { .. } | tinyremapper::Event::Failed(_)
+    )
+}
+
 fn aria2_done(event: &aria2::Event) -> bool {
     matches!(
         event,
@@ -758,6 +774,10 @@ fn deliver_repair(launcher: &mut Launcher, event: repair::Event) {
 
 fn deliver_java(launcher: &mut Launcher, event: java::Event) {
     launcher.state.handle_java_event(event);
+}
+
+fn deliver_tiny_remapper(launcher: &mut Launcher, event: tinyremapper::Event) {
+    launcher.state.handle_tiny_remapper_event(event);
 }
 
 fn deliver_aria2(launcher: &mut Launcher, event: aria2::Event) {

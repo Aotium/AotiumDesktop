@@ -76,6 +76,8 @@ pub enum Effect {
         build: crate::aria2::Build,
         proxy: String,
     },
+    /// Download the pinned TinyRemapper jar from Fabric's Maven.
+    InstallTinyRemapper,
     /// Reclaim shared libraries/assets no remaining version references.
     Sweep(Vec<String>),
     /// Delete language objects no installed instance selects.
@@ -228,6 +230,8 @@ pub enum TaskKind {
     JavaInstall,
     /// The aria2 binary download.
     Aria2Install,
+    /// The TinyRemapper jar download.
+    TinyRemapperInstall,
     /// Reclaiming unreferenced files after an uninstall.
     Sweep,
     /// The settings page's language sweep or cache clear.
@@ -274,6 +278,7 @@ impl TaskKind {
             TaskKind::JavaList => "依赖列表",
             TaskKind::JavaInstall => "依赖下载",
             TaskKind::Aria2Install => "aria2 下载",
+            TaskKind::TinyRemapperInstall => "TinyRemapper 下载",
             TaskKind::Sweep => "清理",
             TaskKind::Disk => "磁盘清理",
             TaskKind::Aot => "AOT 训练",
@@ -375,6 +380,7 @@ mod login;
 mod modpacks;
 mod mods;
 mod music;
+mod tinyremapper;
 
 pub use self::account_manager::AccountsUi;
 pub use self::aria2::Aria2Ui;
@@ -387,6 +393,7 @@ pub use self::login::{LoginStep, LoginUi};
 pub use self::modpacks::ModpacksUi;
 pub use self::mods::{FabricInstance, ModrinthTab, ModsUi};
 pub use self::music::{MusicFocus, MusicKind, MusicUi, PlayOrder};
+pub use self::tinyremapper::TinyRemapperUi;
 
 /// The whole application state.
 #[derive(Debug)]
@@ -439,6 +446,8 @@ pub struct App {
     pub dependencies: PathBuf,
     /// The aria2 card on the dependency page.
     pub aria2: Aria2Ui,
+    /// The TinyRemapper card on the dependency page.
+    pub tiny_remapper: TinyRemapperUi,
     /// The music page's state.
     pub music: MusicUi,
     /// The Modrinth page's state.
@@ -500,6 +509,7 @@ impl App {
             settings: crate::settings::Settings::default(),
             java: JavaUi::default(),
             aria2: Aria2Ui::default(),
+            tiny_remapper: TinyRemapperUi::default(),
             music: MusicUi::default(),
             mods: ModsUi::default(),
             modpacks: ModpacksUi::default(),
@@ -1021,6 +1031,11 @@ impl App {
             TaskKind::Aria2Install => {
                 // The card would otherwise keep its button disabled forever.
                 self.aria2.downloading = false;
+                self.status = format!("{label}：后台任务意外结束");
+            }
+            TaskKind::TinyRemapperInstall => {
+                // Same: a dead worker must not leave the card stuck on 下载中.
+                self.tiny_remapper.downloading = false;
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::Disk => {

@@ -28,19 +28,28 @@ impl Launcher {
         let colors = theme::colors(cx);
         let status = self.state.status.clone();
         let blocked = self.state.download.blocked.clone();
-        let on_java = blocked
-            .as_ref()
-            .is_some_and(|blocked| blocked.on == BlockedOn::Java);
+        let on = blocked.as_ref().map(|blocked| blocked.on);
         let reason = blocked.map_or_else(
             || "还没安装 aria2c，下载列表不可用".to_string(),
             |blocked| blocked.reason,
         );
         let mut actions = div().h_flex().gap(px(space::SM));
-        if on_java {
+        if on == Some(BlockedOn::Java) {
             actions = actions.child(primary_button(
                 "安装 Java 28 EA JDK",
                 cx,
                 |this: &mut Launcher, cx| {
+                    this.navigate(crate::sidebar::Page::Runtimes, cx);
+                },
+            ));
+        } else if on == Some(BlockedOn::TinyRemapper) {
+            // One pinned jar and nothing to choose, so the click starts it the
+            // way the aria2 card does.
+            actions = actions.child(primary_button(
+                "安装 TinyRemapper",
+                cx,
+                |this: &mut Launcher, cx| {
+                    this.state.start_tiny_remapper_install();
                     this.navigate(crate::sidebar::Page::Runtimes, cx);
                 },
             ));
@@ -59,10 +68,14 @@ impl Launcher {
             this.refresh(cx);
         }));
 
-        let hint = if on_java {
-            "下载和启动都需要 Java 28 EA JDK；装好之后这个页面会照常显示版本列表。"
-        } else {
-            "下载和修复都由 aria2 执行；装好之后这个页面会照常显示版本列表。"
+        let hint = match on {
+            Some(BlockedOn::Java) => {
+                "下载和启动都需要 Java 28 EA JDK；装好之后这个页面会照常显示版本列表。"
+            }
+            Some(BlockedOn::TinyRemapper) => {
+                "下载的 jar 要先用 TinyRemapper 重映射；装好之后这个页面会照常显示版本列表。"
+            }
+            _ => "下载和修复都由 aria2 执行；装好之后这个页面会照常显示版本列表。",
         };
         let body = div()
             .v_flex()
