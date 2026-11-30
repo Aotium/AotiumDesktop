@@ -625,7 +625,10 @@ fn stamp_is_wrong(remapped: bool, mapping: &str, stamp: Option<&str>, expected: 
         return false;
     }
     if mapping.is_empty() {
-        return true;
+        // No provenance. A `named` jar may have come from the converter with the
+        // descriptor bug, so fetch the raw file; an `intermediary` jar can only
+        // have come from Fabric's published mappings, which were never wrong.
+        return stamp != Some("intermediary");
     }
     stamp != Some(expected)
 }
@@ -812,7 +815,9 @@ mod tests {
         // namespace it claims is not evidence. Fetch the raw jar once.
         assert!(stamp_is_wrong(true, "", None, "named"));
         assert!(stamp_is_wrong(true, "", Some("named"), "named"));
-        assert!(stamp_is_wrong(
+        // Fabric's published intermediary mappings never had the bug, so that
+        // stamp is evidence enough and the 30 MB is not fetched again.
+        assert!(!stamp_is_wrong(
             true,
             "",
             Some("intermediary"),
