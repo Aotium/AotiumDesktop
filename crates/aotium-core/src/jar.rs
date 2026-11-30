@@ -40,17 +40,39 @@ use crate::error::{Error, Result};
 /// does not control, so it is refused. Duplicate entry names are refused for the
 /// same reason. Entry order and compression are preserved. The original jar is
 /// replaced, not copied aside. A second run is a no-op.
+#[cfg(test)]
 pub(crate) fn normalize(path: &Path) -> Result<bool> {
+    normalize_with(path, false)
+}
+
+/// Normalize a jar at a path that may belong to a mod directory.
+///
+/// A Fabric mod jar is not a class path entry: the loader reads it itself.
+/// Some mods carry a stale manifest `Class-Path` (LambDynamicLights names the
+/// TOML/core jars it already shades in), which is meaningless to Fabric and
+/// must not make an otherwise valid pack fail to install. For paths under
+/// `mods/`, remove that attribute; every other jar still refuses it.
+pub(crate) fn normalize_at(path: &Path) -> Result<bool> {
+    let strip_class_path = path
+        .components()
+        .any(|component| component.as_os_str() == "mods");
+    normalize_with(path, strip_class_path)
+}
+
+fn normalize_with(path: &Path, strip_class_path: bool) -> Result<bool> {
     let archive = zip::ZipArchive::new(BufReader::new(open(path)?))
         .map_err(|error| Error::invalid(format!("无法解析 {}: {error}", path.display())))?;
-    if !needs_normalizing(archive)? {
+    if !needs_normalizing(archive, strip_class_path)? {
         return Ok(false);
     }
-    rewrite(path)
+    rewrite(path, strip_class_path)
 }
 
 /// Why the launcher cannot use this jar as downloaded.
-fn needs_normalizing(mut archive: zip::ZipArchive<BufReader<File>>) -> Result<bool> {
+fn needs_normalizing(
+    mut archive: zip::ZipArchive<BufReader<File>>,
+    strip_class_path: bool,
+) -> Result<bool> {
     let mut names = std::collections::HashSet::new();
     let mut rewrite = false;
     for index in 0..archive.len() {
@@ -72,8 +94,8 @@ fn needs_normalizing(mut archive: zip::ZipArchive<BufReader<File>>) -> Result<bo
             entry
                 .read_to_string(&mut text)
                 .map_err(|error| Error::invalid(format!("无法读取 {name}: {error}")))?;
-            check_manifest(&text)?;
-            if needs_cleaning(&text) {
+            check_manifest(&text, strip_class_path)?;
+            if needs_cleaning(&text, strip_class_path) {
                 rewrite = true;
             }
         }
@@ -115,19 +137,19 @@ pub(crate) fn is_patched_client(path: &Path) -> Result<bool> {
     Ok(false)
 }
 
-fn rewrite(path: &Path) -> Result<bool> {
+fn rewrite(path: &Path, strip_class_path: bool) -> Result<bool> {
     let tmp = path.with_extension("normalizing");
     let _ = fs::remove_file(&tmp);
     // Keep the original until the replacement is complete; a failed rewrite
     // must leave the installed jar untouched and no temporary behind.
-    let result = write_normalized(path, &tmp).and_then(|()| publish(&tmp, path));
+    let result = write_normalized(path, &tmp, strip_class_path).and_then(|()| publish(&tmp, path));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result.map(|()| true)
 }
 
-fn write_normalized(source: &Path, tmp: &Path) -> Result<()> {
+fn write_normalized(source: &Path, tmp: &Path, strip_class_path: bool) -> Result<()> {
     let mut archive = zip::ZipArchive::new(BufReader::new(open(source)?))
         .map_err(|error| Error::invalid(format!("无法解析 {}: {error}", source.display())))?;
     let output = File::create(tmp)
@@ -155,12 +177,12 @@ fn write_normalized(source: &Path, tmp: &Path) -> Result<()> {
             entry
                 .read_to_string(&mut text)
                 .map_err(|error| Error::invalid(format!("无法读取 {name}: {error}")))?;
-            check_manifest(&text)?;
+            check_manifest(&text, strip_class_path)?;
             writer
                 .start_file(&name, options)
                 .map_err(|error| Error::invalid(format!("无法写入 jar 条目 {name}: {error}")))?;
             writer
-                .write_all(cleaned_manifest(&text).as_bytes())
+                .write_all(cleaned_manifest(&text, strip_class_path).as_bytes())
                 .map_err(|error| Error::invalid(format!("无法写入 jar 条目 {name}: {error}")))?;
             continue;
         }
@@ -269,20 +291,31 @@ fn is_index_list(name: &str) -> bool {
 /// A manifest `Class-Path` adds entries the launcher did not put there. A
 /// locked install cannot allow that: the AOT cache is keyed by the class path,
 /// and a jar that quietly extends it defeats both the key and the baseline.
+fn is_class_path(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed
+        .split_once(':')
+        .is_some_and(|(name, _)| name.eq_ignore_ascii_case("Class-Path"))
+}
+
 fn manifest_class_path(manifest: &str) -> Option<&str> {
     manifest.lines().find_map(|line| {
+        if !is_class_path(line) {
+            return None;
+        }
         let trimmed = line.trim_start();
-        let (name, value) = trimmed.split_once(':')?;
-        name.eq_ignore_ascii_case("Class-Path")
-            .then_some(value.trim())
+        let (_, value) = trimmed.split_once(':')?;
+        Some(value.trim())
     })
 }
 
-fn check_manifest(manifest: &str) -> Result<()> {
+fn check_manifest(manifest: &str, strip_class_path: bool) -> Result<()> {
     if let Some(value) = manifest_class_path(manifest) {
-        return Err(Error::invalid(format!(
-            "manifest 声明了 Class-Path，拒绝归一化：{value}"
-        )));
+        if !strip_class_path {
+            return Err(Error::invalid(format!(
+                "manifest 声明了 Class-Path，拒绝归一化：{value}"
+            )));
+        }
     }
     Ok(())
 }
@@ -300,10 +333,10 @@ fn is_section_header(line: &str) -> bool {
 }
 
 /// Whether the manifest has anything [`cleaned_manifest`] would remove.
-fn needs_cleaning(manifest: &str) -> bool {
-    manifest
-        .lines()
-        .any(|line| is_sealed(line) || is_section_header(line))
+fn needs_cleaning(manifest: &str, strip_class_path: bool) -> bool {
+    manifest.lines().any(|line| {
+        is_sealed(line) || is_section_header(line) || (strip_class_path && is_class_path(line))
+    })
 }
 
 /// The manifest's main section without `Sealed:` lines, newline endings kept.
@@ -311,11 +344,23 @@ fn needs_cleaning(manifest: &str) -> bool {
 /// The main section ends at the first blank line; everything after it is a
 /// per-entry section and is dropped. Nothing is added to the main section, so
 /// `Main-Class` and this launcher's own attributes survive unchanged.
-fn cleaned_manifest(manifest: &str) -> String {
+fn cleaned_manifest(manifest: &str, strip_class_path: bool) -> String {
     let mut out = String::with_capacity(manifest.len());
+    let mut class_path_continuation = false;
     for line in manifest.split_inclusive('\n') {
         if line.trim_end_matches(['\r', '\n']).is_empty() {
             break;
+        }
+        let continuation = line.starts_with(' ') || line.starts_with('\t');
+        if continuation {
+            if class_path_continuation {
+                continue;
+            }
+        } else {
+            class_path_continuation = strip_class_path && is_class_path(line);
+            if class_path_continuation {
+                continue;
+            }
         }
         if is_sealed(line) {
             continue;
@@ -444,6 +489,29 @@ mod tests {
             before,
             "refused before any rewrite"
         );
+    }
+
+    #[test]
+    fn a_mod_class_path_is_removed_instead_of_refusing_the_pack() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("mods").join("mod.jar");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        jar(
+            &path,
+            &[
+                (
+                    "META-INF/MANIFEST.MF",
+                    b"Manifest-Version: 1.0\r\nClass-Path: toml-3.8.1.jar core-3.8.1.jar\r\n\r\n",
+                ),
+                ("a/Thing.class", b"CAFEBABE"),
+            ],
+        );
+
+        assert!(normalize_at(&path).unwrap());
+
+        let text = manifest(&path);
+        assert!(!text.to_ascii_lowercase().contains("class-path"), "{text}");
+        assert!(names(&path).contains(&"a/Thing.class".to_string()));
     }
 
     #[test]

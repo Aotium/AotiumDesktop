@@ -266,7 +266,7 @@ async fn repair(
             jar_failed.insert(state_key(&entry.path));
             continue;
         }
-        if let Err(problem) = crate::jar::normalize(&path) {
+        if let Err(problem) = crate::jar::normalize_at(&path) {
             report.log(format!("jar 修复失败：{}：{problem}", entry.path.display()));
             jar_failed.insert(state_key(&entry.path));
         }

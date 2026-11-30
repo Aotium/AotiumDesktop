@@ -253,7 +253,7 @@ pub(super) fn prepare_inner(
     // is left untouched, which keeps this a cheap no-op after the first run.
     for jar in &classpath {
         if jar.extension().is_some_and(|extension| extension == "jar") {
-            crate::jar::normalize(jar)?;
+            crate::jar::normalize_at(jar)?;
         }
     }
     // Mods are not on the class path — the loader reads them itself — but they
@@ -262,7 +262,7 @@ pub(super) fn prepare_inner(
     // before the rule was applied to them. Already-normalized jars are skipped
     // after a scan, so this is cheap on every launch after the first.
     for jar in mod_jars(&version_dir) {
-        crate::jar::normalize(&jar)?;
+        crate::jar::normalize_at(&jar)?;
     }
 
     // LWJGL 3 unpacks its native libraries from the class path itself, so the

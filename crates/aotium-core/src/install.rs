@@ -302,13 +302,27 @@ fn spawn_install_with(
                 source.label()
             )));
 
+            // MDT writes loader profiles into `<mc>-fabric-<loader>`, which is
+            // also the directory an ordinary Fabric install uses. When a pack
+            // is staged under its own id, move any such instance aside first
+            // and put it back after the generated profile has been moved away.
+            let standard_id = options.instance_id.as_ref().and_then(|_| {
+                loader_version
+                    .as_ref()
+                    .map(|loader_version| format!("{version}-fabric-{loader_version}"))
+            });
+            let preserved = match &standard_id {
+                Some(id) => preserve_instance(&root, id)?,
+                None => None,
+            };
+
             // MDT only resolves metadata and writes the list; nothing is
             // downloaded here. aria2 (or the front-end) consumes the list.
-            let mut plan = match &loader_version {
+            let plan = match &loader_version {
                 None => client
                     .plan_vanilla(&version)
                     .await
-                    .map_err(|error| describe(&error))?,
+                    .map_err(|error| describe(&error)),
                 Some(loader_version) => client
                     .plan_loader(
                         &version,
@@ -316,11 +330,22 @@ fn spawn_install_with(
                         loader_version,
                     )
                     .await
-                    .map_err(|error| describe(&error))?,
+                    .map_err(|error| describe(&error)),
+            };
+            let mut plan = match plan {
+                Ok(plan) => plan,
+                Err(error) => {
+                    let _ = restore_instance(preserved);
+                    return Err(error);
+                }
             };
             if let Some(instance_id) = &options.instance_id {
-                rename_plan(&mut plan, &root, instance_id)?;
+                if let Err(error) = rename_plan(&mut plan, &root, instance_id) {
+                    let _ = restore_instance(preserved);
+                    return Err(error);
+                }
             }
+            restore_instance(preserved)?;
             let mods_added = if options.fabric_api {
                 add_fabric_api(&mut plan, loader, &version, &sender).await
             } else {
@@ -483,7 +508,7 @@ fn spawn_install_with(
                 {
                     continue;
                 }
-                if crate::jar::normalize(&client.root_dir().join(&entry.path))? {
+                if crate::jar::normalize_at(&client.root_dir().join(&entry.path))? {
                     normalized += 1;
                 }
             }
@@ -698,6 +723,70 @@ fn set_language(root: &std::path::Path, dir: &str, language: &str) -> Result<()>
         .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))
 }
 
+/// An ordinary loader instance moved out of the way while a pack is staged.
+struct PreservedInstance {
+    backup: PathBuf,
+    original: PathBuf,
+}
+
+/// Move an existing `<mc>-fabric-<loader>` instance out of the pack's staging
+/// path. The pack installer must create a fresh profile there, then rename it
+/// to the pack id and put the ordinary instance back.
+fn preserve_instance(
+    root: &std::path::Path,
+    standard_id: &str,
+) -> Result<Option<PreservedInstance>> {
+    let original = root.join("versions").join(standard_id);
+    if !original.is_dir() {
+        return Ok(None);
+    }
+    let staging = root.join(".aotium-staging");
+    std::fs::create_dir_all(&staging)
+        .map_err(|error| Error::io(format!("无法创建 {}", staging.display()), error))?;
+    let mut backup = staging.join(standard_id);
+    let mut suffix = 2;
+    while backup.exists() {
+        backup = staging.join(format!("{standard_id}-{suffix}"));
+        suffix += 1;
+    }
+    std::fs::rename(&original, &backup).map_err(|error| {
+        Error::io(
+            format!(
+                "无法暂存已有实例 {} 到 {}",
+                original.display(),
+                backup.display()
+            ),
+            error,
+        )
+    })?;
+    Ok(Some(PreservedInstance { backup, original }))
+}
+
+/// Put the preserved instance back, removing a partial loader profile first.
+fn restore_instance(preserved: Option<PreservedInstance>) -> Result<()> {
+    let Some(preserved) = preserved else {
+        return Ok(());
+    };
+    if preserved.original.exists() {
+        std::fs::remove_dir_all(&preserved.original).map_err(|error| {
+            Error::io(
+                format!("无法移除临时实例 {}", preserved.original.display()),
+                error,
+            )
+        })?;
+    }
+    std::fs::rename(&preserved.backup, &preserved.original).map_err(|error| {
+        Error::io(
+            format!(
+                "无法恢复实例 {} 从 {}",
+                preserved.original.display(),
+                preserved.backup.display()
+            ),
+            error,
+        )
+    })
+}
+
 /// Move MDT's generated loader profile to the pack's own instance directory.
 ///
 /// `plan_loader` names a profile `<mc>-fabric-<loader>` and writes it before a
@@ -821,7 +910,7 @@ fn install_overrides(
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))
         {
-            let _ = crate::jar::normalize(&target)?;
+            let _ = crate::jar::normalize_at(&target)?;
         }
     }
     Ok(pack.overrides.len())
@@ -1143,6 +1232,31 @@ mod tests {
             sha1: Some("584d303f646287ee6be059ecb2fc451255be9ee9".into()),
             size: 2_453_884,
         }
+    }
+
+    #[test]
+    fn a_normal_fabric_instance_survives_pack_staging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let standard = "1.20.1-fabric-0.15.11";
+        let dir = root.join("versions").join(standard);
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        std::fs::write(dir.join(format!("{standard}.json")), b"normal").unwrap();
+        std::fs::write(dir.join("mods/keep.jar"), b"keep").unwrap();
+
+        let preserved = preserve_instance(root, standard).unwrap().unwrap();
+        assert!(!dir.exists(), "staged out of the loader id");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("partial.json"), b"generated").unwrap();
+
+        restore_instance(Some(preserved)).unwrap();
+
+        assert_eq!(
+            std::fs::read(dir.join(format!("{standard}.json"))).unwrap(),
+            b"normal"
+        );
+        assert_eq!(std::fs::read(dir.join("mods/keep.jar")).unwrap(), b"keep");
+        assert!(!dir.join("partial.json").exists());
     }
 
     #[test]
