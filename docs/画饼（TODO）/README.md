@@ -162,7 +162,6 @@ setLauncher → provider.locateGame → setGameProvider → initialize
 | AOT record → create → 装配 → 失败回滚 → 元数据 | `aot.rs` |
 | 三个 AOT 阶段共用的 JVM 选项（训练/装配/回放同源） | `launch/aot_cache.rs::AOT_JVM_OPTIONS` |
 | cache 有效性判定（JVM build + 文件存在） | `launch/aot_cache.rs` |
-| 内容寻址产物格式 + bspatch 差分 | `patch.rs`（Celeritas `.tpatch`） |
 | 安装/下载/校验 | `install.rs`、`aria2.rs` |
 
 ---
@@ -423,7 +422,7 @@ Mixin 不启动时 config 一直为 null。它们需要 5.2 的“Mixin 记账�
 - Fabric Loader `#244`（post-Mixin RFC）、`#1146`（自定义 classloader）、`#1189`（pre-resolution hook）。
 - Mixin `#311`（AOT Mixing）：AT / MixinPlugin 的难点判断仍然成立。
 - Leyden `#135`：见 4.3；`#109`（`setAOTCompatible`）已关闭。
-- Celeritas：1.8.9 的构建期静态补丁先例（本仓库 `patch.rs` 已采用其 `.tpatch` 格式）。
+- Celeritas：1.8.9 的构建期静态补丁先例。
 - MCFAO / NativeCraftLauncher：26.x 构建期转换参考，但目标是 GraalVM 闭世界。
 - Kelvin：整合包 AOT 的产品先例，证明“不烘焙也能有收益”。
 - PaperMC/tack：AOT 缓存校验模型参考，服务端场景。

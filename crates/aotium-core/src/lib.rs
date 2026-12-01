@@ -28,7 +28,6 @@ pub mod mappings;
 pub mod modpack;
 pub mod modrinth;
 pub mod music;
-pub mod patch;
 pub mod paths;
 pub mod profile;
 pub mod remap;
