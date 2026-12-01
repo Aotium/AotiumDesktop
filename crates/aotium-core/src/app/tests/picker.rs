@@ -300,32 +300,6 @@ fn an_old_version_offers_vanilla_and_ornithe() {
     crate::ornithe::mark_supported(&[]);
 }
 
-/// An applet-era version is listed by Ornithe but cannot start on Java 28 without
-/// the entry-point replacement a loader profile does not get, so it offers no
-/// Ornithe row — an install that always crashes is worse than a missing option.
-#[test]
-fn an_applet_era_version_offers_vanilla_only() {
-    let _guard = crate::ornithe::test_guard();
-    crate::ornithe::mark_supported(&["1.5.2", "1.6.4"]);
-    let mut app = downloader();
-    for (id, expect_ornithe) in [("1.5.2", false), ("1.6.4", true)] {
-        let Some(index) = app.download.versions().position(|version| version.id == id) else {
-            continue;
-        };
-        app.download.picked = index;
-        app.download.refresh_loaders();
-        assert_eq!(
-            app.download.loaders.contains(&Loader::Ornithe),
-            expect_ornithe,
-            "{id}"
-        );
-        if !expect_ornithe {
-            assert_eq!(app.download.loaders, vec![Loader::None], "{id}");
-        }
-    }
-    crate::ornithe::mark_supported(&[]);
-}
-
 fn mixed_picker() -> App {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
     tiny_remapper_ready(&mut app);

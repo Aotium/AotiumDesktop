@@ -735,6 +735,124 @@ fn a_library_the_profile_already_carries_is_not_put_on_the_class_path_twice() {
     );
 }
 
+/// A jar with one class entry, so the applet detection has something to find.
+fn write_class_jar(path: &Path, class: &str) {
+    use std::io::Write;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    zip.start_file(class, zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"CAFEBABE").unwrap();
+    zip.finish().unwrap();
+}
+
+#[test]
+fn a_loader_profile_on_an_applet_client_gets_the_applet_shim() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    // 1.5.2's client starts as an applet; Fabric Loader boots those through its
+    // own `AppletMain`, which implements java.applet, and JDK 28 has no such
+    // package. The rename agent supplies it, and `fabric.systemLibraries` is
+    // what lets Knot resolve the shims instead of defining a second copy.
+    for id in ["1.5.2", "1.5.2-ornithe-0.20.1"] {
+        write_version(
+            root,
+            id,
+            serde_json::json!({
+                "id": id,
+                "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                "mdtLoader": { "id": "ornithe", "version": "0.20.1" },
+                "libraries": []
+            }),
+        );
+        write_class_jar(
+            &root.join("versions").join(id).join(format!("{id}.jar")),
+            "net/minecraft/client/MinecraftApplet.class",
+        );
+    }
+    let options = Options {
+        runtimes: Some(managed_runtime(root, 28)),
+        ..Options::default()
+    };
+    let launch = prepare(
+        root,
+        "1.5.2-ornithe-0.20.1",
+        &Credentials::offline("Steve"),
+        &options,
+    )
+    .unwrap();
+    let shim = root.join("versions/1.5.2-ornithe-0.20.1/1.5.2-ornithe-0.20.1.legacy-agent.jar");
+    assert!(shim.is_file(), "the agent is written next to the version");
+    assert!(
+        launch
+            .command
+            .args
+            .iter()
+            .any(|arg| arg == &format!("-javaagent:{}", shim.display())),
+        "the applet rename agent is attached: {:?}",
+        launch.command.args
+    );
+    assert!(
+        launch
+            .command
+            .args
+            .iter()
+            .any(|arg| arg == &format!("-Dfabric.systemLibraries={}", shim.display())),
+        "Knot is told the shim classes are its system libraries"
+    );
+    // A loader profile keeps its entry point: only the LaunchWrapper route
+    // replaces it.
+    assert_eq!(
+        launch.main_class,
+        "net.fabricmc.loader.impl.launch.knot.KnotClient"
+    );
+}
+
+#[test]
+fn a_loader_profile_without_an_applet_entry_gets_no_agent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_version(
+        root,
+        "1.8.9-ornithe-0.20.1",
+        serde_json::json!({
+            "id": "1.8.9-ornithe-0.20.1",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "mdtLoader": { "id": "ornithe", "version": "0.20.1" },
+            "libraries": []
+        }),
+    );
+    let dir = root.join("versions/1.8.9-ornithe-0.20.1");
+    write_class_jar(
+        &dir.join("1.8.9-ornithe-0.20.1.jar"),
+        "net/minecraft/client/main/Main.class",
+    );
+    let options = Options {
+        runtimes: Some(managed_runtime(root, 28)),
+        ..Options::default()
+    };
+    let launch = prepare(
+        root,
+        "1.8.9-ornithe-0.20.1",
+        &Credentials::offline("Steve"),
+        &options,
+    )
+    .unwrap();
+    assert!(
+        !launch
+            .command
+            .args
+            .iter()
+            .any(|arg| arg.starts_with("-javaagent:")),
+        "nothing to rename, nothing to attach"
+    );
+    assert!(!launch
+        .command
+        .args
+        .iter()
+        .any(|arg| arg.starts_with("-Dfabric.systemLibraries=")));
+}
+
 #[test]
 fn a_loader_profile_merges_its_parent_and_wins_the_classpath_order() {
     let tmp = tempfile::tempdir().unwrap();

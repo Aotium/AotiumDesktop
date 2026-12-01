@@ -49,10 +49,6 @@ public class Applet extends Panel {
         }
     }
 
-    public void resize(int width, int height) {
-        setSize(width, height);
-    }
-
     public void init() {}
 
     public void start() {}

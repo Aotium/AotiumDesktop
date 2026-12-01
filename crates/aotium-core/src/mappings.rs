@@ -339,9 +339,17 @@ async fn calamus(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
     let tiny = dir.join(format!("{version}-calamus-gen{generation}.tiny"));
     let label = format!("Calamus gen{generation} {version}");
     if tiny.is_file() {
+        // The source namespace differs per version (`official`, or
+        // `clientOfficial` before the 1.3 split), so a cached file still has to
+        // be read rather than assumed.
+        let cached = std::fs::read(&tiny)
+            .map_err(|error| Error::io(format!("无法读取 {}", tiny.display()), error))?;
+        let source = source_namespace(&cached).ok_or_else(|| {
+            Error::invalid(format!("Calamus 的 {version} 映射没有可用的来源命名空间"))
+        })?;
         return Ok(Mappings {
             path: tiny,
-            from: "official",
+            from: source,
             to: Target::Calamus.to(),
             label,
         });
@@ -386,16 +394,45 @@ async fn calamus(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
     let bytes = std::fs::read(&archive)
         .map_err(|error| Error::io(format!("无法读取 {}", archive.display()), error))?;
     let body = extract_mappings(&bytes)?;
+    // Before 1.3 the client and server jars were obfuscated separately, and
+    // Calamus names those two sides `clientOfficial`/`serverOfficial` instead of
+    // a single `official`. A client jar comes from the client side.
+    let source = source_namespace(&body).ok_or_else(|| {
+        Error::invalid(format!(
+            "Calamus 的 {version} 映射没有可用的来源命名空间（需要 official 或 clientOfficial）"
+        ))
+    })?;
     crate::fsutil::write_atomic(&tiny, &body, false)
         .map_err(|error| Error::io(format!("无法写入 {}", tiny.display()), error))?;
     let _ = std::fs::remove_file(&archive);
 
     Ok(Mappings {
         path: tiny,
-        from: "official",
+        from: source,
         to: Target::Calamus.to(),
         label,
     })
+}
+
+/// The namespace a client jar is in, from a Tiny v2 header.
+///
+/// `official` is the modern single obfuscation; the pre-1.3 split publishes
+/// `clientOfficial`/`serverOfficial`. Both are returned as static strings so
+/// they can be handed to the remapper without owning the name.
+fn source_namespace(tiny: &[u8]) -> Option<&'static str> {
+    let header = tiny.split(|byte| *byte == b'\n').next()?;
+    let header = std::str::from_utf8(header).ok()?;
+    let mut parts = header.split('\t');
+    if parts.next()? != "tiny" {
+        return None;
+    }
+    [
+        ("official", "official"),
+        ("clientOfficial", "clientOfficial"),
+    ]
+    .into_iter()
+    .find(|(needle, _)| parts.clone().any(|name| name == *needle))
+    .map(|(_, name)| name)
 }
 
 /// The newest Feather artifact for `version`, from its `maven-metadata.xml`.
@@ -657,6 +694,21 @@ async fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_source_namespace_follows_the_tiny_header() {
+        assert_eq!(
+            source_namespace(b"tiny\t2\t0\tofficial\tintermediary\nc\ta\tb\n"),
+            Some("official")
+        );
+        // Before the 1.3 split the two sides were obfuscated separately, and a
+        // client jar is on the client side.
+        assert_eq!(
+            source_namespace(b"tiny\t2\t0\tintermediary\tclientOfficial\tserverOfficial\n"),
+            Some("clientOfficial")
+        );
+        assert_eq!(source_namespace(b"v1\tunofficial\n"), None);
+    }
 
     #[test]
     fn official_mappings_start_at_1_14_4() {

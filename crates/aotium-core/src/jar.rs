@@ -251,6 +251,28 @@ fn publish(tmp: &Path, path: &Path) -> Result<()> {
 /// remap it again from `official` and find nothing. A jar without the stamp is
 /// the raw download (or one installed before the remap step existed), and the
 /// loader keeps doing its own remap for it.
+/// Whether the client jar carries an applet entry point (`…Applet.class`).
+///
+/// The client up to 1.5.2 starts as an applet. Fabric Loader picks that path by
+/// scanning the game jar for its entry class — `Main-Class` says
+/// `…client.Minecraft` even there — so the class list is the only answer.
+pub(crate) fn has_applet_entry(jar: &Path) -> bool {
+    let Some(mut archive) = File::open(jar)
+        .ok()
+        .map(BufReader::new)
+        .and_then(|reader| zip::ZipArchive::new(reader).ok())
+    else {
+        return false;
+    };
+    (0..archive.len()).any(|index| {
+        archive.by_index(index).is_ok_and(|entry| {
+            entry
+                .name()
+                .is_ok_and(|name| name.ends_with("Applet.class"))
+        })
+    })
+}
+
 pub(crate) fn mapping_namespace(jar: &Path) -> Option<String> {
     let mut archive = zip::ZipArchive::new(BufReader::new(File::open(jar).ok()?)).ok()?;
     let mut manifest = String::new();

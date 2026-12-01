@@ -232,7 +232,15 @@ pub(super) fn prepare_inner(
     // references in the game's own class files. Both work without a custom
     // class loader or a patched module, which is what keeps the classes
     // eligible for an AOT cache.
-    let legacy_agent = (route == LaunchPath::Legacy)
+    // An applet-era client behind a loader needs the same rename without a
+    // replaced entry point: Fabric Loader starts those through its own
+    // `AppletMain`, which implements `java.applet.*`, and the game's
+    // `MinecraftApplet` extends the same removed package. The agent renames both
+    // sides; `-Dfabric.systemLibraries` below is what then lets Knot resolve the
+    // shims from this jar instead of defining a second copy of them.
+    let legacy_route = route == LaunchPath::Legacy;
+    let applet_entry = merged.loader && crate::jar::has_applet_entry(&client_jar);
+    let legacy_agent = (legacy_route || applet_entry)
         .then(|| version_dir.join(format!("{version_dir_name}.legacy-agent.jar")));
     if let Some(agent) = &legacy_agent {
         // Only when the bytes differ: the AOT cache validates every class path
@@ -428,8 +436,18 @@ pub(super) fn prepare_inner(
 
     if let Some(agent) = &legacy_agent {
         args.push(format!("-javaagent:{}", agent.display()));
+        if !legacy_route {
+            // Knot only hands a class to the system loader when its jar is one of
+            // the "system libraries" it knows. Without this the renamed game
+            // class cannot see the shims at all ("hasn't been exposed to the
+            // game"), and a copy defined by Knot itself would be a different
+            // class from the one the loader's own applet launcher uses.
+            args.push(format!("-Dfabric.systemLibraries={}", agent.display()));
+        }
     }
-    let main_class = if legacy_agent.is_some() {
+    // Only the LaunchWrapper route replaces the entry point; a loader keeps
+    // Knot's, the agent is only there for the applet rename.
+    let main_class = if legacy_route {
         LEGACY_MAIN.to_string()
     } else {
         merged.main_class.clone()
