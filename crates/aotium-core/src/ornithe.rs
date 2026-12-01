@@ -64,6 +64,29 @@ fn supported_set() -> &'static RwLock<HashSet<String>> {
     SET.get_or_init(|| RwLock::new(HashSet::new()))
 }
 
+/// Whether this launcher can start `version` through the loader at all.
+///
+/// Clients up to 1.5.2 start as an applet: Fabric Loader routes them through its
+/// own `AppletMain`, which implements `java.applet.*` — a package JDK 28 no
+/// longer has. A plain install of those versions goes through the launcher's
+/// legacy agent, which replaces the entry point; a loader profile cannot, because
+/// that agent is a `javaagent` transformer and Knot defines the game's classes
+/// without consulting it. So Ornithe is not offered there, rather than installed
+/// and then found to crash on the first launch.
+///
+/// The test is the version id, not the jar: the picker has to answer before
+/// anything is downloaded. Releases before 1.6 and the alpha/beta/classic ids are
+/// applet era; snapshots (digit-led ids such as `13w41b`) are not.
+pub fn launchable(version: &str) -> bool {
+    match crate::version::McVersion::parse(version) {
+        Some(parsed) => parsed.at_least(1, 6, 0),
+        None => version
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_digit()),
+    }
+}
+
 /// Whether Calamus has mappings for `version`.
 ///
 /// Empty until [`refresh_supported`] has run once; the picker then offers no
@@ -84,6 +107,14 @@ pub async fn ensure_supported(client: &reqwest::Client) -> Result<()> {
         return Ok(());
     }
     refresh_supported(client).await.map(|_| ())
+}
+
+/// Serializes tests that install a fake supported set: it is process-global, so
+/// two tests marking it at once would see each other's entries.
+#[cfg(test)]
+pub(crate) fn test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 /// Replace the supported set; for tests, which cannot reach the metadata host.
@@ -407,6 +438,25 @@ mod tests {
             compare_versions("0.20.1", "0.20.1"),
             std::cmp::Ordering::Equal
         );
+    }
+
+    #[test]
+    fn applet_era_versions_are_not_offered() {
+        // The applet clients: Fabric Loader needs `java.applet`, JDK 28 removed it.
+        assert!(!launchable("1.5.2"));
+        assert!(!launchable("1.4.7"));
+        assert!(!launchable("b1.7.3"));
+        assert!(!launchable("a1.2.6"));
+        assert!(!launchable("c0.0.12a_03"));
+        // Everything with a `main` class can use the loader.
+        assert!(launchable("1.6.1"));
+        assert!(launchable("1.6.4"));
+        assert!(launchable("1.7.10"));
+        assert!(launchable("1.8.9"));
+        assert!(launchable("1.12.2"));
+        // Snapshots are digit-led ids the parser does not know, and they are not
+        // applet era: 1.6 snapshots already had `main`.
+        assert!(launchable("13w41b"));
     }
 
     #[test]

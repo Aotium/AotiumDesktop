@@ -654,6 +654,88 @@ fn natives_placeholders_are_substituted_with_an_absolute_path() {
 }
 
 #[test]
+fn a_library_the_profile_already_carries_is_not_put_on_the_class_path_twice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    // 1.5.2 ships ASM 7.0 in its own library list; an Ornithe profile prepends
+    // ASM 9.10.1. Fabric Loader refuses to start when both are on the class
+    // path ("duplicate ASM classes found on classpath"), so the profile's copy
+    // has to be the only one there.
+    write_version(
+        root,
+        "1.5.2",
+        serde_json::json!({
+            "id": "1.5.2",
+            "mainClass": "net.minecraft.client.main.Main",
+            "minecraftArguments": "--username ${auth_player_name}",
+            "libraries": [
+                { "name": "org.ow2.asm:asm:7.0", "downloads": { "artifact": { "path": "org/ow2/asm/asm/7.0/asm-7.0.jar" } } },
+                { "name": "org.ow2.asm:asm-tree:7.0", "downloads": { "artifact": { "path": "org/ow2/asm/asm-tree/7.0/asm-tree-7.0.jar" } } }
+            ]
+        }),
+    );
+    write_version(
+        root,
+        "1.5.2-ornithe-0.20.1",
+        serde_json::json!({
+            "id": "1.5.2-ornithe-0.20.1",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "mdtLoader": { "id": "ornithe", "version": "0.20.1" },
+            "libraries": [
+                { "name": "org.ow2.asm:asm:9.10.1", "downloads": { "artifact": { "path": "org/ow2/asm/asm/9.10.1/asm-9.10.1.jar" } } },
+                { "name": "org.ow2.asm:asm-tree:9.10.1", "downloads": { "artifact": { "path": "org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar" } } },
+                { "name": "net.fabricmc:fabric-loader:0.20.1", "downloads": { "artifact": { "path": "net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar" } } },
+                // The merged profile: the vanilla half follows the loader's, as
+                // the installer writes it on disk.
+                { "name": "org.ow2.asm:asm:7.0", "downloads": { "artifact": { "path": "org/ow2/asm/asm/7.0/asm-7.0.jar" } } },
+                { "name": "org.ow2.asm:asm-tree:7.0", "downloads": { "artifact": { "path": "org/ow2/asm/asm-tree/7.0/asm-tree-7.0.jar" } } }
+            ]
+        }),
+    );
+    for relative in [
+        "org/ow2/asm/asm/7.0/asm-7.0.jar",
+        "org/ow2/asm/asm-tree/7.0/asm-tree-7.0.jar",
+        "org/ow2/asm/asm/9.10.1/asm-9.10.1.jar",
+        "org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar",
+        "net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar",
+    ] {
+        let path = root.join("libraries").join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, EMPTY_JAR).unwrap();
+    }
+    let dir = root.join("versions/1.5.2-ornithe-0.20.1");
+    std::fs::write(dir.join("1.5.2-ornithe-0.20.1.jar"), EMPTY_JAR).unwrap();
+
+    let options = Options {
+        runtimes: Some(managed_runtime(root, 28)),
+        ..Options::default()
+    };
+    let launch = prepare(
+        root,
+        "1.5.2-ornithe-0.20.1",
+        &Credentials::offline("Steve"),
+        &options,
+    )
+    .unwrap();
+    let classpath = launch
+        .command
+        .args
+        .iter()
+        .position(|arg| arg == "-cp")
+        .map(|index| launch.command.args[index + 1].clone())
+        .expect("classpath");
+    let asm: Vec<&str> = classpath
+        .split(&[':', ';'][..])
+        .filter(|entry| entry.contains("/asm/") || entry.contains("/asm-tree/"))
+        .collect();
+    assert_eq!(asm.len(), 2, "one jar per coordinate: {classpath}");
+    assert!(
+        asm.iter().all(|entry| entry.contains("9.10.1")),
+        "the profile's version wins: {asm:?}"
+    );
+}
+
+#[test]
 fn a_loader_profile_merges_its_parent_and_wins_the_classpath_order() {
     let tmp = tempfile::tempdir().unwrap();
     fixture(tmp.path());

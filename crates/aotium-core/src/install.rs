@@ -107,7 +107,9 @@ impl Loader {
     pub fn compatible(self, mc_version: &str) -> bool {
         match self {
             Loader::None => true,
-            Loader::Ornithe => crate::ornithe::supported(mc_version),
+            Loader::Ornithe => {
+                crate::ornithe::supported(mc_version) && crate::ornithe::launchable(mc_version)
+            }
             Loader::Fabric => ModLoader::Fabric.compatible_with(mc_version),
         }
     }
@@ -312,6 +314,11 @@ fn spawn_install_with(
                     if !crate::ornithe::supported(&version) {
                         return Err(Error::missing(format!(
                             "Ornithe 不支持 {version}（没有 Calamus 映射），请改选「无」或换一个版本"
+                        )));
+                    }
+                    if !crate::ornithe::launchable(&version) {
+                        return Err(Error::missing(format!(
+                            "{version} 是 applet 启动的老版本，Java 28 上无法通过加载器启动，请改选「无」"
                         )));
                     }
                     let _ = sender.send(InstallEvent::Log(format!(
@@ -1404,6 +1411,7 @@ mod tests {
 
     #[test]
     fn ornithe_is_only_offered_for_versions_its_metadata_lists() {
+        let _guard = crate::ornithe::test_guard();
         // Nothing has been fetched: no row, so no install can 404.
         assert!(!Loader::Ornithe.compatible("1.8.9"));
         assert!(LOADERS.contains(&Loader::Ornithe));

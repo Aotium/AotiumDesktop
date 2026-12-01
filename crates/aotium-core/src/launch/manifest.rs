@@ -127,6 +127,11 @@ impl Merged {
         libraries_dir: &Path,
         features: &HashMap<&'static str, bool>,
     ) -> Vec<PathBuf> {
+        // Two libraries can name the same Maven coordinate: an old version JSON
+        // ships `asm:7.0` while a loader profile prepends `asm:9.10.1`, and both
+        // jars on the class path make Fabric Loader refuse to start
+        // ("duplicate ASM classes"). The profile's copy comes first, so it wins —
+        // the same rule a launcher follows when it merges `inheritsFrom`.
         let mut seen: Vec<String> = Vec::new();
         let mut paths = Vec::new();
         for library in &self.libraries {
@@ -155,10 +160,11 @@ impl Merged {
                     None => continue,
                 },
             };
-            if seen.contains(&relative) {
+            let key = coordinate_key(&library.name).unwrap_or_else(|| relative.clone());
+            if seen.contains(&key) {
                 continue;
             }
-            seen.push(relative.clone());
+            seen.push(key);
             paths.push(libraries_dir.join(relative));
         }
         paths
@@ -248,6 +254,27 @@ pub(super) fn maven_path(name: &str) -> Option<String> {
         version,
         file
     ))
+}
+
+/// `group:artifact[:classifier]` — the coordinate without its version.
+///
+/// The classifier stays in the key so a natives build is not folded into the
+/// plain artifact of the same library. `None` when the name is not a coordinate
+/// (`group:artifact:version`), in which case the caller dedupes by path.
+fn coordinate_key(name: &str) -> Option<String> {
+    let mut parts = name.split(':');
+    let group = parts.next()?;
+    let artifact = parts.next()?;
+    let _version = parts.next()?;
+    if group.is_empty() || artifact.is_empty() {
+        return None;
+    }
+    let mut key = format!("{group}:{artifact}");
+    if let Some(classifier) = parts.next() {
+        key.push(':');
+        key.push_str(classifier);
+    }
+    Some(key)
 }
 
 pub(super) fn os_key() -> &'static str {
