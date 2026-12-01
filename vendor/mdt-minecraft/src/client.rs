@@ -72,6 +72,14 @@ impl MdtClient {
         &self.mirror
     }
 
+    /// The progress reporter this client was built with.
+    ///
+    /// A caller that builds its own plan (a loader MDT does not know) still
+    /// needs the reporter for `plan_objects` and `fill_missing_hashes`.
+    pub fn reporter(&self) -> Arc<dyn crate::customize::ProgressReporter> {
+        self.reporter.clone()
+    }
+
     /// The target `.minecraft` root directory.
     pub fn root_dir(&self) -> &Path {
         &self.root

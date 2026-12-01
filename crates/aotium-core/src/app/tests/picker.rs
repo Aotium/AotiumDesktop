@@ -263,6 +263,42 @@ fn the_version_list_arrives_and_loaders_are_filtered_per_version() {
     assert_eq!(app.download.loaders, vec![Loader::None]);
 }
 
+/// An old version offers exactly two rows: vanilla, and Ornithe with the
+/// Standard Libraries. Fabric never appears there, because Fabric has no
+/// intermediary for it.
+#[test]
+fn an_old_version_offers_vanilla_and_ornithe() {
+    crate::ornithe::mark_supported(&["1.8.9"]);
+    let mut app = downloader();
+    let old = app
+        .download
+        .versions()
+        .position(|version| version.id == "1.8.9")
+        .expect("1.8.9 in the list");
+    app.download.picked = old;
+    app.download.refresh_loaders();
+    assert_eq!(
+        app.download.loaders,
+        vec![Loader::None, Loader::Ornithe],
+        "only the loaders that exist for this version are offered"
+    );
+    assert_eq!(Loader::Ornithe.display_label("1.8.9"), "Ornithe & OSL");
+
+    let ornithe = app
+        .download
+        .loaders
+        .iter()
+        .position(|loader| *loader == Loader::Ornithe)
+        .expect("ornithe listed for 1.8.9");
+    app.download.loader_pick = ornithe;
+    app.start_install();
+    assert_eq!(
+        install_effect(&app),
+        Some(("1.8.9".to_string(), Loader::Ornithe))
+    );
+    crate::ornithe::mark_supported(&[]);
+}
+
 fn mixed_picker() -> App {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
     tiny_remapper_ready(&mut app);

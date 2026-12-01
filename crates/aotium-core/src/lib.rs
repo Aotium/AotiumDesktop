@@ -28,6 +28,7 @@ pub mod mappings;
 pub mod modpack;
 pub mod modrinth;
 pub mod music;
+pub mod ornithe;
 pub mod paths;
 pub mod profile;
 pub mod remap;

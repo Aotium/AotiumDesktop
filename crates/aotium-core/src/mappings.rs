@@ -38,6 +38,9 @@ const FEATHER_REPO: &str = "https://maven.ornithemc.net/releases/net/ornithemc/f
 /// Fabric's own Maven, for the namespace a loader profile runs in.
 const FABRIC_MAVEN: &str = "https://maven.fabricmc.net/net/fabricmc/intermediary";
 
+/// Ornithe's Maven, for the namespace an Ornithe profile runs in.
+const CALAMUS_REPO: &str = "https://maven.ornithemc.net/releases/net/ornithemc";
+
 /// Which namespace the jar is rewritten into.
 ///
 /// A plain install is only ever run by the launcher, so the readable `named`
@@ -45,17 +48,24 @@ const FABRIC_MAVEN: &str = "https://maven.fabricmc.net/net/fabricmc/intermediary
 /// namespace instead: Fabric's is `intermediary`, and a jar in any other
 /// namespace would be remapped by the loader at first launch (and be broken,
 /// because the loader maps from `official`).
+///
+/// Ornithe runs the same loader and therefore the same runtime namespace name,
+/// but its mappings are Calamus, not Fabric's: the two name the same classes
+/// differently, so a jar remapped with one is broken by the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Named,
     Intermediary,
+    Calamus,
 }
 
 impl Target {
     fn to(self) -> &'static str {
         match self {
             Target::Named => "named",
-            Target::Intermediary => "intermediary",
+            // Calamus calls its namespace `intermediary` too, which is what the
+            // loader compares against; only the mapping *file* differs.
+            Target::Intermediary | Target::Calamus => "intermediary",
         }
     }
 }
@@ -128,6 +138,10 @@ pub async fn resolve(
     let dir = cache.join("映射");
     std::fs::create_dir_all(&dir)
         .map_err(|error| Error::io(format!("无法创建 {}", dir.display()), error))?;
+
+    if target == Target::Calamus {
+        return calamus(version, &dir, client).await.map(Some);
+    }
 
     if target == Target::Intermediary {
         // 26.x ships unobfuscated and Fabric has no intermediary for it; the jar
@@ -310,6 +324,77 @@ async fn intermediary(version: &str, dir: &Path, client: &reqwest::Client) -> Re
         from: "official",
         to: Target::Intermediary.to(),
         label: format!("Fabric intermediary {version}"),
+    })
+}
+
+/// Ornithe's Calamus intermediary for one release.
+///
+/// The artifact id is not templated evenly: generation 2 publishes
+/// `calamus-intermediary-gen2`, generation 1 publishes the unsuffixed
+/// `calamus-intermediary`. Both carry `mappings/mappings.tiny` with the same
+/// `official`/`intermediary` header Fabric's jar has, so the remapper and the
+/// loader need no special case — only the file differs.
+async fn calamus(version: &str, dir: &Path, client: &reqwest::Client) -> Result<Mappings> {
+    let generation = crate::ornithe::GENERATION;
+    let tiny = dir.join(format!("{version}-calamus-gen{generation}.tiny"));
+    let label = format!("Calamus gen{generation} {version}");
+    if tiny.is_file() {
+        return Ok(Mappings {
+            path: tiny,
+            from: "official",
+            to: Target::Calamus.to(),
+            label,
+        });
+    }
+
+    // A repair in a fresh process has not seen the picker's fetch.
+    crate::ornithe::ensure_supported(client).await?;
+    if !crate::ornithe::supported(version) {
+        return Err(Error::missing(format!(
+            "Ornithe 没有 {version} 的映射（Calamus 覆盖不到这个版本）"
+        )));
+    }
+
+    let artifact = if generation == 1 {
+        "calamus-intermediary".to_string()
+    } else {
+        format!("calamus-intermediary-gen{generation}")
+    };
+    let dir_url = format!("{CALAMUS_REPO}/{artifact}/{version}");
+    let jar_name = format!("{artifact}-{version}-v2.jar");
+    let jar_url = format!("{dir_url}/{jar_name}");
+    let sha1 = get_text(client, &format!("{jar_url}.sha1"), "Calamus 校验值")
+        .await
+        .ok()
+        .map(|text| {
+            text.split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .filter(|sha1| sha1.len() == 40);
+
+    let archive = dir.join(format!(".{version}-calamus.jar"));
+    download(
+        client,
+        &[jar_url],
+        &archive,
+        sha1.as_deref(),
+        "Calamus 映射",
+    )
+    .await?;
+    let bytes = std::fs::read(&archive)
+        .map_err(|error| Error::io(format!("无法读取 {}", archive.display()), error))?;
+    let body = extract_mappings(&bytes)?;
+    crate::fsutil::write_atomic(&tiny, &body, false)
+        .map_err(|error| Error::io(format!("无法写入 {}", tiny.display()), error))?;
+    let _ = std::fs::remove_file(&archive);
+
+    Ok(Mappings {
+        path: tiny,
+        from: "official",
+        to: Target::Calamus.to(),
+        label,
     })
 }
 

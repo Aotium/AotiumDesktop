@@ -58,42 +58,57 @@ pub enum Loader {
     #[default]
     None,
     Fabric,
+    /// Fabric Loader on a version Fabric never supported, through Ornithe.
+    Ornithe,
 }
 
 /// Every loader, in picker order.
-pub const LOADERS: [Loader; 2] = [Loader::None, Loader::Fabric];
+pub const LOADERS: [Loader; 3] = [Loader::None, Loader::Fabric, Loader::Ornithe];
 
 impl Loader {
     pub fn label(self) -> &'static str {
         match self {
             Loader::None => "无",
             Loader::Fabric => "Fabric",
+            Loader::Ornithe => "Ornithe",
         }
     }
 
     /// What the picker calls this option for `mc_version`.
     ///
     /// A Fabric install always brings Fabric API with it, so that row names
-    /// both. Vanilla is just the version, whatever the release is.
+    /// both; an Ornithe install brings the Standard Libraries. Vanilla is just
+    /// the version, whatever the release is.
     pub fn display_label(self, _mc_version: &str) -> &'static str {
         match self {
             Loader::Fabric => "Fabric Loader & API",
+            Loader::Ornithe => "Ornithe & OSL",
             Loader::None => self.label(),
         }
     }
 
+    /// The MDT loader this one installs through, if any.
+    ///
+    /// Ornithe has no MDT installer: its profile, libraries and mappings are
+    /// resolved by [`crate::ornithe`] instead of Fabric's meta API.
     fn to_mdt(self) -> Option<ModLoader> {
         match self {
-            Loader::None => None,
+            Loader::None | Loader::Ornithe => None,
             Loader::Fabric => Some(ModLoader::Fabric),
         }
     }
 
     /// Whether this loader exists for `mc_version`; `None` is always available.
+    ///
+    /// Ornithe's answer is the version set its metadata listed
+    /// ([`crate::ornithe::refresh_supported`]): before that list has been
+    /// fetched the loader is not offered, so an install can never start on a
+    /// release whose Calamus mapping would 404.
     pub fn compatible(self, mc_version: &str) -> bool {
-        match self.to_mdt() {
-            None => true,
-            Some(loader) => loader.compatible_with(mc_version),
+        match self {
+            Loader::None => true,
+            Loader::Ornithe => crate::ornithe::supported(mc_version),
+            Loader::Fabric => ModLoader::Fabric.compatible_with(mc_version),
         }
     }
 }
@@ -144,6 +159,27 @@ pub fn spawn_versions(
         )?;
         let runtime = runtime()?;
         runtime.block_on(async move {
+            // The Ornithe rows are only offered for versions its metadata lists;
+            // ask first, so the picker never shows a loader that would 404 on
+            // download. A failure here just leaves the rows out.
+            match crate::http::async_client() {
+                Ok(http) => match crate::ornithe::refresh_supported(&http).await {
+                    Ok(count) => {
+                        let _ =
+                            sender.send(InstallEvent::Log(format!("Ornithe：{count} 个版本可用")));
+                    }
+                    Err(error) => {
+                        let _ = sender.send(InstallEvent::Log(format!(
+                            "Ornithe 版本列表获取失败（{error}）—— 不提供 Ornithe 选项"
+                        )));
+                    }
+                },
+                Err(error) => {
+                    let _ = sender.send(InstallEvent::Log(format!(
+                        "Ornithe 版本列表获取失败（{error}）—— 不提供 Ornithe 选项"
+                    )));
+                }
+            }
             let versions = client
                 .versions()
                 .await
@@ -169,10 +205,11 @@ pub fn spawn_versions(
 
 /// Install `version` (plus `loader`, when not [`Loader::None`]).
 ///
-/// A Fabric install always carries Fabric API: nearly every Fabric mod links
-/// against it, and a loader without it is a game that starts and then dies on
-/// the first mod. There is no switch, because the alternative is a broken
-/// install that looks finished.
+/// A loader install always carries its API jar — Fabric API for Fabric, the
+/// Ornithe Standard Libraries for Ornithe: nearly every mod links against one of
+/// them, and a loader without it is a game that starts and then dies on the
+/// first mod. There is no switch, because the alternative is a broken install
+/// that looks finished.
 pub fn spawn_install(
     root: PathBuf,
     deps: PathBuf,
@@ -265,9 +302,31 @@ fn spawn_install_with(
         )?;
         let runtime = runtime()?;
         runtime.block_on(async move {
-            let loader_version = match loader.to_mdt() {
-                None => None,
-                Some(mdt_loader) => {
+            let loader_version = match loader {
+                Loader::None => None,
+                Loader::Ornithe => {
+                    let http = crate::http::async_client()?;
+                    // The picker already fetched this list; a run that did not
+                    // go through the picker still must not install blind.
+                    crate::ornithe::ensure_supported(&http).await?;
+                    if !crate::ornithe::supported(&version) {
+                        return Err(Error::missing(format!(
+                            "Ornithe 不支持 {version}（没有 Calamus 映射），请改选「无」或换一个版本"
+                        )));
+                    }
+                    let _ = sender.send(InstallEvent::Log(format!(
+                        "解析 {} 的最新版本…",
+                        loader.label()
+                    )));
+                    let resolved = crate::ornithe::latest_loader(&http, &version).await?;
+                    let _ = sender.send(InstallEvent::Log(format!(
+                        "{} 版本 {resolved}",
+                        loader.label()
+                    )));
+                    Some(resolved)
+                }
+                Loader::Fabric => {
+                    let mdt_loader = loader.to_mdt().expect("checked above");
                     let resolved = match &options.loader_version {
                         Some(version) => {
                             let _ = sender.send(InstallEvent::Log(format!(
@@ -305,7 +364,11 @@ fn spawn_install_with(
             // also the directory an ordinary Fabric install uses. When a pack
             // is staged under its own id, move any such instance aside first
             // and put it back after the generated profile has been moved away.
+            // An Ornithe install never stages a pack, so it never collides.
             let standard_id = options.instance_id.as_ref().and_then(|_| {
+                if loader != Loader::Fabric {
+                    return None;
+                }
                 loader_version
                     .as_ref()
                     .map(|loader_version| format!("{version}-fabric-{loader_version}"))
@@ -317,12 +380,33 @@ fn spawn_install_with(
 
             // MDT only resolves metadata and writes the list; nothing is
             // downloaded here. aria2 (or the front-end) consumes the list.
-            let plan = match &loader_version {
-                None => client
+            let plan = match (&loader_version, loader) {
+                (_, Loader::Ornithe) => {
+                    let planned = crate::ornithe::plan(
+                        &client,
+                        &version,
+                        loader_version.as_deref().unwrap_or_default(),
+                    )
+                    .await;
+                    match planned {
+                        // MDT writes the list as part of planning; this plan is
+                        // ours, so it has to be written here before aria2 reads
+                        // it.
+                        Ok(plan) => plan
+                            .write(client.root_dir(), &list_dir)
+                            .await
+                            .map(|_| plan)
+                            .map_err(|error| {
+                                Error::internal(format!("无法写入下载清单：{error}"))
+                            }),
+                        Err(error) => Err(error),
+                    }
+                }
+                (None, _) => client
                     .plan_vanilla(&version)
                     .await
                     .map_err(|error| describe(&error)),
-                Some(loader_version) => client
+                (Some(loader_version), _) => client
                     .plan_loader(
                         &version,
                         loader.to_mdt().expect("checked above"),
@@ -346,7 +430,7 @@ fn spawn_install_with(
             }
             restore_instance(preserved)?;
             let mods_added = if options.fabric_api {
-                add_fabric_api(&mut plan, loader, &version, &sender).await
+                add_api(&mut plan, loader, &version, &sender).await
             } else {
                 false
             };
@@ -480,6 +564,10 @@ fn spawn_install_with(
                 Loader::Fabric if crate::mappings::has_intermediary(&version) => {
                     crate::mappings::Target::Intermediary
                 }
+                // Ornithe's loader compares against the same `intermediary`
+                // name, but the classes come from Calamus, which names them
+                // differently from Fabric's mapping set.
+                Loader::Ornithe => crate::mappings::Target::Calamus,
                 // A plain install, and a loader on the unobfuscated 26.x line
                 // where Fabric has no intermediary to translate to.
                 _ => crate::mappings::Target::Named,
@@ -631,9 +719,10 @@ pub(crate) fn library_classpath(
 /// already unobfuscated and is left alone.
 ///
 /// `target` selects the namespace: `named` for a plain install, `intermediary`
-/// for a Fabric profile. A loader profile has to be in the loader's own runtime
-/// namespace, and the jar is stamped with it afterwards so the launch knows to
-/// declare it (`fabric.gameMappingNamespace`) and the loader skips remapping.
+/// for a Fabric profile, Calamus for an Ornithe one. A loader profile has to be
+/// in the loader's own runtime namespace, and the jar is stamped with it
+/// afterwards so the launch knows to declare it
+/// (`fabric.gameMappingNamespace`) and the loader skips remapping.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn remap_jar(
     root: &std::path::Path,
@@ -652,17 +741,25 @@ pub(crate) async fn remap_jar(
         .list_dir(cache)
         .build()
         .map_err(|error| Error::internal(format!("重映射：无法初始化下载器：{error}")))?;
-    let (_, json) =
-        mdt::manifest::fetch_version_json(client.downloader(), client.mirror(), mc_version)
-            .await
-            .map_err(|error| {
-                Error::network(format!("重映射：无法读取 {mc_version} 的版本清单：{error}"))
-            })?;
+    // Calamus comes from Ornithe's own Maven and covers versions Mojang's
+    // manifest no longer lists, so the version JSON is only needed for the
+    // mapping sets that quote it (Mojang's ProGuard file).
+    let json = if target == crate::mappings::Target::Calamus {
+        None
+    } else {
+        let (_, json) =
+            mdt::manifest::fetch_version_json(client.downloader(), client.mirror(), mc_version)
+                .await
+                .map_err(|error| {
+                    Error::network(format!("重映射：无法读取 {mc_version} 的版本清单：{error}"))
+                })?;
+        Some(json)
+    };
     let http = crate::http::async_client()?;
     let Some(mappings) = crate::mappings::resolve(
         mc_version,
         target,
-        Some(&json),
+        json.as_ref(),
         cache,
         client.mirror(),
         &http,
@@ -714,24 +811,72 @@ struct ModFile {
     sha1: Option<String>,
 }
 
-/// Add Fabric API to the download list.
+/// Add the loader's API jar to the download list.
 ///
-/// Returns whether the plan grew, because the caller has to write the aria2 list
-/// again when it did: MDT wrote it before this step ran.
+/// Fabric brings Fabric API, Ornithe brings the Standard Libraries. Returns
+/// whether the plan grew, because the caller has to write the aria2 list again
+/// when it did: MDT wrote it before this step ran.
 ///
-/// Nothing here can fail the install. Fabric API is mandatory in the sense that
-/// every Fabric install asks for it, but a metadata or network hiccup must not
+/// Nothing here can fail the install. The API is mandatory in the sense that
+/// every loader install asks for it, but a metadata or network hiccup must not
 /// throw away the several hundred megabytes that are about to be downloaded, so
 /// a failure is reported loudly and the install continues without it.
-async fn add_fabric_api(
+async fn add_api(
     plan: &mut mdt::plan::DownloadPlan,
     loader: Loader,
     mc_version: &str,
     sender: &Sender<InstallEvent>,
 ) -> bool {
-    if loader != Loader::Fabric {
-        return false;
+    match loader {
+        Loader::Fabric => add_fabric_api(plan, mc_version, sender).await,
+        Loader::Ornithe => add_osl(plan, mc_version, sender).await,
+        Loader::None => false,
     }
+}
+
+/// The Ornithe Standard Libraries bundle.
+async fn add_osl(
+    plan: &mut mdt::plan::DownloadPlan,
+    mc_version: &str,
+    sender: &Sender<InstallEvent>,
+) -> bool {
+    let _ = sender.send(InstallEvent::Log("Ornithe 标准库：解析版本…".to_string()));
+    let osl = match crate::ornithe::osl(mc_version).await {
+        Ok(Some(osl)) => osl,
+        Ok(None) => {
+            let _ = sender.send(InstallEvent::Log(format!(
+                "Ornithe 标准库：没有适用于 {mc_version} 的版本 —— 未安装（缺少 API 的模组会报错）"
+            )));
+            return false;
+        }
+        Err(error) => {
+            let _ = sender.send(InstallEvent::Log(format!(
+                "Ornithe 标准库：获取失败（{error}）—— 未安装（缺少 API 的模组会报错）"
+            )));
+            return false;
+        }
+    };
+    let _ = sender.send(InstallEvent::Log(format!(
+        "Ornithe 标准库 {}（{}）",
+        osl.version,
+        crate::discover::human_size(osl.size)
+    )));
+    push_mod(
+        plan,
+        ModFile {
+            name: osl.file_name(),
+            url: osl.url,
+            size: osl.size,
+            sha1: osl.sha1,
+        },
+    )
+}
+
+async fn add_fabric_api(
+    plan: &mut mdt::plan::DownloadPlan,
+    mc_version: &str,
+    sender: &Sender<InstallEvent>,
+) -> bool {
     let _ = sender.send(InstallEvent::Log("Fabric API：解析版本…".to_string()));
     let api = match crate::fabric_api::resolve(mc_version).await {
         Ok(Some(api)) => api,
@@ -1253,6 +1398,24 @@ mod tests {
         assert!(Loader::None.compatible("1.8.9"));
         assert!(Loader::Fabric.compatible("1.14"));
         assert!(!Loader::Fabric.compatible("1.12.2"));
+        assert_eq!(Loader::Ornithe.label(), "Ornithe");
+        assert_eq!(Loader::Ornithe.display_label("1.8.9"), "Ornithe & OSL");
+    }
+
+    #[test]
+    fn ornithe_is_only_offered_for_versions_its_metadata_lists() {
+        // Nothing has been fetched: no row, so no install can 404.
+        assert!(!Loader::Ornithe.compatible("1.8.9"));
+        assert!(LOADERS.contains(&Loader::Ornithe));
+
+        crate::ornithe::mark_supported(&["1.8.9", "1.12.2"]);
+        assert!(Loader::Ornithe.compatible("1.8.9"));
+        assert!(Loader::Ornithe.compatible("1.12.2"));
+        assert!(!Loader::Ornithe.compatible("1.7.10"));
+        assert!(!Loader::Ornithe.compatible("1.20.1"));
+        // Vanilla stays available for every version, loader or not.
+        assert!(Loader::None.compatible("1.7.10"));
+        crate::ornithe::mark_supported(&[]);
     }
 
     #[test]

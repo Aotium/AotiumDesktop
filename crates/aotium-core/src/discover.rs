@@ -77,8 +77,9 @@ pub(crate) fn base_from_id(id: &str) -> &str {
     }
     // The loader's display name is not part of the marker, but the id's
     // middle segment is the loader id the installer used.
-    const MARKERS: [&str; 5] = [
+    const MARKERS: [&str; 6] = [
         "-fabric-",
+        "-ornithe-",
         "-forge-",
         "-neoforge-",
         "-quilt-",

@@ -171,7 +171,7 @@ async fn repair(
         return Err(Error::missing(format!("版本目录不存在：{}", dir.display())));
     }
 
-    let (plan, base_version, is_loader) =
+    let (plan, base_version, loader) =
         plan_for_installed(root, &list_dir, source, version_dir, report).await?;
     if plan.id != version_dir {
         return Err(Error::invalid(format!(
@@ -235,10 +235,14 @@ async fn repair(
         .join("versions")
         .join(version_dir)
         .join(format!("{version_dir}.jar"));
-    let expected = if is_loader && crate::mappings::has_intermediary(&base_version) {
-        "intermediary"
-    } else {
-        "named"
+    let expected = match loader {
+        // Calamus names its namespace `intermediary` too, which is what the
+        // loader compares against.
+        crate::install::Loader::Ornithe => "intermediary",
+        crate::install::Loader::Fabric if crate::mappings::has_intermediary(&base_version) => {
+            "intermediary"
+        }
+        _ => "named",
     };
     let client_entry = PathBuf::from("versions")
         .join(version_dir)
@@ -278,7 +282,7 @@ async fn repair(
                 source,
                 version_dir,
                 &base_version,
-                is_loader,
+                loader,
                 &plan,
                 report,
             )
@@ -353,7 +357,7 @@ async fn repair(
             source,
             version_dir,
             &base_version,
-            is_loader,
+            loader,
             &plan,
             report,
         )
@@ -414,16 +418,20 @@ async fn remap_client(
     source: Source,
     version_dir: &str,
     base_version: &str,
-    is_loader: bool,
+    loader: crate::install::Loader,
     plan: &mdt::plan::DownloadPlan,
     report: &Reporter,
 ) -> Result<Option<&'static str>> {
     // A loader profile is rewritten into the loader's own namespace; a plain
-    // install gets readable names.
-    let target = if is_loader && crate::mappings::has_intermediary(base_version) {
-        crate::mappings::Target::Intermediary
-    } else {
-        crate::mappings::Target::Named
+    // install gets readable names. Ornithe's namespace is Calamus, which names
+    // the same classes differently from Fabric's set.
+    use crate::install::Loader;
+    let target = match loader {
+        Loader::Ornithe => crate::mappings::Target::Calamus,
+        Loader::Fabric if crate::mappings::has_intermediary(base_version) => {
+            crate::mappings::Target::Intermediary
+        }
+        _ => crate::mappings::Target::Named,
     };
     let jar = root
         .join("versions")
@@ -473,7 +481,7 @@ async fn plan_for_installed(
     source: Source,
     dir_name: &str,
     report: &Reporter,
-) -> Result<(mdt::plan::DownloadPlan, String, bool)> {
+) -> Result<(mdt::plan::DownloadPlan, String, crate::install::Loader)> {
     let version_dir = root.join("versions").join(dir_name);
     let json_path = version_dir.join(format!("{dir_name}.json"));
     let text = std::fs::read_to_string(&json_path)
@@ -499,30 +507,39 @@ async fn plan_for_installed(
     }
     let base = crate::discover::base_from_id(id).to_string();
 
-    let loader = value.get("mdtLoader");
-    let fabric_version = loader
-        .and_then(|loader| loader.get("id"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|id| *id == "fabric")
-        .and_then(|_| {
-            loader
-                .and_then(|loader| loader.get("version"))
-                .and_then(serde_json::Value::as_str)
-        });
-    if loader.is_some() && fabric_version.is_none() {
-        return Err(Error::invalid(
-            "这个版本带有未知的 Mod Loader，无法重建修复清单".to_string(),
-        ));
-    }
+    let marker = value.get("mdtLoader");
+    let marker_id = marker
+        .and_then(|marker| marker.get("id"))
+        .and_then(serde_json::Value::as_str);
+    let marker_version = marker
+        .and_then(|marker| marker.get("version"))
+        .and_then(serde_json::Value::as_str);
+    let loader = match (marker_id, marker_version) {
+        (Some("fabric"), Some(version)) => {
+            Some((crate::install::Loader::Fabric, version.to_string()))
+        }
+        (Some("ornithe"), Some(version)) => {
+            Some((crate::install::Loader::Ornithe, version.to_string()))
+        }
+        (None, _) => None,
+        _ => {
+            return Err(Error::invalid(
+                "这个版本带有未知的 Mod Loader，无法重建修复清单".to_string(),
+            ));
+        }
+    };
 
     // MDT names the version directory it writes. Refuse a directory whose name
     // the rebuilt plan would not reproduce *before* planning, because planning
     // creates that directory and its version JSON as a side effect.
-    let expected_id = match fabric_version {
-        Some(loader_version) => {
+    let expected_id = match &loader {
+        Some((crate::install::Loader::Fabric, loader_version)) => {
             mdt::installer::installer_version_id(&base, ModLoader::Fabric, loader_version)
         }
-        None => base.clone(),
+        Some((crate::install::Loader::Ornithe, loader_version)) => {
+            crate::ornithe::version_id(&base, loader_version)
+        }
+        _ => base.clone(),
     };
     if expected_id != dir_name {
         return Err(Error::invalid(format!(
@@ -541,23 +558,38 @@ async fn plan_for_installed(
         .build()
         .map_err(|error| Error::internal(format!("无法初始化下载器：{error}")))?;
 
-    let plan = if let Some(loader_version) = fabric_version {
-        report.log(format!("修复：解析 Fabric Loader {loader_version}"));
-        client
-            .plan_loader(&base, ModLoader::Fabric, loader_version)
-            .await
-            .map_err(|error| Error::network(format!("无法解析版本 {base}：{error}")))?
-    } else {
-        client
+    let plan = match &loader {
+        Some((crate::install::Loader::Fabric, loader_version)) => {
+            report.log(format!("修复：解析 Fabric Loader {loader_version}"));
+            client
+                .plan_loader(&base, ModLoader::Fabric, loader_version)
+                .await
+                .map_err(|error| Error::network(format!("无法解析版本 {base}：{error}")))?
+        }
+        Some((crate::install::Loader::Ornithe, loader_version)) => {
+            report.log(format!("修复：解析 Ornithe {loader_version}"));
+            let plan = crate::ornithe::plan(&client, &base, loader_version).await?;
+            plan.write(client.root_dir(), list_dir)
+                .await
+                .map_err(|error| Error::internal(format!("无法写入下载清单：{error}")))?;
+            plan
+        }
+        _ => client
             .plan_vanilla(&base)
             .await
-            .map_err(|error| Error::network(format!("无法解析版本 {base}：{error}")))?
+            .map_err(|error| Error::network(format!("无法解析版本 {base}：{error}")))?,
     };
 
     // Repair only the game tree. Modrinth mods are deliberately left out:
     // resolving "latest" during a repair could add a second copy of a mod
     // beside the installed one.
-    Ok((plan, base, fabric_version.is_some()))
+    Ok((
+        plan,
+        base,
+        loader
+            .map(|(loader, _)| loader)
+            .unwrap_or(crate::install::Loader::None),
+    ))
 }
 
 pub(crate) fn is_jar(path: &Path) -> bool {
