@@ -15,7 +15,6 @@ pub mod discover;
 pub mod error;
 pub mod fabric_api;
 pub mod fastmenu;
-pub mod fastutil;
 pub mod fsutil;
 pub mod http;
 pub mod install;

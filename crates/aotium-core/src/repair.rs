@@ -8,8 +8,8 @@
 //!
 //! The client jar is the one jar the repair cannot simply replace: a
 //! re-downloaded copy is Mojang's raw, obfuscated file. It goes through the same
-//! remap step an install uses, plus the 1.8.9 patch, and the state remembers
-//! what that step produced (`mapping`).
+//! remap step an install uses, and the state remembers what that step produced
+//! (`mapping`).
 //!
 //! Two cases need the jar fetched again rather than remapped in place: a jar
 //! whose stamp names the wrong namespace (remapping it again would find none of
@@ -105,7 +105,7 @@ pub enum Event {
 /// Check one installed version and repair the files that do not match.
 ///
 /// `dir` is the directory name under `versions/`; `list_dir` is where the
-/// temporary download list and the 1.8.9 patch live (`data/缓存` from the GUI).
+/// temporary download list lives (`data/缓存` from the GUI).
 pub fn spawn(
     root: PathBuf,
     deps: PathBuf,
@@ -160,7 +160,7 @@ async fn repair(
     deps: &Path,
     list_dir: Option<PathBuf>,
     source: Source,
-    proxy: &str,
+    _proxy: &str,
     version_dir: &str,
     report: &Reporter,
 ) -> Result<()> {
@@ -184,13 +184,6 @@ async fn repair(
         plan.entries.len(),
         base_version
     ));
-
-    // `plan_vanilla` rewrote the version JSON from upstream metadata. The 1.8.9
-    // install adds one library to that JSON outside MDT's plan, so put it back
-    // before any check or launch reads the profile.
-    if crate::fastutil::add_to_version_json(root, &plan.id)? {
-        report.log("1.8.9 依赖：已把 fastutil 写回版本 JSON");
-    }
 
     let state_path = dir.join(STATE_FILE);
     let previous = load_state(&state_path);
@@ -270,8 +263,7 @@ async fn repair(
             bad.push(entry.clone());
         }
     }
-    // Forcing the entry above changes the answer the download and patch steps
-    // depend on.
+    // Forcing the entry above changes the answer the remap step depends on.
     let client_bad = bad.iter().any(|entry| entry.path == client_entry);
 
     if bad.is_empty() {
@@ -317,29 +309,6 @@ async fn repair(
         crate::discover::human_size(bad.iter().map(|entry| entry.size).sum())
     ));
 
-    // 1.8.9's client jar is not usable until the Celeritas patch is applied.
-    // A re-downloaded jar is Mojang's raw client, so fetch the patch in the same
-    // aria2 run and re-apply it after normalization, exactly like install.
-    let patch = if base_version == crate::patch::VERSION && client_bad {
-        report.log(format!(
-            "1.8.9 补丁：读取发布索引（{}）…",
-            crate::patch::index_log_url(proxy)
-        ));
-        let asset = crate::patch::fetch_index(&list_dir, proxy).await?;
-        report.log(format!("1.8.9 补丁：{}（{}）", asset.version, asset.name));
-        Some(asset)
-    } else {
-        None
-    };
-    if let Some(asset) = &patch {
-        let cached = crate::patch::verify(asset, &list_dir).is_ok();
-        if !cached {
-            crate::patch::queue_aria2(&list, asset, &list_dir, proxy)?;
-        } else {
-            report.log("1.8.9 补丁：缓存里的补丁仍然有效");
-        }
-    }
-
     report.log(format!("开始下载（{}）…", binary.display()));
     let exit = crate::aria2::run_list(&binary, &list, root, std::process::id(), |file| {
         report.log(file);
@@ -373,17 +342,9 @@ async fn repair(
         }
     }
 
-    if let Some(asset) = &patch {
-        report.log("1.8.9 补丁：校验下载…");
-        let patch_path = crate::patch::verify(asset, &list_dir)?;
-        report.log("1.8.9 补丁：重新应用到 client.jar…");
-        let entries = crate::patch::apply(root, &patch_path)?;
-        report.log(format!("1.8.9 补丁：完成（{entries} 个条目）"));
-    }
-
-    // The re-downloaded client jar is Mojang's raw file, and the patch above
-    // only runs on that base. Rewrite its names now, before any hash is
-    // recorded: a failure fails the repair, exactly like an install.
+    // The re-downloaded client jar is Mojang's raw file. Rewrite its names now,
+    // before any hash is recorded: a failure fails the repair, exactly like an
+    // install.
     if client_bad || !state.remapped {
         let namespace = remap_client(
             root,
@@ -401,8 +362,8 @@ async fn repair(
     }
 
     // Check the subset again: non-jars against the plan, jars after the
-    // normalize/1.8.9-patch pass. A jar that is still absent or failed to
-    // normalize is not blessed.
+    // normalize pass. A jar that is still absent or failed to normalize is not
+    // blessed.
     let mut still_bad = Vec::new();
     for entry in &bad {
         let path = root.join(&entry.path);
@@ -580,7 +541,7 @@ async fn plan_for_installed(
         .build()
         .map_err(|error| Error::internal(format!("无法初始化下载器：{error}")))?;
 
-    let mut plan = if let Some(loader_version) = fabric_version {
+    let plan = if let Some(loader_version) = fabric_version {
         report.log(format!("修复：解析 Fabric Loader {loader_version}"));
         client
             .plan_loader(&base, ModLoader::Fabric, loader_version)
@@ -592,11 +553,6 @@ async fn plan_for_installed(
             .await
             .map_err(|error| Error::network(format!("无法解析版本 {base}：{error}")))?
     };
-
-    // 1.8.9's index predates fastutil, but install adds it and launch needs it.
-    if crate::fastutil::add_plan_entry(&mut plan, &base) {
-        report.log("1.8.9 依赖：fastutil 8.5.18");
-    }
 
     // Repair only the game tree. Modrinth mods are deliberately left out:
     // resolving "latest" during a repair could add a second copy of a mod
@@ -705,11 +661,9 @@ fn save_state(path: &Path, state: &IntegrityState) -> Result<()> {
         .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))
 }
 
-/// Record the final jar hashes after an install's normalization and patching.
-///
-/// Public because [`crate::install`] calls this once the 1.8.9 patch and every
-/// jar rewrite are done.
 /// Record the final jar hashes, and what the install did to the client jar.
+///
+/// Public because [`crate::install`] calls this once every jar rewrite is done.
 ///
 /// [`Remap::Untouched`] keeps the previous answer: a reinstall must not bless
 /// (or claim to have remapped) a jar it never touched.
@@ -729,7 +683,7 @@ pub fn record_install_jars(
     save_state(&version_dir.join(STATE_FILE), &state)
 }
 
-/// The final (post-normalize, post-patch) state of every jar a finished install
+/// The final (post-normalize, post-remap) state of every jar a finished install
 /// recorded, merged across version directories.
 ///
 /// The integrity state is per version, but the libraries and assets it covers are

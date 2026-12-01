@@ -73,14 +73,12 @@ impl Loader {
 
     /// What the picker calls this option for `mc_version`.
     ///
-    /// Both rows name everything the install contains, because neither is just
-    /// a loader: 1.8.9's only choice is the mandatory Celeritas client patch,
-    /// and a Fabric install always brings Fabric API with it.
-    pub fn display_label(self, mc_version: &str) -> &'static str {
-        match (self, mc_version) {
-            (Loader::None, "1.8.9") => "Celeritas Patch",
-            (Loader::Fabric, _) => "Fabric Loader & API",
-            _ => self.label(),
+    /// A Fabric install always brings Fabric API with it, so that row names
+    /// both. Vanilla is just the version, whatever the release is.
+    pub fn display_label(self, _mc_version: &str) -> &'static str {
+        match self {
+            Loader::Fabric => "Fabric Loader & API",
+            Loader::None => self.label(),
         }
     }
 
@@ -246,7 +244,8 @@ fn spawn_install_with(
     // Where the aria2 list goes (`data/缓存`); `None` keeps it in `<root>/列表`.
     list_dir: Option<PathBuf>,
     source: Source,
-    proxy: String,
+    // Accepted for the install API; the plan has no GitHub-hosted file left.
+    _proxy: String,
     version: String,
     loader: Loader,
     options: PackInstall,
@@ -358,32 +357,6 @@ fn spawn_install_with(
                     plan.entries.len()
                 )));
             }
-            let fastutil_added = crate::fastutil::add_plan_entry(&mut plan, &version);
-
-            // The 1.8.9 patch is not pinned in the binary: its release index is
-            // fetched now, so a new patch can be installed without rebuilding the
-            // launcher. This is metadata and goes directly to the cache; the
-            // asset it names is added to aria2's list below, with everything else.
-            let mut patch = None;
-            if version == crate::patch::VERSION {
-                let _ = sender.send(InstallEvent::Log(format!(
-                    "1.8.9 补丁：读取发布索引（{}）…",
-                    crate::patch::index_log_url(&proxy)
-                )));
-                let asset = crate::patch::fetch_index(&list_dir, &proxy).await?;
-                let _ = sender.send(InstallEvent::Log(format!(
-                    "1.8.9 补丁：{}（{}，{}）",
-                    asset.version,
-                    asset.name,
-                    if asset.size > 0 {
-                        crate::discover::human_size(asset.size)
-                    } else {
-                        "大小未知".to_string()
-                    }
-                )));
-                patch = Some(asset);
-            }
-
             // `libraries/` and `assets/` are shared by every version, so a
             // second install of the same Minecraft version — vanilla first, then
             // Fabric — would move the same hundreds of megabytes again. Entries
@@ -398,7 +371,7 @@ fn spawn_install_with(
                 )));
             }
 
-            if fastutil_added || mods_added || skipped > 0 {
+            if mods_added || skipped > 0 {
                 // MDT writes the aria2 list before returning the plan, so the
                 // extra entries and the dropped ones have to be written back
                 // before aria2 reads it.
@@ -407,42 +380,17 @@ fn spawn_install_with(
                     .await
                     .map_err(|error| Error::internal(format!("无法写入下载清单：{error}")))?;
             }
-            if fastutil_added {
-                let _ = sender.send(InstallEvent::Log("1.8.9 依赖：fastutil 8.5.18".to_string()));
-            }
             let files = fetch.entries.len();
             let total_bytes = fetch.total_bytes();
             let list = fetch.path(&list_dir);
 
-            // The patch is applied to a raw client jar and checks itself against
-            // that base. Re-applying it to the already patched jar the previous
-            // install left behind would fail that check, so it only matters when
-            // this run actually replaces `versions/<id>/<id>.jar`.
+            // Whether this run actually replaces the client jar. The remap
+            // rewrites it, so it only runs when the jar is fresh: an
+            // already-remapped jar must not be remapped a second time.
             let client_entry = PathBuf::from("versions")
                 .join(&fetch.id)
                 .join(format!("{}.jar", fetch.id));
-            // Whether this run actually replaces the client jar. The patch and
-            // the remap both rewrite it, so both only run when it is fresh: an
-            // already-remapped jar must not be remapped a second time.
             let client_replaced = fetch.entries.iter().any(|entry| entry.path == client_entry);
-            let patch = patch.filter(|_| {
-                if !client_replaced {
-                    let _ = sender.send(InstallEvent::Log(
-                        "1.8.9 补丁：客户端 jar 已打过补丁，跳过".to_string(),
-                    ));
-                }
-                client_replaced
-            });
-
-            // The patch lives under `data/缓存`, not the game tree, so its aria2
-            // entry is appended after MDT wrote the game-file entries. aria2
-            // downloads it alongside them; `verify` and `apply` run afterwards.
-            if let Some(asset) = &patch {
-                let url = crate::patch::queue_aria2(&list, asset, &list_dir, &proxy)?;
-                let _ = sender.send(InstallEvent::Log(format!(
-                    "1.8.9 补丁：加入 aria2 清单（{url}）"
-                )));
-            }
 
             let _ = sender.send(InstallEvent::Log(format!(
                 "清单：{files} 个文件 · {}",
@@ -521,32 +469,10 @@ fn spawn_install_with(
                 )));
             }
 
-            // The modern indexes name fastutil, but the 1.8.9 index does not.
-            // Record it locally now that the file has been downloaded and
-            // verified, so launch/AOT/cleanup see the same class path.
-            crate::fastutil::add_to_version_json(client.root_dir(), &version)?;
-
-            // 1.8.9 is not usable without the Celeritas/LWJGL3 patch: it carries
-            // the shim and the call-site rewrites, so this is part of install,
-            // not an optional post-step. aria2 already fetched the asset named
-            // by the index; check it here, then apply it exactly as before.
-            if let Some(asset) = &patch {
-                let _ = sender.send(InstallEvent::Log("1.8.9 补丁：校验下载…".to_string()));
-                let patch = crate::patch::verify(asset, &list_dir)?;
-                let _ = sender.send(InstallEvent::Log(
-                    "1.8.9 补丁：应用到 client.jar…".to_string(),
-                ));
-                let entries = crate::patch::apply(client.root_dir(), &patch)?;
-                let _ = sender.send(InstallEvent::Log(format!(
-                    "1.8.9 补丁：完成（{entries} 个条目）"
-                )));
-            }
-
-            // Rewrite every class name in the client jar. This runs after the
-            // 1.8.9 patch (the patch checks its base against the raw download)
-            // and before the hashes are recorded, so the repair state describes
-            // what is actually on disk. A failure here fails the install: there
-            // is no unmapped profile to fall back to.
+            // Rewrite every class name in the client jar. This runs before the
+            // hashes are recorded, so the repair state describes what is
+            // actually on disk. A failure here fails the install: there is no
+            // unmapped profile to fall back to.
             // A loader profile runs in the loader's namespace, so that is what
             // its jar is rewritten into; the launch tells Fabric the jar is
             // already intermediary and the loader skips its own game-remap pass.
@@ -616,8 +542,8 @@ fn spawn_install_with(
             )));
 
             // Record the final hash of every jar now that normalization and the
-            // 1.8.9 patch are done. A repair checks jars against this file; the
-            // plan's Mojang SHA-1 only describes the raw download.
+            // remap are done. A repair checks jars against this file; the plan's
+            // Mojang SHA-1 only describes the raw download.
             crate::repair::record_install_jars(client.root_dir(), &plan, remap)?;
 
             let _ = sender.send(InstallEvent::Finished {
@@ -1143,10 +1069,10 @@ fn drop_present(plan: &mut mdt::plan::DownloadPlan, root: &std::path::Path) -> u
 /// Whether `entry`'s destination is already the file the entry describes.
 ///
 /// The plan's hash answers for assets and indexes, and for a jar nothing has
-/// touched. A jar that an install normalized (signature and sealing stripped, the
-/// 1.8.9 client patched) deliberately no longer hashes to Mojang's value, so the
-/// final hash that install recorded in `.aotium-integrity.json` is the only thing
-/// that can prove it — the same record a repair uses.
+/// touched. A jar that an install normalized (signature and sealing stripped) or
+/// remapped deliberately no longer hashes to Mojang's value, so the final hash
+/// that install recorded in `.aotium-integrity.json` is the only thing that can
+/// prove it — the same record a repair uses.
 fn already_present(
     root: &std::path::Path,
     entry: &mdt::plan::PlanEntry,
@@ -1318,11 +1244,11 @@ mod tests {
     fn loader_labels_and_compatibility() {
         assert_eq!(Loader::None.label(), "无");
         assert_eq!(Loader::Fabric.label(), "Fabric");
-        assert_eq!(Loader::None.display_label("1.8.9"), "Celeritas Patch");
         assert_eq!(
             Loader::Fabric.display_label("1.20.1"),
             "Fabric Loader & API"
         );
+        assert_eq!(Loader::None.display_label("1.8.9"), "无");
         assert_eq!(Loader::None.display_label("1.12.2"), "无");
         assert!(Loader::None.compatible("1.8.9"));
         assert!(Loader::Fabric.compatible("1.14"));

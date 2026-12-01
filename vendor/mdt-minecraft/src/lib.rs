@@ -32,9 +32,9 @@
 //! # What still touches the network
 //!
 //! Only metadata: the version manifest, the version JSON, the asset index (and
-//! its cache), the loader profile, and the `<artifact>.jar.sha1` sidecars the
-//! LWJGL 3 swap needs. Those are small and few; everything measured in megabytes
-//! is planned, not fetched.
+//! its cache), the loader profile, and the `<artifact>.jar.sha1` sidecars a
+//! loader profile needs. Those are small and few; everything measured in
+//! megabytes is planned, not fetched.
 //!
 //! # Handing the list to aria2
 //!
@@ -65,7 +65,6 @@ mod error;
 #[cfg(feature = "tokio")]
 mod http;
 mod io;
-mod lwjgl3;
 mod safe_path;
 mod security;
 

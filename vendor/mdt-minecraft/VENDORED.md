@@ -50,7 +50,6 @@ Added:
   verifiable.
 - `asset::plan_objects` — fetches the asset index (metadata, cached in
   `assets/indexes/<id>.json`, SHA-1 checked) and lists every object.
-- `lwjgl3::plan_swap` — the 1.8.9 LWJGL 3 exchange, planned instead of fetched.
 - `examples/plan.rs` — `cargo run --example plan -- <root> <mc> [loader]`.
 
 ## Local changes kept from earlier

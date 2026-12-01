@@ -1,14 +1,15 @@
-//! The mandatory Celeritas client patch for 1.8.9.
+//! The `.tpatch` client patch format.
 //!
-//! The launcher does not offer an unpatched 1.8.9 client: the patch carries the
-//! LWJGL3 shim and call-site rewrites, so a missing patch would leave a client
-//! that cannot run on the libraries the installer sets up.
+//! No install applies a patch on its own: a version is installed and launched
+//! exactly as its own metadata describes it. This module keeps the machinery for
+//! an explicitly supplied client patch — fetching Celeritas' release index,
+//! verifying the downloaded asset, and applying a `.tpatch` to a raw client jar.
 //!
 //! The patch is not pinned in this crate. Celeritas publishes a small TOML index
-//! on its repository; install downloads that index into `data/缓存`, reads the
-//! current asset URL, digest and size, appends the asset to the same aria2 list
-//! the game files use, and only then applies the verified `.tpatch`. That keeps
-//! the launcher working after a new patch release without a rebuild, while still
+//! on its repository; the helpers here download that index into `data/缓存`, read
+//! the current asset URL, digest and size, append the asset to the same aria2
+//! list game files use, and only then apply the verified `.tpatch`. That keeps a
+//! caller working after a new patch release without a rebuild, while still
 //! refusing an artifact the index did not describe.
 //!
 //! The format is the `.tpatch` produced by Celeritas' `patch-tool`: a ZIP with

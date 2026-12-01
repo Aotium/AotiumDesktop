@@ -1415,8 +1415,8 @@ fn mark_patched_client(path: &Path) {
     std::fs::rename(tmp, path).unwrap();
 }
 
-/// What the installer writes for 1.8.9 on LWJGL 3: the LWJGL 3 jars in
-/// `libraries/`, no LWJGL 2 group at all, the marker, and a real client zip.
+/// A profile carrying the generic `mdtLwjgl3` marker: the LWJGL 3 jars in
+/// `libraries/`, no LWJGL 2 group at all, and a real client zip.
 fn lwjgl3_install(root: &Path) {
     write_version(
         root,
@@ -1435,8 +1435,7 @@ fn lwjgl3_install(root: &Path) {
             ]
         }),
     );
-    // The client jar has to be a real zip: prepare normalizes it (the 1.8.9
-    // install is signed and sealed, which the patched jar must not be).
+    // The client jar has to be a real zip: prepare normalizes it.
     {
         use std::io::Write;
         let file = std::fs::File::create(root.join("versions/1.8.9/1.8.9.jar")).unwrap();
