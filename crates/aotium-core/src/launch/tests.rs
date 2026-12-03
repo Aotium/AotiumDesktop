@@ -45,20 +45,18 @@ fn entry_names(path: &Path) -> Vec<String> {
 }
 
 /// The class-path entries the assembled command actually passes.
-fn classpath_entries(launch: &Launch) -> usize {
+fn classpath_entries(launch: &Command) -> usize {
     launch
-        .command
         .args
         .iter()
         .position(|arg| arg == "-cp" || arg == "-classpath")
-        .map(|index| launch.command.args[index + 1].split([':', ';']).count())
+        .map(|index| launch.args[index + 1].split([':', ';']).count())
         .unwrap_or(0)
 }
 
 /// The `-Djava.library.path=` the assembled command carries, if any.
-fn library_path(launch: &Launch) -> Option<&str> {
+fn library_path(launch: &Command) -> Option<&str> {
     launch
-        .command
         .args
         .iter()
         .find_map(|arg| arg.strip_prefix("-Djava.library.path="))
@@ -77,11 +75,11 @@ fn manifest_of(path: &Path) -> String {
 }
 
 #[test]
-fn every_class_path_jar_is_normalized_not_only_the_lwjgl3_client() {
+fn every_class_path_jar_is_normalized() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fixture(root);
-    // A plain (non-LWJGL3) install whose library is still signed and sealed.
+    // A library that is still signed and sealed from the raw download.
     let library = root.join("libraries/com/mojang/patchy/1.1/patchy-1.1.jar");
     write_signed_jar(&library);
 
@@ -228,11 +226,10 @@ fn prepare_uses_a_downloaded_runtime_when_it_has_one() {
         &options,
     )
     .unwrap();
-    assert_eq!(launch.command.exe, java, "the managed runtime is used");
+    assert_eq!(launch.exe, java, "the managed runtime is used");
     // A plain install is named, not intermediary, so nothing claims a loader
     // namespace.
     assert!(!launch
-        .command
         .args
         .iter()
         .any(|arg| arg.starts_with("-Dfabric.gameMappingNamespace=")));
@@ -274,48 +271,43 @@ fn a_finished_training_run_pins_the_launch_to_its_own_jvm_and_cache() {
     .unwrap();
     assert!(
         launch
-            .command
             .args
             .iter()
             .any(|arg| arg == "-XX:AOTCache=1.8.9.aot"),
         "{:?}",
-        launch.command.args
+        launch.args
     );
     // A replay without the pair the cache was trained and assembled with makes
     // the JVM drop the cache without failing, so the flags have to be on the
     // replay line and the unlock has to come first.
     let unlock = launch
-        .command
         .args
         .iter()
         .position(|arg| arg == "-XX:+UnlockDiagnosticVMOptions")
         .expect("diagnostic unlock on the replay line");
     let streamable = launch
-        .command
         .args
         .iter()
         .position(|arg| arg == "-XX:+AOTStreamableObjects")
         .expect("streamable heap on the replay line");
-    assert!(unlock < streamable, "{:?}", launch.command.args);
+    assert!(unlock < streamable, "{:?}", launch.args);
     assert_eq!(
         launch
-            .command
             .args
             .iter()
             .filter(|arg| *arg == "-XX:+AOTStreamableObjects")
             .count(),
         1,
         "{:?}",
-        launch.command.args
+        launch.args
     );
     assert!(
         launch
-            .command
             .args
             .iter()
             .any(|arg| arg == &format!("-javaagent:{}", agent.display())),
         "{:?}",
-        launch.command.args
+        launch.args
     );
 }
 
@@ -343,7 +335,7 @@ fn a_legacy_launch_goes_through_the_agent() {
         },
     )
     .unwrap();
-    let args = &launch.command.args;
+    let args = &launch.args;
     let agent = version_dir.join("1.5.2.legacy-agent.jar");
     assert!(agent.is_file(), "the agent is written next to the version");
     // The wrapper's own main class cannot start on Java 9+, so the agent
@@ -400,7 +392,6 @@ fn a_vanilla_1_8_launch_disables_the_broken_netty_epoll_transport() {
     )
     .unwrap();
     let arg = launch
-        .command
         .args
         .iter()
         .find(|arg| arg.starts_with("-Dio.netty.native.workdir="))
@@ -422,12 +413,11 @@ fn a_vanilla_1_8_launch_disables_the_broken_netty_epoll_transport() {
     .unwrap();
     assert!(
         fabric
-            .command
             .args
             .iter()
             .any(|arg| arg.starts_with("-Dio.netty.native.workdir=")),
         "{:?}",
-        fabric.command.args
+        fabric.args
     );
 }
 
@@ -448,12 +438,11 @@ fn a_vanilla_launch_does_not_carry_the_legacy_agent() {
     .unwrap();
     assert!(
         !launch
-            .command
             .args
             .iter()
             .any(|arg| arg.starts_with("-javaagent:") || arg == LEGACY_MAIN),
         "{:?}",
-        launch.command.args
+        launch.args
     );
 }
 
@@ -648,7 +637,7 @@ fn natives_placeholders_are_substituted_with_an_absolute_path() {
         ..Options::default()
     };
     let launch = prepare(root, "26.3", &Credentials::offline("Steve"), &options).unwrap();
-    let args = &launch.command.args;
+    let args = &launch.args;
     let natives = root.join("versions/26.3/26.3-natives");
 
     assert!(
@@ -734,11 +723,10 @@ fn a_library_the_profile_already_carries_is_not_put_on_the_class_path_twice() {
     )
     .unwrap();
     let classpath = launch
-        .command
         .args
         .iter()
         .position(|arg| arg == "-cp")
-        .map(|index| launch.command.args[index + 1].clone())
+        .map(|index| launch.args[index + 1].clone())
         .expect("classpath");
     let asm: Vec<&str> = classpath
         .split(&[':', ';'][..])
@@ -801,16 +789,14 @@ fn a_loader_profile_on_an_applet_client_gets_the_applet_shim() {
     assert!(shim.is_file(), "the agent is written next to the version");
     assert!(
         launch
-            .command
             .args
             .iter()
             .any(|arg| arg == &format!("-javaagent:{}", shim.display())),
         "the applet rename agent is attached: {:?}",
-        launch.command.args
+        launch.args
     );
     assert!(
         launch
-            .command
             .args
             .iter()
             .any(|arg| arg == &format!("-Dfabric.systemLibraries={}", shim.display())),
@@ -819,7 +805,6 @@ fn a_loader_profile_on_an_applet_client_gets_the_applet_shim() {
     // A loader profile keeps its entry point: only the LaunchWrapper route
     // replaces it.
     assert!(launch
-        .command
         .args
         .iter()
         .any(|arg| arg == "net.fabricmc.loader.impl.launch.knot.KnotClient"));
@@ -856,15 +841,10 @@ fn a_loader_profile_without_an_applet_entry_gets_no_agent() {
     )
     .unwrap();
     assert!(
-        !launch
-            .command
-            .args
-            .iter()
-            .any(|arg| arg.starts_with("-javaagent:")),
+        !launch.args.iter().any(|arg| arg.starts_with("-javaagent:")),
         "nothing to rename, nothing to attach"
     );
     assert!(!launch
-        .command
         .args
         .iter()
         .any(|arg| arg.starts_with("-Dfabric.systemLibraries=")));
@@ -889,18 +869,16 @@ fn a_loader_profile_merges_its_parent_and_wins_the_classpath_order() {
     let launch = prepare(tmp.path(), "1.8.9+Fabric0.15.11", &creds, &options).unwrap();
 
     assert!(launch
-        .command
         .args
         .iter()
         .any(|arg| arg == "net.fabricmc.loader.impl.launch.knot.KnotClient"));
     assert_eq!(classpath_entries(&launch), 4, "3 libraries + client jar");
 
     let classpath = launch
-        .command
         .args
         .iter()
         .position(|arg| arg == "-cp")
-        .map(|index| launch.command.args[index + 1].clone())
+        .map(|index| launch.args[index + 1].clone())
         .expect("classpath");
     let entries: Vec<&str> = classpath.split(&[':', ';'][..]).collect();
     assert!(
@@ -910,8 +888,8 @@ fn a_loader_profile_merges_its_parent_and_wins_the_classpath_order() {
     assert!(entries.last().unwrap().ends_with("1.8.9.jar"));
 
     // The parent's legacy arguments are used because the child has no game args.
-    assert!(launch.command.args.iter().any(|arg| arg == "--username"));
-    assert!(launch.command.args.iter().any(|arg| arg == "Steve"));
+    assert!(launch.args.iter().any(|arg| arg == "--username"));
+    assert!(launch.args.iter().any(|arg| arg == "Steve"));
     // The parent's natives folder is what a thin loader profile points at.
     assert_eq!(
         library_path(&launch),
@@ -923,21 +901,19 @@ fn a_loader_profile_merges_its_parent_and_wins_the_classpath_order() {
         )
     );
     assert!(launch
-        .command
         .args
         .iter()
         .any(|arg| arg.starts_with("-Djava.library.path=")));
-    assert!(launch.command.args.iter().any(|arg| arg == "-Xmx2048M"));
+    assert!(launch.args.iter().any(|arg| arg == "-Xmx2048M"));
     // The install rewrote the loader's jar to `intermediary`; declaring that as
     // the game namespace is what makes Fabric skip its own remap pass.
     assert!(
         launch
-            .command
             .args
             .iter()
             .any(|arg| arg == "-Dfabric.gameMappingNamespace=intermediary"),
         "{:?}",
-        launch.command.args
+        launch.args
     );
 }
 
@@ -957,12 +933,11 @@ fn an_unstamped_loader_jar_keeps_the_loaders_own_remap() {
     let launch = prepare(tmp.path(), "1.8.9+Fabric0.15.11", &creds, &options).unwrap();
     assert!(
         !launch
-            .command
             .args
             .iter()
             .any(|arg| arg.starts_with("-Dfabric.gameMappingNamespace=")),
         "{:?}",
-        launch.command.args
+        launch.args
     );
 }
 
@@ -1002,7 +977,7 @@ fn the_forced_gc_policy_replaces_a_profiles_own_collector_flags() {
         ..Options::default()
     };
     let launch = prepare(root, "26.3", &Credentials::offline("Steve"), &options).unwrap();
-    let args = &launch.command.args;
+    let args = &launch.args;
 
     assert_eq!(
         args.iter().filter(|arg| *arg == "-XX:+UseZGC").count(),
@@ -1062,13 +1037,12 @@ fn the_forced_gc_policy_applies_to_versions_that_ask_for_nothing() {
     )
     .unwrap();
 
-    assert!(launch.command.args.iter().any(|arg| arg == "-XX:+UseZGC"));
+    assert!(launch.args.iter().any(|arg| arg == "-XX:+UseZGC"));
     assert!(launch
-        .command
         .args
         .iter()
         .any(|arg| arg == "-XX:+ZAdaptiveHeapSizing"));
-    assert!(launch.command.args.iter().any(|arg| arg == "-Xmx2048M"));
+    assert!(launch.args.iter().any(|arg| arg == "-Xmx2048M"));
 }
 
 #[test]
@@ -1127,18 +1101,17 @@ fn a_self_contained_loader_profile_needs_no_vanilla_directory() {
         "nothing must have to exist beside the loader directory"
     );
     assert!(
-        launch.command.exe.ends_with("28.0.1+1/bin/java"),
+        launch.exe.ends_with("28.0.1+1/bin/java"),
         "every profile runs on 28: {:?}",
-        launch.command.exe
+        launch.exe
     );
     assert!(launch
-        .command
         .args
         .iter()
         .any(|arg| arg == "net.fabricmc.loader.impl.launch.knot.KnotClient"));
     assert_eq!(classpath_entries(&launch), 3, "2 libraries + client jar");
 
-    let args = &launch.command.args;
+    let args = &launch.args;
     let classpath = args
         .iter()
         .position(|arg| arg == "-cp")
@@ -1195,15 +1168,10 @@ fn a_modern_profile_gets_the_classpath_from_its_own_jvm_arguments() {
     };
     let launch = prepare(root, "1.20.1", &Credentials::offline("Steve"), &options).unwrap();
     assert_eq!(
-        launch
-            .command
-            .args
-            .iter()
-            .filter(|arg| *arg == "-cp")
-            .count(),
+        launch.args.iter().filter(|arg| *arg == "-cp").count(),
         1,
         "one classpath flag, not two: {:?}",
-        launch.command.args
+        launch.args
     );
 }
 
@@ -1237,15 +1205,14 @@ fn a_profile_whose_id_disagrees_with_its_directory_still_uses_the_directory() {
         &options,
     )
     .unwrap();
-    assert_eq!(launch.command.cwd, root.join("versions/my-instance"));
+    assert_eq!(launch.cwd, root.join("versions/my-instance"));
     assert!(
         launch
-            .command
             .args
             .windows(2)
             .any(|pair| pair == ["--username", "Steve"]),
         "game arguments are substituted from the profile: {:?}",
-        launch.command.args
+        launch.args
     );
 }
 
@@ -1261,7 +1228,7 @@ fn placeholders_receive_the_session_values() {
         ..Options::default()
     };
     let launch = prepare(tmp.path(), "1.8.9", &creds, &options).unwrap();
-    let joined = launch.command.args.join(" ");
+    let joined = launch.args.join(" ");
     assert!(joined.contains("--accessToken tok"), "{joined}");
     assert!(joined.contains("--uuid uuid-1"), "{joined}");
     assert!(joined.contains("--assetIndex 1.8"), "{joined}");
@@ -1463,7 +1430,7 @@ fn custom_resolution_is_announced_to_the_game() {
         &options,
     )
     .unwrap();
-    let joined = launch.command.args.join(" ");
+    let joined = launch.args.join(" ");
     assert!(joined.contains("1280"), "{joined}");
     assert!(joined.contains("720"), "{joined}");
 }
@@ -1495,7 +1462,7 @@ fn a_grouped_argument_value_is_flattened_into_separate_argv_entries() {
         ..Options::default()
     };
     let launch = prepare(tmp.path(), "26.3", &Credentials::offline("Steve"), &options).unwrap();
-    let args = &launch.command.args;
+    let args = &launch.args;
     assert!(
         !args.iter().any(|arg| arg.contains("--width 1280")),
         "no joined entry: {args:?}"
@@ -1566,7 +1533,6 @@ fn a_lwjgl_32_natives_path_is_mirrored_when_the_data_directory_is_not_ascii() {
     };
     let launch = prepare(&root, "1.16.5", &Credentials::offline("Steve"), &options).unwrap();
     let flag = launch
-        .command
         .args
         .iter()
         .find(|arg| arg.starts_with("-Djava.library.path="))
@@ -1612,236 +1578,8 @@ fn a_non_ascii_natives_path_gets_an_ascii_symlink() {
     assert!(ascii_natives_mirror(tmp.path()).is_none());
 }
 
-/// Add the marker Celeritas writes into a patched client jar. Kept in the test
-/// instead of the fixture so unpatched-order tests still exercise the old path.
-fn mark_patched_client(path: &Path) {
-    use std::io::{Read, Write};
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
-    let tmp = path.with_extension("patched");
-    let mut out = zip::ZipWriter::new(std::fs::File::create(&tmp).unwrap());
-    let options = zip::write::SimpleFileOptions::default();
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).unwrap();
-        let name = entry.name().unwrap().to_string();
-        out.start_file(&name, options).unwrap();
-        if name.eq_ignore_ascii_case("META-INF/MANIFEST.MF") {
-            let mut manifest = String::new();
-            entry.read_to_string(&mut manifest).unwrap();
-            out.write_all(manifest.as_bytes()).unwrap();
-            out.write_all(b"Aotium-Client-Patch: celeritas-lwjgl3\n")
-                .unwrap();
-        } else {
-            std::io::copy(&mut entry, &mut out).unwrap();
-        }
-    }
-    out.finish().unwrap();
-    drop(archive);
-    std::fs::rename(tmp, path).unwrap();
-}
-
-/// A profile carrying the generic `mdtLwjgl3` marker: the LWJGL 3 jars in
-/// `libraries/`, no LWJGL 2 group at all, and a real client zip.
-fn lwjgl3_install(root: &Path) {
-    write_version(
-        root,
-        "1.8.9",
-        serde_json::json!({
-            "id": "1.8.9",
-            "type": "release",
-            "mainClass": "net.minecraft.client.main.Main",
-            "minecraftArguments": "--username ${auth_player_name} --gameDir ${game_directory}",
-            "mdtLwjgl3": "3.4.3",
-            "libraries": [
-                { "name": "org.lwjgl:lwjgl:3.4.3",
-                  "downloads": { "artifact": { "path": "org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3.jar" } } },
-                { "name": "com.mojang:patchy:1.1",
-                  "downloads": { "artifact": { "path": "com/mojang/patchy/1.1/patchy-1.1.jar" } } }
-            ]
-        }),
-    );
-    // The client jar has to be a real zip: prepare normalizes it.
-    {
-        use std::io::Write;
-        let file = std::fs::File::create(root.join("versions/1.8.9/1.8.9.jar")).unwrap();
-        let mut zip = zip::ZipWriter::new(file);
-        zip.start_file(
-            "META-INF/MANIFEST.MF",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        zip.write_all(b"Manifest-Version: 1.0\nSealed: true\n")
-            .unwrap();
-        zip.start_file(
-            "META-INF/MOJANGCS.SF",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        zip.write_all(b"Signature-Version: 1.0\n").unwrap();
-        zip.finish().unwrap();
-    }
-    for path in [
-        "org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3.jar",
-        "com/mojang/patchy/1.1/patchy-1.1.jar",
-    ] {
-        let jar = root.join("libraries").join(path);
-        std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
-        std::fs::write(jar, EMPTY_JAR).unwrap();
-    }
-    managed_runtime(root, 28);
-}
-
 #[test]
-fn a_patched_client_jar_goes_before_the_libraries() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    lwjgl3_install(root);
-    mark_patched_client(&root.join("versions/1.8.9/1.8.9.jar"));
-
-    let options = Options {
-        runtimes: Some(root.join("依赖").join("java")),
-        ..Options::default()
-    };
-    let launch = prepare(root, "1.8.9", &Credentials::offline("Steve"), &options).unwrap();
-    let classpath = launch
-        .command
-        .args
-        .iter()
-        .position(|arg| arg == "-cp")
-        .map(|index| launch.command.args[index + 1].clone())
-        .expect("classpath");
-    let entries: Vec<&str> = classpath.split(&[':', ';'][..]).collect();
-    assert!(
-        entries[0].ends_with("1.8.9.jar"),
-        "the patched client must win over rewritten library classes: {classpath}"
-    );
-    assert!(
-        entries[1..]
-            .iter()
-            .all(|entry| !entry.ends_with("1.8.9.jar")),
-        "{classpath}"
-    );
-}
-
-#[test]
-fn a_version_installed_on_lwjgl3_launches_without_an_agent() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    lwjgl3_install(root);
-
-    let options = Options {
-        runtimes: Some(root.join("依赖").join("java")),
-        ..Options::default()
-    };
-    let launch = prepare(root, "1.8.9", &Credentials::offline("Steve"), &options).unwrap();
-    let args = &launch.command.args;
-    assert_eq!(launch.lwjgl3.as_deref(), Some("3.4.3"));
-
-    // The shim and the call-site rewrites live in the patched client jar, so
-    // this launch path must not create or pass an agent.
-    assert!(!root.join("versions/1.8.9/1.8.9.lwjgl3-agent.jar").exists());
-    assert!(
-        !args.iter().any(|arg| arg.starts_with("-javaagent:")),
-        "{args:?}"
-    );
-    assert!(args
-        .iter()
-        .any(|arg| arg == "--enable-native-access=ALL-UNNAMED"));
-    // LWJGL 3 extracts its own natives, so no library path is set.
-    assert!(
-        !args
-            .iter()
-            .any(|arg| arg.starts_with("-Djava.library.path=")),
-        "{args:?}"
-    );
-    // The install normalizes the client jar, so no derived copy is needed.
-    assert!(
-        args.iter().any(|arg| arg.ends_with("1.8.9.jar")),
-        "{args:?}"
-    );
-    // A signed jar would make the JVM refuse rewritten classes, so prepare
-    // strips the signature blocks and the Sealed attribute.
-    let mut client =
-        zip::ZipArchive::new(std::fs::File::open(root.join("versions/1.8.9/1.8.9.jar")).unwrap())
-            .unwrap();
-    let names: Vec<String> = (0..client.len())
-        .map(|index| client.by_index(index).unwrap().name().unwrap().to_string())
-        .collect();
-    assert!(
-        !names.iter().any(|name| name.ends_with(".SF")),
-        "signature blocks are gone: {names:?}"
-    );
-    let mut manifest = String::new();
-    use std::io::Read;
-    client
-        .by_name("META-INF/MANIFEST.MF")
-        .unwrap()
-        .read_to_string(&mut manifest)
-        .unwrap();
-    assert!(!manifest.to_ascii_lowercase().contains("sealed:"));
-}
-
-#[test]
-fn a_trained_lwjgl3_version_replays_its_cache_from_the_unsigned_jar() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    lwjgl3_install(root);
-    let version_dir = root.join("versions/1.8.9");
-    std::fs::write(version_dir.join("1.8.9.aot"), b"cache").unwrap();
-    std::fs::copy(
-        version_dir.join("1.8.9.jar"),
-        version_dir.join("1.8.9.unsigned.jar"),
-    )
-    .unwrap();
-    std::fs::write(version_dir.join("1.8.9.aot-agent.jar"), b"agent").unwrap();
-    let jar_size = std::fs::metadata(version_dir.join("1.8.9.unsigned.jar"))
-        .unwrap()
-        .len();
-    std::fs::write(
-        version_dir.join("1.8.9.aot.json"),
-        format!(r#"{{"java_major":28,"java_version":"28.0.1+1","unsigned_jar":"1.8.9.unsigned.jar","agent":"1.8.9.aot-agent.jar","unsigned_jar_size":{jar_size}}}"#),
-    )
-    .unwrap();
-
-    let options = Options {
-        runtimes: Some(root.join("依赖").join("java")),
-        ..Options::default()
-    };
-    let launch = prepare(root, "1.8.9", &Credentials::offline("Steve"), &options).unwrap();
-    let args = &launch.command.args;
-    assert_eq!(launch.lwjgl3.as_deref(), Some("3.4.3"));
-    assert!(
-        args.iter().any(|arg| arg == "-XX:AOTCache=1.8.9.aot"),
-        "{args:?}"
-    );
-    assert!(
-        args.iter().any(|arg| arg.ends_with("1.8.9.aot-agent.jar")),
-        "{args:?}"
-    );
-    // The cache names this jar, so the class path has to use it instead of the
-    // launcher's own `<id>.lwjgl3.jar` copy.
-    assert!(
-        args.iter().any(|arg| arg.ends_with("1.8.9.unsigned.jar")),
-        "{args:?}"
-    );
-    assert!(
-        !args.iter().any(|arg| arg.ends_with("1.8.9.lwjgl3.jar")),
-        "{args:?}"
-    );
-    // LWJGL 3 still needs native access even with a cache, but it must not
-    // inject the old launcher agent: the patched client jar has the shim.
-    assert!(
-        !args
-            .iter()
-            .any(|arg| arg.ends_with("1.8.9.lwjgl3-agent.jar")),
-        "{args:?}"
-    );
-    assert!(args
-        .iter()
-        .any(|arg| arg == "--enable-native-access=ALL-UNNAMED"));
-}
-
-#[test]
-fn a_version_without_the_marker_keeps_lwjgl2() {
+fn a_vanilla_launch_does_not_enable_native_access() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fixture(root);
@@ -1851,15 +1589,13 @@ fn a_version_without_the_marker_keeps_lwjgl2() {
         ..Options::default()
     };
     let launch = prepare(root, "1.8.9", &Credentials::offline("Steve"), &options).unwrap();
-    assert!(launch.lwjgl3.is_none());
     assert!(
         !launch
-            .command
             .args
             .iter()
             .any(|arg| arg == "--enable-native-access=ALL-UNNAMED"),
         "{:?}",
-        launch.command.args
+        launch.args
     );
 }
 

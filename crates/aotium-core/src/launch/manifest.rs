@@ -29,10 +29,6 @@ pub(super) struct RawVersion {
     /// Present on a self-contained loader profile: `{"id": "fabric", "version": "…"}`.
     #[serde(rename = "mdtLoader", default)]
     loader_marker: Option<serde_json::Value>,
-    /// Set by an older installer on a version that runs on LWJGL 3 instead of
-    /// LWJGL 2. No current install writes it; see the `lwjgl3` launch branches.
-    #[serde(rename = "mdtLwjgl3", default)]
-    lwjgl3_version: Option<String>,
     #[serde(rename = "type", default)]
     version_type: Option<String>,
     #[serde(default)]
@@ -112,9 +108,6 @@ pub(super) struct Merged {
     /// A mod-loader profile, self-contained or inheriting: it launches on the
     /// same runtime as everything else, but is refused by AOT training.
     pub(super) loader: bool,
-    /// The version installed with LWJGL 3 instead of LWJGL 2 (the launcher's
-    /// shim agent supplies the LWJGL 2 API), or `None`.
-    pub(super) lwjgl3: Option<String>,
 }
 
 impl Merged {
@@ -458,9 +451,6 @@ pub(super) fn merge_chain(root: &Path, version_dir_name: &str) -> Result<Merged>
         // A marker in the profile itself, or anything it inherits from, makes
         // this a loader launch.
         merged.loader |= version.loader_marker.is_some() || index > 0;
-        if merged.lwjgl3.is_none() {
-            merged.lwjgl3 = version.lwjgl3_version.clone();
-        }
         if merged.main_class.is_empty() {
             if let Some(main_class) = &version.main_class {
                 merged.main_class = main_class.clone();

@@ -209,7 +209,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     // The JVM runs with the version directory as its cwd. Keep every file whose
     // path is handed to the JVM under an ASCII-only relative directory there.
     let work_rel = Path::new(".aotium-aot").join(aot_work_name(&version_dir));
-    let work_abs = prepared.command.cwd.join(&work_rel);
+    let work_abs = prepared.cwd.join(&work_rel);
     let _ = fs::remove_dir_all(&work_abs);
     fs::create_dir_all(&work_abs)
         .map_err(|error| Error::io(format!("无法创建 {}", work_abs.display()), error))?;
@@ -221,14 +221,14 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     let staging_config = work_abs.join("session.aot.new.config");
     let class_log = work_abs.join("class.log");
     let aot_log = work_abs.join("aot.log");
-    let mut args = prepared.command.args.clone();
+    let mut args = prepared.args.clone();
     // HotSpot records the class path in the AOT configuration and resolves it
     // again when the cache is assembled. Absolute paths run through the process
     // code page, where 游戏 becomes `??`; keep every entry relative to the JVM
     // cwd and ASCII when possible. The same string is passed to the assembly
     // JVM so the class paths match.
-    let classpath = relative_classpath_argument(&mut args, &prepared.command.cwd);
-    let total = classpath_classes(&args, &prepared.command.cwd);
+    let classpath = relative_classpath_argument(&mut args, &prepared.cwd);
+    let total = classpath_classes(&args, &prepared.cwd);
     let _ = sender.send(Event::Progress {
         version: version.to_string(),
         loaded: 0,
@@ -254,10 +254,10 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     if cancel.load(Ordering::Relaxed) {
         return Err(Error::process("启动器退出，AOT 训练已取消"));
     }
-    let mut command = Command::new(&prepared.command.exe);
+    let mut command = Command::new(&prepared.exe);
     command
         .args(&args)
-        .current_dir(&prepared.command.cwd)
+        .current_dir(&prepared.cwd)
         // The launcher is a GUI process, so a console child would allocate a
         // visible console window for the whole training run.
         .stdin(Stdio::null())
@@ -347,7 +347,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         elapsed_secs: 0,
     });
 
-    let mut assembly = Command::new(&prepared.command.exe);
+    let mut assembly = Command::new(&prepared.exe);
     // Derived from the training command line itself, so profile flags, GC and
     // heap settings — and `AOT_JVM_OPTIONS` — cannot drift between the run that
     // recorded the configuration and the run that assembles it.
@@ -368,7 +368,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
             format!("-XX:AOTCache={}", staging_rel.display()),
             format!("-Xlog:aot=info:file={}", aot_log_rel.display()),
         ])
-        .current_dir(&prepared.command.cwd)
+        .current_dir(&prepared.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

@@ -103,47 +103,6 @@ fn needs_normalizing(
     Ok(rewrite)
 }
 
-/// Whether this client jar carries a launcher patch (currently the Celeritas /
-/// LWJGL3 shim and call-site rewrites).
-///
-/// This is legacy-compat only: no install path writes `Aotium-Client-Patch`
-/// any more (the Celeritas/LWJGL3 pipeline was removed), so the answer is
-/// `false` for every new install. It remains so jars installed before that
-/// removal still put their rewritten classes in front of the libraries. Delete
-/// it together with the `mdtLwjgl3` launch branches once those installs are
-/// migrated or no longer supported.
-///
-/// A patched jar has to come before the ordinary libraries on the class path:
-/// it contains rewritten copies of a few library classes, and Java resolves the
-/// first matching class. The marker is a manifest attribute so a patched jar
-/// stays self-describing even when it is copied between installs.
-pub(crate) fn is_patched_client(path: &Path) -> Result<bool> {
-    let mut archive = zip::ZipArchive::new(BufReader::new(open(path)?))
-        .map_err(|error| Error::invalid(format!("无法解析 {}: {error}", path.display())))?;
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| Error::invalid(format!("无法读取 jar 条目: {error}")))?;
-        let name = entry
-            .name()
-            .map_err(|error| Error::invalid(format!("无法读取 jar 条目名: {error}")))?
-            .into_owned();
-        if !name.eq_ignore_ascii_case("META-INF/MANIFEST.MF") {
-            continue;
-        }
-        let mut text = String::new();
-        entry
-            .read_to_string(&mut text)
-            .map_err(|error| Error::invalid(format!("无法读取 {name}: {error}")))?;
-        return Ok(text.lines().any(|line| {
-            line.trim_start()
-                .to_ascii_lowercase()
-                .starts_with("aotium-client-patch:")
-        }));
-    }
-    Ok(false)
-}
-
 fn rewrite(path: &Path, strip_class_path: bool) -> Result<bool> {
     let tmp = path.with_extension("normalizing");
     let _ = fs::remove_file(&tmp);
@@ -787,29 +746,5 @@ mod tests {
 
         assert!(!normalize(&path).unwrap());
         assert_eq!(fs::read(&path).unwrap(), before);
-    }
-    #[test]
-    fn a_patched_client_is_recognised_by_its_manifest() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("client.jar");
-        jar(
-            &path,
-            &[(
-                "META-INF/MANIFEST.MF",
-                b"Manifest-Version: 1.0\nAotium-Client-Patch: celeritas-lwjgl3\n",
-            )],
-        );
-        assert!(is_patched_client(&path).unwrap());
-    }
-
-    #[test]
-    fn an_ordinary_client_is_not_patched() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("client.jar");
-        jar(
-            &path,
-            &[("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n")],
-        );
-        assert!(!is_patched_client(&path).unwrap());
     }
 }

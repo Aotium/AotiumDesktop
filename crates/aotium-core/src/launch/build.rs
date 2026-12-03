@@ -14,7 +14,7 @@ use super::aot_cache::aot_cache;
 use super::java::{find_java, launch_path, LaunchPath, LEGACY_MAIN};
 use super::manifest::{client_jar, features, merge_chain, resolve_argument, substitute};
 use super::natives::{ascii_natives_mirror, find_natives, lwjgl_needs_ascii_natives};
-use super::{Command, Credentials, Launch, Options};
+use super::{Command, Credentials, Options};
 
 /// HotSpot resolves a few JVM-level paths through the process code page on
 /// Windows. When the file sits under the JVM's cwd, hand it a relative path: the
@@ -138,7 +138,7 @@ pub(super) fn prepare_inner(
     creds: &Credentials,
     options: &Options,
     java_override: Option<(PathBuf, u32)>,
-) -> Result<Launch> {
+) -> Result<Command> {
     let merged = merge_chain(root, version_dir_name)?;
     let runtimes = options
         .runtimes
@@ -149,9 +149,6 @@ pub(super) fn prepare_inner(
     // with a different JVM would make the cache silently unusable, so the cache
     // also chooses the Java here. Training itself passes an explicit override.
     // Otherwise every profile runs on the managed Java 28 EA.
-    // The cache is keyed by the class path, and training an LWJGL 3 install uses
-    // that same path (the modern-LWJGL profile lives in the install itself), so
-    // the cache is not rejected merely because the profile carries `mdtLwjgl3`.
     let aot = if java_override.is_none() {
         aot_cache(&version_dir, version_dir_name, &runtimes)
     } else {
@@ -169,19 +166,10 @@ pub(super) fn prepare_inner(
     // version, whose client jar it borrows), so the lookup walks the parent
     // chain too. A trained vanilla profile uses the unsigned copy the cache was
     // built from.
-    // Legacy-compat: a version an older installer put on LWJGL 3 says so in its
-    // own JSON (`mdtLwjgl3`), and its library list already names the LWJGL 3
-    // jars: the class path needs no special case here, only the native-access
-    // flags below. No current install writes this field.
-    let lwjgl3 = merged.lwjgl3.clone();
     let client_jar = if let Some(selection) = &aot {
         // The cache was trained on this unsigned copy; replaying it from any
         // other jar would trip the JVM's class-path validation.
         selection.unsigned_jar.clone()
-    } else if lwjgl3.is_some() {
-        // Installs normalize the client jar; a jar installed before that step
-        // existed is still signed, so check here too.
-        version_dir.join(format!("{version_dir_name}.jar"))
     } else {
         client_jar(&version_dir, version_dir_name, &merged.parents).ok_or_else(|| {
             Error::missing(format!(
@@ -211,18 +199,9 @@ pub(super) fn prepare_inner(
             "{missing} 个依赖文件缺失（重新安装这个版本）"
         )));
     }
-    // A patched client carries a few rewritten library classes (and the LWJGL3
-    // shim), so it has to win over the ordinary library jars. An unpatched
-    // client keeps the usual "libraries then game jar" order.
-    let patched_client = crate::jar::is_patched_client(&client_jar)?;
-    let mut classpath: Vec<PathBuf> = Vec::new();
-    if patched_client {
-        classpath.push(client_jar.clone());
-    }
-    classpath.extend(libraries);
-    if !patched_client {
-        classpath.push(client_jar.clone());
-    }
+    // Libraries first, then the game jar: the usual class path order.
+    let mut classpath: Vec<PathBuf> = libraries;
+    classpath.push(client_jar.clone());
     // LaunchWrapper cannot start on Java 9+ and the applet package is gone from
     // 28, so legacy profiles launch through this agent instead: it provides a
     // main that calls the game directly and rewrites the `java.applet`
@@ -270,14 +249,7 @@ pub(super) fn prepare_inner(
         crate::jar::normalize_at(&jar)?;
     }
 
-    // LWJGL 3 unpacks its native libraries from the class path itself, so the
-    // `-natives` directory (and the ASCII mirror for LWJGL 3.1/3.2) is only
-    // needed in the original layout.
-    let natives = if lwjgl3.is_some() {
-        None
-    } else {
-        find_natives(&version_dir, version_dir_name, &merged.parents)
-    };
+    let natives = find_natives(&version_dir, version_dir_name, &merged.parents);
     let natives_dir = natives
         .clone()
         .unwrap_or_else(|| version_dir.join("natives"));
@@ -365,18 +337,11 @@ pub(super) fn prepare_inner(
 
     // Required no matter what the profile claimed.
     args.push(format!("-Xmx{}M", options.memory_mb));
-    if lwjgl3.is_some() {
-        // The patched client jar carries the LWJGL 2 shim and already has the
-        // LWJGL 3 call-site rewrites baked in. Only the native-access flag is
-        // still the launcher's job; there is no agent to add.
-        args.push("--enable-native-access=ALL-UNNAMED".to_string());
-    }
     // Only if the profile did not ask for a natives directory itself: ours is the
     // same path, but a duplicate `-D` reads like a conflict when debugging
-    if lwjgl3.is_none()
-        && !args
-            .iter()
-            .any(|arg| arg.starts_with("-Djava.library.path="))
+    if !args
+        .iter()
+        .any(|arg| arg.starts_with("-Djava.library.path="))
     {
         args.push(format!("-Djava.library.path={natives_string}"));
     }
@@ -489,12 +454,9 @@ pub(super) fn prepare_inner(
         crate::launch::ensure_aot_jvm_options(&mut args);
     }
 
-    Ok(Launch {
-        command: Command {
-            exe: java,
-            args,
-            cwd: game_dir,
-        },
-        lwjgl3,
+    Ok(Command {
+        exe: java,
+        args,
+        cwd: game_dir,
     })
 }

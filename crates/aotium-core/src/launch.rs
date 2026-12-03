@@ -211,16 +211,6 @@ pub struct Command {
     pub cwd: PathBuf,
 }
 
-/// The result of [`prepare`], with enough detail to log what happened.
-#[derive(Debug)]
-pub struct Launch {
-    pub command: Command,
-    /// Legacy-compat: the LWJGL version an install made by an older build runs
-    /// on (`mdtLwjgl3`). Nothing writes that field any more; this stays so those
-    /// instances still launch.
-    pub lwjgl3: Option<String>,
-}
-
 /// Merge the chain, resolve Java and build the command.
 ///
 /// `version_dir_name` is the profile's directory under `versions/` (not the
@@ -231,7 +221,7 @@ pub fn prepare(
     version_dir_name: &str,
     creds: &Credentials,
     options: &Options,
-) -> Result<Launch> {
+) -> Result<Command> {
     build::prepare_inner(root, version_dir_name, creds, options, None)
 }
 
@@ -246,7 +236,7 @@ pub fn prepare_with_java(
     options: &Options,
     java: PathBuf,
     java_major: u32,
-) -> Result<Launch> {
+) -> Result<Command> {
     build::prepare_inner(
         root,
         version_dir_name,
@@ -317,7 +307,7 @@ pub fn spawn_command(
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let event = match prepare(&root, &version_dir, &credentials, &options) {
-            Ok(prepared) => CommandEvent::Ready(prepared.command),
+            Ok(prepared) => CommandEvent::Ready(prepared),
             Err(error) => CommandEvent::Failed(error.to_string()),
         };
         let _ = sender.send(event);
@@ -358,7 +348,7 @@ pub fn spawn_script(
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let event = match prepare(&root, &version_dir, &credentials, &options) {
-            Ok(prepared) => match write_script(&prepared.command, &path) {
+            Ok(prepared) => match write_script(&prepared, &path) {
                 Ok(()) => ScriptEvent::Ready(path),
                 Err(error) => ScriptEvent::Failed(error.to_string()),
             },
@@ -490,17 +480,10 @@ pub fn spawn_game(
                 return;
             }
         };
-        if let Some(version) = &prepared.lwjgl3 {
-            // One line, so a player who wonders why the game now runs on LWJGL 3
-            // can see it in the launcher's log instead of guessing.
-            let _ = sender.send(GameEvent::Note(format!(
-                "{version_dir} 用 LWJGL {version} 启动（Aotium 的兼容层，替代原版 LWJGL 2.9.4）"
-            )));
-        }
-        let mut command = std::process::Command::new(&prepared.command.exe);
+        let mut command = std::process::Command::new(&prepared.exe);
         command
-            .args(&prepared.command.args)
-            .current_dir(&prepared.command.cwd)
+            .args(&prepared.args)
+            .current_dir(&prepared.cwd)
             // The game writes its own output; inheriting stdio would
             // scribble over whatever the front-end is showing.
             .stdout(std::process::Stdio::null())
