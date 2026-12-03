@@ -898,18 +898,11 @@ impl Launcher {
         // The dialog owns the keyboard while it is open.
         focus::reset(cx);
         const GITHUB: &str = "https://github.com/Aotium/AotiumDesktop";
-        let link = div()
-            .id("about-github")
-            .text_size(px(font::BODY))
-            .text_color(rgb(colors.text_accent))
-            .cursor_pointer()
-            .hover(move |style| style.text_color(rgb(colors.text_accent_hover)))
-            .on_click(cx.listener(|this: &mut Launcher, _event, _window, cx| {
-                this.state
-                    .request_ui(UiRequest::OpenBrowser(GITHUB.to_string()));
-                this.refresh(cx);
-            }))
-            .child(GITHUB);
+        let link = about_link("about-github", GITHUB, GITHUB, colors, cx);
+        // The commit hash sends the reader to that very commit, so an About
+        // dialog copied into a bug report always identifies the build.
+        let commit_url = format!("{GITHUB}/commit/{COMMIT}");
+        let commit_link = about_link("about-commit", COMMIT, &commit_url, colors, cx);
         let body = div()
             .v_flex()
             .gap(px(space::MD))
@@ -922,9 +915,12 @@ impl Launcher {
             .child(titlebar_label(colors, "Aotium Desktop"))
             .child(
                 div()
+                    .h_flex()
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_primary))
-                    .child(format!("版本：{}（{}）", env!("CARGO_PKG_VERSION"), COMMIT)),
+                    .child(format!("版本：{}（", env!("CARGO_PKG_VERSION")))
+                    .child(commit_link)
+                    .child("）"),
             )
             .child(
                 div()
@@ -967,6 +963,32 @@ impl Launcher {
                 .into_any_element(),
         )
     }
+}
+
+/// A hyperlink inside a dialog: accent coloured, pointer cursor, and on click
+/// handed to the host as a browser request.
+fn about_link(
+    id: &'static str,
+    label: &str,
+    url: &str,
+    colors: &'static color::Palette,
+    cx: &mut Context<Launcher>,
+) -> AnyElement {
+    let url = url.to_string();
+    div()
+        .id(id)
+        .text_size(px(font::BODY))
+        .text_color(rgb(colors.text_accent))
+        .cursor_pointer()
+        .hover(move |style| style.text_color(rgb(colors.text_accent_hover)))
+        .on_click(
+            cx.listener(move |this: &mut Launcher, _event, _window, cx| {
+                this.state.request_ui(UiRequest::OpenBrowser(url.clone()));
+                this.refresh(cx);
+            }),
+        )
+        .child(label.to_string())
+        .into_any_element()
 }
 
 impl Render for Launcher {
