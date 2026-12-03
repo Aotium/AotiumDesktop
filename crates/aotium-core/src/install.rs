@@ -520,9 +520,9 @@ fn spawn_install_with(
             let _ = sender.send(InstallEvent::Log(format!("校验通过：{files} 个文件")));
 
             // aria2 fetched the raw Mojang files, so the client jar is still
-            // signed and some libraries are sealed. The LWJGL 3 agent rewrites
-            // game classes, which the JVM refuses in a signed jar, and a sealed
-            // package rejects the agent's shim classes. MDT stripped both while
+            // signed and some libraries are sealed. Remapping rewrites game
+            // classes, which the JVM refuses in a signed jar, and a sealed
+            // package rejects the legacy agent's shim classes. MDT stripped both while
             // it still downloaded the files itself; now the install does it —
             // for every jar on the list, mods included. A jar that keeps its
             // signature is a jar the launcher cannot guarantee, and having two

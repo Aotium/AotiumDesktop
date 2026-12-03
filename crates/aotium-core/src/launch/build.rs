@@ -222,10 +222,6 @@ pub(super) fn prepare_inner(
     if !patched_client {
         classpath.push(client_jar.clone());
     }
-    // LaunchWrapper 1.5/1.12 casts the system class loader to `URLClassLoader`,
-    // which Java 9+ no longer is. A legacy profile gets one that still is; the
-    // jar has to be on the class path for `-Djava.system.class.loader` to find
-    // it at startup.
     // LaunchWrapper cannot start on Java 9+ and the applet package is gone from
     // 28, so legacy profiles launch through this agent instead: it provides a
     // main that calls the game directly and rewrites the `java.applet`

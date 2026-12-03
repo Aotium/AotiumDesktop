@@ -40,8 +40,7 @@ pub enum Screen {
     Music,
     /// Modrinth: Fabric mods or modpacks.
     Mods,
-    /// Settings. The page exists so the sidebar has somewhere to go; the body
-    /// is still empty.
+    /// Preferences the launcher keeps about itself.
     Settings,
 }
 
