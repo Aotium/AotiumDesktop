@@ -106,6 +106,13 @@ fn needs_normalizing(
 /// Whether this client jar carries a launcher patch (currently the Celeritas /
 /// LWJGL3 shim and call-site rewrites).
 ///
+/// This is legacy-compat only: no install path writes `Aotium-Client-Patch`
+/// any more (the Celeritas/LWJGL3 pipeline was removed), so the answer is
+/// `false` for every new install. It remains so jars installed before that
+/// removal still put their rewritten classes in front of the libraries. Delete
+/// it together with the `mdtLwjgl3` launch branches once those installs are
+/// migrated or no longer supported.
+///
 /// A patched jar has to come before the ordinary libraries on the class path:
 /// it contains rewritten copies of a few library classes, and Java resolves the
 /// first matching class. The marker is a manifest attribute so a patched jar

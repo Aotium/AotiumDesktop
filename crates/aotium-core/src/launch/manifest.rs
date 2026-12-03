@@ -29,7 +29,8 @@ pub(super) struct RawVersion {
     /// Present on a self-contained loader profile: `{"id": "fabric", "version": "…"}`.
     #[serde(rename = "mdtLoader", default)]
     loader_marker: Option<serde_json::Value>,
-    /// Set by the installer on a version that runs on LWJGL 3 instead of LWJGL 2.
+    /// Set by an older installer on a version that runs on LWJGL 3 instead of
+    /// LWJGL 2. No current install writes it; see the `lwjgl3` launch branches.
     #[serde(rename = "mdtLwjgl3", default)]
     lwjgl3_version: Option<String>,
     #[serde(rename = "type", default)]

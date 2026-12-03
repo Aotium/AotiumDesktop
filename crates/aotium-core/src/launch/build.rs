@@ -169,9 +169,10 @@ pub(super) fn prepare_inner(
     // version, whose client jar it borrows), so the lookup walks the parent
     // chain too. A trained vanilla profile uses the unsigned copy the cache was
     // built from.
-    // A version the installer put on LWJGL 3 says so in its own JSON (`mdtLwjgl3`),
-    // and its library list already names the LWJGL 3 jars: the class path needs no
-    // special case here, only the native-access flags below.
+    // Legacy-compat: a version an older installer put on LWJGL 3 says so in its
+    // own JSON (`mdtLwjgl3`), and its library list already names the LWJGL 3
+    // jars: the class path needs no special case here, only the native-access
+    // flags below. No current install writes this field.
     let lwjgl3 = merged.lwjgl3.clone();
     let client_jar = if let Some(selection) = &aot {
         // The cache was trained on this unsigned copy; replaying it from any

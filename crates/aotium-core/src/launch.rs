@@ -215,8 +215,9 @@ pub struct Command {
 #[derive(Debug)]
 pub struct Launch {
     pub command: Command,
-    /// The LWJGL version this launch runs on instead of the LWJGL 2 in its
-    /// profile, when the installer substituted it (`mdtLwjgl3`).
+    /// Legacy-compat: the LWJGL version an install made by an older build runs
+    /// on (`mdtLwjgl3`). Nothing writes that field any more; this stays so those
+    /// instances still launch.
     pub lwjgl3: Option<String>,
 }
 
