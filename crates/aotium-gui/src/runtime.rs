@@ -161,7 +161,6 @@ impl Launcher {
                         self.state.dependencies.clone(),
                         self.state.cache.clone(),
                         self.state.source,
-                        self.state.settings.github_proxy.clone(),
                         version,
                         loader,
                     );
@@ -174,7 +173,6 @@ impl Launcher {
                         self.state.dependencies.clone(),
                         self.state.cache.clone(),
                         self.state.source,
-                        self.state.settings.github_proxy.clone(),
                         dir,
                     );
                     self.tasks
@@ -356,7 +354,6 @@ impl Launcher {
                         self.state.dependencies.clone(),
                         self.state.cache.clone(),
                         self.state.source,
-                        self.state.settings.github_proxy.clone(),
                         self.cache_dir.clone(),
                         *version,
                         title,
@@ -379,7 +376,6 @@ impl Launcher {
                         self.state.dependencies.clone(),
                         self.state.cache.clone(),
                         self.state.source,
-                        self.state.settings.github_proxy.clone(),
                         path,
                     );
                     self.tasks.watch(

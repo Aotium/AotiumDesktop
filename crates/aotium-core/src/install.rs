@@ -79,7 +79,7 @@ impl Loader {
     /// A Fabric install always brings Fabric API with it, so that row names
     /// both; an Ornithe install brings the Standard Libraries. Vanilla is just
     /// the version, whatever the release is.
-    pub fn display_label(self, _mc_version: &str) -> &'static str {
+    pub fn display_label(self) -> &'static str {
         match self {
             Loader::Fabric => "Fabric Loader & API",
             Loader::Ornithe => "Ornithe & OSL",
@@ -215,7 +215,6 @@ pub fn spawn_install(
     deps: PathBuf,
     list_dir: Option<PathBuf>,
     source: Source,
-    proxy: String,
     version: String,
     loader: Loader,
 ) -> Receiver<InstallEvent> {
@@ -224,7 +223,6 @@ pub fn spawn_install(
         deps,
         list_dir,
         source,
-        proxy,
         version,
         loader,
         PackInstall {
@@ -242,7 +240,6 @@ pub(crate) fn spawn_install_pack(
     deps: PathBuf,
     list_dir: Option<PathBuf>,
     source: Source,
-    proxy: String,
     pack: crate::modpack::Pack,
     instance_id: String,
 ) -> Receiver<InstallEvent> {
@@ -251,7 +248,6 @@ pub(crate) fn spawn_install_pack(
         deps,
         list_dir,
         source,
-        proxy,
         pack.minecraft.clone(),
         Loader::Fabric,
         PackInstall {
@@ -281,8 +277,6 @@ fn spawn_install_with(
     // Where the aria2 list goes (`data/缓存`); `None` keeps it in `<root>/列表`.
     list_dir: Option<PathBuf>,
     source: Source,
-    // Accepted for the install API; the plan has no GitHub-hosted file left.
-    _proxy: String,
     version: String,
     loader: Loader,
     options: PackInstall,
@@ -1389,17 +1383,13 @@ mod tests {
     fn loader_labels_and_compatibility() {
         assert_eq!(Loader::None.label(), "无");
         assert_eq!(Loader::Fabric.label(), "Fabric");
-        assert_eq!(
-            Loader::Fabric.display_label("1.20.1"),
-            "Fabric Loader & API"
-        );
-        assert_eq!(Loader::None.display_label("1.8.9"), "无");
-        assert_eq!(Loader::None.display_label("1.12.2"), "无");
+        assert_eq!(Loader::Fabric.display_label(), "Fabric Loader & API");
+        assert_eq!(Loader::None.display_label(), "无");
         assert!(Loader::None.compatible("1.8.9"));
         assert!(Loader::Fabric.compatible("1.14"));
         assert!(!Loader::Fabric.compatible("1.12.2"));
         assert_eq!(Loader::Ornithe.label(), "Ornithe");
-        assert_eq!(Loader::Ornithe.display_label("1.8.9"), "Ornithe & OSL");
+        assert_eq!(Loader::Ornithe.display_label(), "Ornithe & OSL");
     }
 
     #[test]
@@ -1474,7 +1464,6 @@ mod tests {
             deps,
             None,
             Source::Mojang,
-            String::new(),
             "26.3".into(),
             Loader::None,
         );
@@ -1647,10 +1636,7 @@ mod tests {
     /// half can be installed without the other.
     #[test]
     fn loader_rows_name_the_mod_that_comes_with_them() {
-        assert_eq!(
-            Loader::Fabric.display_label("1.21.1"),
-            "Fabric Loader & API"
-        );
+        assert_eq!(Loader::Fabric.display_label(), "Fabric Loader & API");
         assert!(Loader::Fabric.compatible("1.21.1"));
         assert!(!Loader::Fabric.compatible("1.12.2"));
         assert_eq!(Loader::Fabric.label(), "Fabric");

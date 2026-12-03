@@ -281,7 +281,7 @@ impl Launcher {
     /// play/pause, the position, the volume and the play order.
     fn music_transport(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let (progress, volume) = self.ensure_music_sliders(window, cx);
+        let (progress, volume) = self.ensure_music_sliders(cx);
         let kind = self.state.music.kind;
         let playing = self.state.music.playing;
         let position = music::clock(self.state.music.position);
@@ -496,10 +496,8 @@ impl Launcher {
     /// Build the two sliders once, and wire their drags to the transport.
     fn ensure_music_sliders(
         &mut self,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Entity<SliderState>, Entity<SliderState>) {
-        let _ = window;
         if self.music_progress.is_none() {
             let state = cx.new(|_| SliderState::new().min(0.0).max(1.0).step(0.001));
             self.music_progress_sub = Some(cx.subscribe(

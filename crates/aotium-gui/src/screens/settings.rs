@@ -8,12 +8,7 @@ impl Launcher {
     ///
     /// Values are in GiB because that is what a player thinks in; the state
     /// machine and the settings file keep MiB.
-    fn ensure_memory_slider(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<SliderState> {
-        let _ = window;
+    fn ensure_memory_slider(&mut self, cx: &mut Context<Self>) -> Entity<SliderState> {
         if let Some(state) = &self.memory_slider {
             return state.clone();
         }
@@ -133,7 +128,7 @@ impl Launcher {
         let accent_input = self.ensure_accent_input(window, cx);
         let accent_value = self.state.settings.accent.clone();
         let accent_note = self.accent_note.clone();
-        let heap = self.ensure_memory_slider(window, cx);
+        let heap = self.ensure_memory_slider(cx);
         let heap_gib = self.state.settings.memory_mb as f32 / 1024.0;
         let disk_busy = self.state.disk.busy;
         let disk_note = if disk_busy {

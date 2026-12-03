@@ -111,7 +111,6 @@ pub fn spawn(
     deps: PathBuf,
     list_dir: Option<PathBuf>,
     source: Source,
-    proxy: String,
     dir: String,
 ) -> Receiver<Event> {
     crate::task::spawn_reporter(
@@ -127,9 +126,7 @@ pub fn spawn(
                 .enable_all()
                 .build()
                 .map_err(|error| Error::internal(format!("无法创建异步运行时: {error}")))?;
-            runtime.block_on(repair(
-                &root, &deps, list_dir, source, &proxy, &dir, &reporter,
-            ))
+            runtime.block_on(repair(&root, &deps, list_dir, source, &dir, &reporter))
         },
     )
 }
@@ -160,7 +157,6 @@ async fn repair(
     deps: &Path,
     list_dir: Option<PathBuf>,
     source: Source,
-    _proxy: &str,
     version_dir: &str,
     report: &Reporter,
 ) -> Result<()> {

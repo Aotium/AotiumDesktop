@@ -309,8 +309,6 @@ impl Launcher {
                         expanded,
                         ..
                     } => {
-                        let count = download.rows.len();
-                        let _ = count;
                         let label = if expanded {
                             format!("▾ {key}")
                         } else {
@@ -393,13 +391,9 @@ impl Launcher {
             );
 
         let mut loaders = div().v_flex().p(px(space::XS));
-        let selected_version = download
-            .picked_version()
-            .map(|version| version.id.as_str())
-            .unwrap_or_default();
         for (index, loader) in download.loaders.iter().enumerate() {
             let picked = index == download.loader_pick;
-            let label = loader.display_label(selected_version);
+            let label = loader.display_label();
             let focused = focus::register_row(cx, move |this, cx| {
                 this.state.download.loader_pick = index;
                 this.refresh(cx);

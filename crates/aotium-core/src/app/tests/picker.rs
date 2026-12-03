@@ -283,7 +283,7 @@ fn an_old_version_offers_vanilla_and_ornithe() {
         vec![Loader::None, Loader::Ornithe],
         "only the loaders that exist for this version are offered"
     );
-    assert_eq!(Loader::Ornithe.display_label("1.8.9"), "Ornithe & OSL");
+    assert_eq!(Loader::Ornithe.display_label(), "Ornithe & OSL");
 
     let ornithe = app
         .download
@@ -704,10 +704,7 @@ fn a_fabric_install_always_carries_fabric_api() {
     app.download.loader_pick = fabric;
     // The row names both halves of the install, because there is no way to
     // install the loader without the API.
-    assert_eq!(
-        Loader::Fabric.display_label("1.20.1"),
-        "Fabric Loader & API"
-    );
+    assert_eq!(Loader::Fabric.display_label(), "Fabric Loader & API");
 
     app.start_install();
     assert_eq!(

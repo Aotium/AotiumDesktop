@@ -305,7 +305,6 @@ pub fn spawn_install_url(
     deps: PathBuf,
     list_dir: Option<PathBuf>,
     source: Source,
-    proxy: String,
     cache: PathBuf,
     version: crate::modrinth::Version,
     title: String,
@@ -333,7 +332,7 @@ pub fn spawn_install_url(
                 pack.name, pack.minecraft, pack.fabric_loader
             )));
             forward(
-                install::spawn_install_pack(root, deps, list_dir, source, proxy, pack, instance_id),
+                install::spawn_install_pack(root, deps, list_dir, source, pack, instance_id),
                 sender,
             );
             Ok(())
@@ -347,7 +346,6 @@ pub fn spawn_install_file(
     deps: PathBuf,
     list_dir: Option<PathBuf>,
     source: Source,
-    proxy: String,
     path: PathBuf,
 ) -> Receiver<InstallEvent> {
     crate::task::spawn_reporter(
@@ -365,7 +363,7 @@ pub fn spawn_install_file(
                 pack.name, pack.minecraft, pack.fabric_loader
             )));
             forward(
-                install::spawn_install_pack(root, deps, list_dir, source, proxy, pack, instance_id),
+                install::spawn_install_pack(root, deps, list_dir, source, pack, instance_id),
                 sender,
             );
             Ok(())
