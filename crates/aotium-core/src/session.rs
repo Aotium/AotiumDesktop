@@ -66,13 +66,9 @@ async fn run(account_file: PathBuf, sender: Sender<SessionEvent>) -> Result<()> 
         .cloned()
         .ok_or_else(|| Error::invalid("凭据缺少 session 字段"))?;
 
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("aotium-launcher/", env!("CARGO_PKG_VERSION")))
-        // A refresh is a small request; a hung socket must not block a launch.
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|error| Error::internal(format!("无法创建 HTTP 客户端: {error}")))?;
+    // The same client policy as every other request the launcher makes; a hung
+    // socket must not block a launch.
+    let client = crate::http::async_client()?;
 
     // The saved document carries its own application config, so no identity has
     // to be supplied again.

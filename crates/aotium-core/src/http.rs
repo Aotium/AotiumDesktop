@@ -1,15 +1,11 @@
 //! One place that builds HTTP clients.
 //!
-//! Four call sites used to build their own: the GUI's login client, the token
-//! refresh, the Adoptium client and (inside the vendored crates) whatever MDT and
-//! `minecraft-auth` do for themselves. Each had its own user agent, timeouts and
-//! TLS setup, so a policy change — a proxy, a longer connect timeout, a retry —
-//! had to be found and applied several times, and the ones that were missed were
-//! invisible until a network problem showed up.
+//! The GUI's login and icon clients, token refresh, Adoptium, aria2, Modrinth and
+//! the install/repair workers all build their clients here, so the user agent,
+//! timeouts and TLS policy are one decision rather than several.
 //!
 //! The vendored crates keep their own clients (they are separate workspaces with
-//! their own configuration surfaces); everything this crate and its front-end
-//! talk to goes through here.
+//! their own configuration surfaces).
 
 use std::time::Duration;
 
