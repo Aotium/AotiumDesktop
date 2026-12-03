@@ -215,12 +215,6 @@ pub struct Command {
 #[derive(Debug)]
 pub struct Launch {
     pub command: Command,
-    /// The runtime this launch actually uses: Java 28 EA, or the JVM an AOT
-    /// cache was trained on (which is 28 as well).
-    pub java_major: u32,
-    pub classpath_entries: usize,
-    pub natives: Option<PathBuf>,
-    pub main_class: String,
     /// The LWJGL version this launch runs on instead of the LWJGL 2 in its
     /// profile, when the installer substituted it (`mdtLwjgl3`).
     pub lwjgl3: Option<String>,

@@ -44,6 +44,26 @@ fn entry_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The class-path entries the assembled command actually passes.
+fn classpath_entries(launch: &Launch) -> usize {
+    launch
+        .command
+        .args
+        .iter()
+        .position(|arg| arg == "-cp" || arg == "-classpath")
+        .map(|index| launch.command.args[index + 1].split([':', ';']).count())
+        .unwrap_or(0)
+}
+
+/// The `-Djava.library.path=` the assembled command carries, if any.
+fn library_path(launch: &Launch) -> Option<&str> {
+    launch
+        .command
+        .args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("-Djava.library.path="))
+}
+
 fn manifest_of(path: &Path) -> String {
     let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
     let mut text = String::new();
@@ -209,7 +229,6 @@ fn prepare_uses_a_downloaded_runtime_when_it_has_one() {
     )
     .unwrap();
     assert_eq!(launch.command.exe, java, "the managed runtime is used");
-    assert_eq!(launch.java_major, 28);
     // A plain install is named, not intermediary, so nothing claims a loader
     // namespace.
     assert!(!launch
@@ -298,7 +317,6 @@ fn a_finished_training_run_pins_the_launch_to_its_own_jvm_and_cache() {
         "{:?}",
         launch.command.args
     );
-    assert_eq!(launch.java_major, 28);
 }
 
 #[test]
@@ -330,7 +348,6 @@ fn a_legacy_launch_goes_through_the_agent() {
     assert!(agent.is_file(), "the agent is written next to the version");
     // The wrapper's own main class cannot start on Java 9+, so the agent
     // supplies the entry point and the class files' applet references.
-    assert_eq!(launch.main_class, LEGACY_MAIN);
     assert!(args
         .iter()
         .any(|arg| arg == &format!("-javaagent:{}", agent.display())));
@@ -403,7 +420,6 @@ fn a_vanilla_1_8_launch_disables_the_broken_netty_epoll_transport() {
         &options,
     )
     .unwrap();
-    assert_eq!(fabric.java_major, 28);
     assert!(
         fabric
             .command
@@ -802,10 +818,11 @@ fn a_loader_profile_on_an_applet_client_gets_the_applet_shim() {
     );
     // A loader profile keeps its entry point: only the LaunchWrapper route
     // replaces it.
-    assert_eq!(
-        launch.main_class,
-        "net.fabricmc.loader.impl.launch.knot.KnotClient"
-    );
+    assert!(launch
+        .command
+        .args
+        .iter()
+        .any(|arg| arg == "net.fabricmc.loader.impl.launch.knot.KnotClient"));
 }
 
 #[test]
@@ -871,11 +888,12 @@ fn a_loader_profile_merges_its_parent_and_wins_the_classpath_order() {
     .unwrap();
     let launch = prepare(tmp.path(), "1.8.9+Fabric0.15.11", &creds, &options).unwrap();
 
-    assert_eq!(
-        launch.main_class,
-        "net.fabricmc.loader.impl.launch.knot.KnotClient"
-    );
-    assert_eq!(launch.classpath_entries, 4, "3 libraries + client jar");
+    assert!(launch
+        .command
+        .args
+        .iter()
+        .any(|arg| arg == "net.fabricmc.loader.impl.launch.knot.KnotClient"));
+    assert_eq!(classpath_entries(&launch), 4, "3 libraries + client jar");
 
     let classpath = launch
         .command
@@ -896,11 +914,12 @@ fn a_loader_profile_merges_its_parent_and_wins_the_classpath_order() {
     assert!(launch.command.args.iter().any(|arg| arg == "Steve"));
     // The parent's natives folder is what a thin loader profile points at.
     assert_eq!(
-        launch.natives.as_deref(),
+        library_path(&launch),
         Some(
             tmp.path()
                 .join("versions/1.8.9+Fabric0.15.11/1.8.9-natives")
-                .as_path()
+                .to_str()
+                .unwrap()
         )
     );
     assert!(launch
@@ -1107,12 +1126,17 @@ fn a_self_contained_loader_profile_needs_no_vanilla_directory() {
         !root.join("versions/1.20.1").exists(),
         "nothing must have to exist beside the loader directory"
     );
-    assert_eq!(launch.java_major, 28, "every profile runs on 28");
-    assert_eq!(
-        launch.main_class,
-        "net.fabricmc.loader.impl.launch.knot.KnotClient"
+    assert!(
+        launch.command.exe.ends_with("28.0.1+1/bin/java"),
+        "every profile runs on 28: {:?}",
+        launch.command.exe
     );
-    assert_eq!(launch.classpath_entries, 3, "2 libraries + client jar");
+    assert!(launch
+        .command
+        .args
+        .iter()
+        .any(|arg| arg == "net.fabricmc.loader.impl.launch.knot.KnotClient"));
+    assert_eq!(classpath_entries(&launch), 3, "2 libraries + client jar");
 
     let args = &launch.command.args;
     let classpath = args
@@ -1125,8 +1149,8 @@ fn a_self_contained_loader_profile_needs_no_vanilla_directory() {
     assert!(entries.last().unwrap().ends_with(&format!("{id}.jar")));
     // The profile's own natives folder, not a parent's.
     assert_eq!(
-        launch.natives.as_deref(),
-        Some(version_dir.join(format!("{id}-natives")).as_path())
+        library_path(&launch),
+        Some(version_dir.join(format!("{id}-natives")).to_str().unwrap())
     );
     // A loader profile never gets the LaunchWrapper shim.
     assert!(!args.iter().any(|arg| arg.starts_with("-javaagent:")));

@@ -494,10 +494,6 @@ pub(super) fn prepare_inner(
             args,
             cwd: game_dir,
         },
-        java_major,
-        classpath_entries: classpath.len(),
-        natives,
-        main_class,
         lwjgl3,
     })
 }
