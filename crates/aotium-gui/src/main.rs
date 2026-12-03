@@ -898,6 +898,10 @@ impl Launcher {
         // The dialog owns the keyboard while it is open.
         focus::reset(cx);
         const GITHUB: &str = "https://github.com/Aotium/AotiumDesktop";
+        // Where a reader goes next: the issue tracker for what just broke, the
+        // newest CI build for what is not released yet.
+        const ISSUES: &str = "https://github.com/Aotium/AotiumDesktop/issues";
+        const NIGHTLY: &str = "https://nightly.link/Aotium/AotiumDesktop/workflows/ci/main";
         let link = about_link("about-github", GITHUB, GITHUB, colors, cx);
         // The commit hash sends the reader to that very commit, so an About
         // dialog copied into a bug report always identifies the build.
@@ -928,25 +932,32 @@ impl Launcher {
                     .text_color(rgb(colors.text_primary))
                     .child("许可证：GPL-3.0-or-later"),
             )
+            .child(link)
             .child(
                 div()
-                    .v_flex()
-                    .gap(px(space::XXS))
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(space::SM))
                     .child(
                         div()
-                            .text_size(px(font::BODY))
-                            .text_color(rgb(colors.text_secondary))
-                            .child("GitHub："),
+                            .h_flex()
+                            .gap(px(space::SM))
+                            .child(button("报告缺陷", cx, |this: &mut Launcher, cx| {
+                                this.state
+                                    .request_ui(UiRequest::OpenBrowser(ISSUES.to_string()));
+                                this.refresh(cx);
+                            }))
+                            .child(button("最新构建", cx, |this: &mut Launcher, cx| {
+                                this.state
+                                    .request_ui(UiRequest::OpenBrowser(NIGHTLY.to_string()));
+                                this.refresh(cx);
+                            })),
                     )
-                    .child(link),
-            )
-            .child(div().h_flex().justify_end().child(button(
-                "关闭",
-                cx,
-                |this: &mut Launcher, cx| {
-                    this.close_about(cx);
-                },
-            )));
+                    .child(button("关闭", cx, |this: &mut Launcher, cx| {
+                        this.close_about(cx);
+                    })),
+            );
         Some(
             div()
                 .id("about-scrim")
