@@ -1,8 +1,9 @@
-//! Debug menu: attach Arthas to a game this launcher started.
+//! Debug menu: attach Arthas to the selected instance while it runs.
 //!
-//! The launcher only knows the process it spawned. An instance started by
+//! The launcher only knows the processes it spawned. An instance started by
 //! another launcher, or before this window opened, has no pid here; the menu
-//! says so instead of guessing with a process scan.
+//! says so instead of guessing with a process scan, and never substitutes a
+//! different running instance for the one that is selected.
 //!
 //! Everything slow lives in `aotium_core::arthas`: picking a free loopback port,
 //! running the agent through `arthas-core.jar`, and waiting for the WebUI to answer.
@@ -42,15 +43,36 @@ pub(crate) fn arthas_done(event: &aotium_core::arthas::Event) -> bool {
 }
 
 impl Launcher {
-    /// Attach Arthas to the latest game this window started.
+    /// Attach Arthas to the selected instance, and only that instance.
+    ///
+    /// A version started outside this window has no pid to attach to, so the
+    /// attempt fails here instead of falling back to whichever other instance
+    /// happens to be running.
     pub(crate) fn attach_arthas(&mut self, cx: &mut Context<Self>) {
         self.titlebar_menu = None;
         if self.blocked {
             return;
         }
-        let Some(game) = self.running_games.last().cloned() else {
-            self.state
-                .log("没有由这个启动器启动的游戏在运行，无法附加 Arthas");
+        let Some(dir) = self
+            .state
+            .selected_version()
+            .map(|version| version.dir.clone())
+        else {
+            self.state.status = "没有选中的实例，无法附加 Arthas".to_string();
+            self.state.log(self.state.status.clone());
+            self.refresh(cx);
+            return;
+        };
+        let Some(game) = self
+            .running_games
+            .iter()
+            .find(|game| game.dir == dir)
+            .cloned()
+        else {
+            self.state.status = format!("{dir} 没有在运行，无法附加 Arthas");
+            self.state.log(format!(
+                "{dir} 没有在运行（只识别本启动器启动的实例），无法附加 Arthas"
+            ));
             self.refresh(cx);
             return;
         };
