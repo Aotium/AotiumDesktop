@@ -1,8 +1,12 @@
-//! The dependency page: the Java 28 EA JDK, aria2c and TinyRemapper. Each is a
-//! compact card instead of a page-filling list — one pinned build, one button —
-//! because the launcher offers exactly one of each. All three are required
-//! before a version can be installed, and the download page says which one is
-//! missing.
+//! The dependency page: the Java 28 EA JDK, aria2c and TinyRemapper under
+//! 必需品, and Arthas under 可选的. Each is a compact card instead of a
+//! page-filling list — one pinned build, one button — because the launcher
+//! offers exactly one of each. The first three are required before a version
+//! can be installed, and the download page says which one is missing.
+//!
+//! Arthas is drawn but not downloadable yet: the debug menu currently attaches
+//! the local build, and the dependency card is the place its pinned release
+//! will move to.
 
 use crate::widgets::*;
 use crate::*;
@@ -117,6 +121,7 @@ impl Launcher {
         // The button lives with the thing it acts on, not in the page footer:
         // the footer stays for the status line, and the next dependency will
         // bring its own button.
+        card = card.child(div().flex_1());
         card = card.child(
             div()
                 .h_flex()
@@ -242,6 +247,7 @@ impl Launcher {
                     .child(message),
             );
         }
+        aria2_card = aria2_card.child(div().flex_1());
         aria2_card = aria2_card.child(
             div()
                 .h_flex()
@@ -283,7 +289,7 @@ impl Launcher {
         let tr_can_click = tr_can_click && !tr_busy;
 
         let mut tr_card = div().v_flex().gap(px(space::SM)).p(px(space::LG));
-        let mut tr_summary = div()
+        let tr_summary = div()
             .h_flex()
             .items_center()
             .gap(px(space::MD))
@@ -302,14 +308,8 @@ impl Launcher {
                 (tr_installed.is_some() && tr_update)
                     .then(|| chip(colors, "可更新", colors.status_warning)),
             );
-        if let Some(version) = &tr_installed {
-            tr_summary = tr_summary.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(version.clone()),
-            );
-        }
+        // The version already opens the caption line below; repeating it here
+        // made the narrow column overflow the window edge.
         tr_card = tr_card.child(tr_summary);
         tr_card = tr_card.child(
             div()
@@ -352,6 +352,7 @@ impl Launcher {
                     .child(message),
             );
         }
+        tr_card = tr_card.child(div().flex_1());
         tr_card = tr_card.child(
             div()
                 .h_flex()
@@ -371,6 +372,127 @@ impl Launcher {
                 )),
         );
 
+        // Arthas is optional: one pinned archive, no download gating. The card
+        // mirrors the required tools, but its install is only used by the debug
+        // menu, so nothing on the install path waits for it.
+        let ar = &self.state.arthas;
+        let ar_installed = ar.installed.clone();
+        let ar_busy = ar.downloading;
+        let ar_update = ar.update_available();
+        let ar_progress = ar.progress_text();
+        let ar_fraction = if ar.progress.1 > 0 {
+            ar.progress.0 as f32 / ar.progress.1 as f32
+        } else {
+            0.0
+        };
+        let ar_message = ar.message.clone();
+
+        let (ar_label, ar_can_click) = match (ar_installed.is_some(), ar_update) {
+            (false, _) => ("安装", true),
+            (true, true) => ("更新", true),
+            (true, false) => ("更新", false),
+        };
+        let ar_can_click = ar_can_click && !ar_busy;
+        let ar_detail = match &ar_installed {
+            Some(version) => format!(
+                "{version} · JDK 28 · {} · Aotium/Arthas",
+                discover::human_size(aotium_core::arthas::SIZE)
+            ),
+            None => format!(
+                "{} · JDK 28 · {} · Aotium/Arthas",
+                aotium_core::arthas::VERSION,
+                discover::human_size(aotium_core::arthas::SIZE)
+            ),
+        };
+
+        let mut arthas_card = div().v_flex().w_full().gap(px(space::SM)).p(px(space::LG));
+        let arthas_summary = div()
+            .h_flex()
+            .items_center()
+            .gap(px(space::MD))
+            .child(
+                div()
+                    .text_size(px(font::BODY))
+                    .text_color(rgb(colors.text_primary))
+                    .child("Arthas"),
+            )
+            .children(
+                ar_installed
+                    .is_some()
+                    .then(|| chip(colors, "已装", colors.status_success)),
+            )
+            .children(
+                ar_installed
+                    .is_none()
+                    .then(|| chip(colors, "未安装", colors.text_secondary)),
+            )
+            .children(
+                (ar_installed.is_some() && ar_update)
+                    .then(|| chip(colors, "可更新", colors.status_warning)),
+            );
+        arthas_card = arthas_card.child(arthas_summary);
+        arthas_card = arthas_card.child(
+            div()
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(colors.text_secondary))
+                .child("Java 诊断工具，附加到运行中的游戏后在浏览器打开 WebUI，只监听本机 HTTP（不启用 Telnet）。"),
+        );
+        arthas_card = arthas_card.child(
+            div()
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(colors.text_secondary))
+                .child(ar_detail),
+        );
+        if !ar_progress.is_empty() {
+            arthas_card = arthas_card
+                .child(
+                    div()
+                        .text_size(px(font::CAPTION))
+                        .text_color(rgb(colors.text_primary))
+                        .child(ar_progress),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(layout::PROGRESS_HEIGHT))
+                        .rounded(px(radius::SM))
+                        .bg(rgb(colors.raised))
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded(px(radius::SM))
+                                .bg(rgb(colors.fill_primary))
+                                .w(relative(ar_fraction.max(0.001))),
+                        ),
+                );
+        }
+        if let Some(message) = ar_message {
+            arthas_card = arthas_card.child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child(message),
+            );
+        }
+        arthas_card = arthas_card.child(
+            div()
+                .h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(space::MD))
+                .child(div().flex_1())
+                .children(ar_busy.then(|| chip(colors, "下载中", colors.status_warning)))
+                .child(primary_button_when(
+                    ar_label,
+                    ar_can_click,
+                    cx,
+                    |this, cx| {
+                        this.state.start_arthas_install();
+                        this.refresh(cx);
+                    },
+                )),
+        );
+
         let status = self.state.status.clone();
         div()
             .v_flex()
@@ -378,31 +500,31 @@ impl Launcher {
             .min_h(px(0.0))
             .gap(px(space::MD))
             .child(screen_title(colors, "依赖"))
+            .child(section_header(colors, "必需品"))
             .child(
                 div()
                     .h_flex()
                     .w_full()
+                    .items_stretch()
                     .gap(px(space::MD))
+                    .child(div().v_flex().flex_1().min_w(px(0.0)).child(card.h_full()))
                     .child(
                         div()
                             .v_flex()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(panel_fit(colors, "Java", card)),
+                            .child(aria2_card.h_full()),
                     )
                     .child(
                         div()
                             .v_flex()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(panel_fit(colors, "aria2", aria2_card)),
-                    )
-                    .child(div().v_flex().flex_1().min_w(px(0.0)).child(panel_fit(
-                        colors,
-                        "TinyRemapper",
-                        tr_card,
-                    ))),
+                            .child(tr_card.h_full()),
+                    ),
             )
+            .child(section_header(colors, "可选的"))
+            .child(arthas_card)
             .child(div().flex_1())
             .child(footer_bar(colors, &status))
     }

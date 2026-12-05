@@ -58,6 +58,13 @@ fn tiny_remapper_effect(app: &App) -> bool {
         .any(|effect| matches!(effect, Effect::InstallTinyRemapper))
 }
 
+fn arthas_effect(app: &App) -> Option<String> {
+    app.effects().iter().rev().find_map(|effect| match effect {
+        Effect::InstallArthas { proxy } => Some(proxy.clone()),
+        _ => None,
+    })
+}
+
 fn aria2_effect(app: &App) -> Option<(crate::aria2::Build, String)> {
     app.effects().iter().rev().find_map(|effect| match effect {
         Effect::InstallAria2 { build, proxy } => Some((*build, proxy.clone())),

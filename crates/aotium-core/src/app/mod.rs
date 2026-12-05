@@ -77,6 +77,8 @@ pub enum Effect {
     },
     /// Download the pinned TinyRemapper jar from Fabric's Maven.
     InstallTinyRemapper,
+    /// Download and unpack the pinned Arthas release, through this proxy.
+    InstallArthas { proxy: String },
     /// Reclaim shared libraries/assets no remaining version references.
     Sweep(Vec<String>),
     /// Delete language objects no installed instance selects.
@@ -231,6 +233,8 @@ pub enum TaskKind {
     Aria2Install,
     /// The TinyRemapper jar download.
     TinyRemapperInstall,
+    /// The optional Arthas archive download.
+    ArthasInstall,
     /// Reclaiming unreferenced files after an uninstall.
     Sweep,
     /// The settings page's language sweep or cache clear.
@@ -245,6 +249,8 @@ pub enum TaskKind {
     LaunchCommand,
     /// The audio worker, which never reports a terminal event.
     Music,
+    /// Attaching Arthas to a running game.
+    Arthas,
     /// Walking one version directory to report its size.
     Measure,
     /// Modrinth search request.
@@ -278,6 +284,7 @@ impl TaskKind {
             TaskKind::JavaInstall => "依赖下载",
             TaskKind::Aria2Install => "aria2 下载",
             TaskKind::TinyRemapperInstall => "TinyRemapper 下载",
+            TaskKind::ArthasInstall => "Arthas 下载",
             TaskKind::Sweep => "清理",
             TaskKind::Disk => "磁盘清理",
             TaskKind::Aot => "AOT 训练",
@@ -285,6 +292,7 @@ impl TaskKind {
             TaskKind::Clipboard => "剪贴板",
             TaskKind::LaunchCommand => "启动命令",
             TaskKind::Music => "音频",
+            TaskKind::Arthas => "Arthas",
             TaskKind::Measure => "目录大小",
             TaskKind::ModSearch => "Modrinth 搜索",
             TaskKind::ModVersions => "Mod 版本",
@@ -372,6 +380,7 @@ impl Account {
 
 mod account_manager;
 mod aria2;
+mod arthas;
 mod disk;
 mod download;
 mod java;
@@ -383,6 +392,7 @@ mod tinyremapper;
 
 pub use self::account_manager::AccountsUi;
 pub use self::aria2::Aria2Ui;
+pub use self::arthas::ArthasUi;
 pub use self::disk::DiskUi;
 pub use self::download::{
     Blocked, BlockedOn, DownloadStage, DownloadUi, InstallSummary, RepairSummary, VersionFilter,
@@ -447,6 +457,8 @@ pub struct App {
     pub aria2: Aria2Ui,
     /// The TinyRemapper card on the dependency page.
     pub tiny_remapper: TinyRemapperUi,
+    /// The optional Arthas card on the dependency page.
+    pub arthas: ArthasUi,
     /// The music page's state.
     pub music: MusicUi,
     /// The Modrinth page's state.
@@ -509,6 +521,7 @@ impl App {
             java: JavaUi::default(),
             aria2: Aria2Ui::default(),
             tiny_remapper: TinyRemapperUi::default(),
+            arthas: ArthasUi::default(),
             music: MusicUi::default(),
             mods: ModsUi::default(),
             modpacks: ModpacksUi::default(),
@@ -1037,6 +1050,11 @@ impl App {
                 self.tiny_remapper.downloading = false;
                 self.status = format!("{label}：后台任务意外结束");
             }
+            TaskKind::ArthasInstall => {
+                // Arthas is optional, but its card still owns the button.
+                self.arthas.downloading = false;
+                self.status = format!("{label}：后台任务意外结束");
+            }
             TaskKind::Disk => {
                 self.disk.busy = false;
                 self.status = "磁盘清理：后台任务意外结束".to_string();
@@ -1086,7 +1104,8 @@ impl App {
             | TaskKind::LaunchCommand
             | TaskKind::Music
             | TaskKind::Measure
-            | TaskKind::ModRemove => {}
+            | TaskKind::ModRemove
+            | TaskKind::Arthas => {}
         }
     }
 

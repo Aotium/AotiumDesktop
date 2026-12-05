@@ -9,6 +9,7 @@ pub mod aot;
 pub mod app;
 pub mod app_ids;
 pub mod aria2;
+pub mod arthas;
 pub mod audio;
 pub mod cleanup;
 pub mod discover;

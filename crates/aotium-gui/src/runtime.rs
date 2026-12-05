@@ -231,6 +231,15 @@ impl Launcher {
                         tiny_remapper_done,
                     );
                 }
+                Effect::InstallArthas { proxy } => {
+                    let rx = arthas::spawn_install(self.state.dependencies.clone(), proxy);
+                    self.tasks.watch(
+                        TaskKind::ArthasInstall,
+                        rx,
+                        deliver_arthas_install,
+                        arthas_install_done,
+                    );
+                }
                 Effect::InstallAria2 { build, proxy } => {
                     let rx = aria2::spawn_install(self.state.dependencies.clone(), build, proxy);
                     self.tasks
@@ -612,6 +621,13 @@ fn tiny_remapper_done(event: &tinyremapper::Event) -> bool {
     )
 }
 
+fn arthas_install_done(event: &arthas::InstallEvent) -> bool {
+    matches!(
+        event,
+        arthas::InstallEvent::Installed { .. } | arthas::InstallEvent::Failed(_)
+    )
+}
+
 fn aria2_done(event: &aria2::Event) -> bool {
     matches!(
         event,
@@ -776,6 +792,10 @@ fn deliver_tiny_remapper(launcher: &mut Launcher, event: tinyremapper::Event) {
     launcher.state.handle_tiny_remapper_event(event);
 }
 
+fn deliver_arthas_install(launcher: &mut Launcher, event: arthas::InstallEvent) {
+    launcher.state.handle_arthas_install_event(event);
+}
+
 fn deliver_aria2(launcher: &mut Launcher, event: aria2::Event) {
     launcher.state.handle_aria2_event(event);
 }
@@ -839,6 +859,21 @@ fn deliver_pack_export(launcher: &mut Launcher, event: aotium_core::modpack::Exp
 }
 
 fn deliver_game(launcher: &mut Launcher, event: launch::GameEvent) {
+    match &event {
+        launch::GameEvent::Started { dir, pid } => {
+            // A pid is unique while it lives; replacing keeps a retried launch
+            // from leaving a stale entry behind.
+            launcher.running_games.retain(|game| game.pid != *pid);
+            launcher.running_games.push(debug::GameRun {
+                dir: dir.clone(),
+                pid: *pid,
+            });
+        }
+        launch::GameEvent::Exited { pid, .. } => {
+            launcher.running_games.retain(|game| game.pid != *pid);
+        }
+        launch::GameEvent::Note(_) | launch::GameEvent::Failed { .. } => {}
+    }
     launcher.state.handle_game_event(event);
 }
 

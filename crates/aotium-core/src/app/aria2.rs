@@ -71,6 +71,7 @@ impl App {
         self.dependencies = dependencies;
         self.refresh_aria2();
         self.refresh_tiny_remapper();
+        self.refresh_arthas();
     }
 
     /// Whether the download engine is on disk.

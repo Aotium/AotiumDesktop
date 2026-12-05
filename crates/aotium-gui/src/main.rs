@@ -35,14 +35,15 @@ use aotium_core::launch;
 use aotium_core::login::{self, LoginEvent};
 use aotium_core::version::VersionKind;
 use aotium_core::{
-    accounts, aot, aria2, audio, cleanup, discover, instance, java, logfile, modrinth, music,
-    paths::Paths, repair, session, tinyremapper, version_tree::RowKind,
+    accounts, aot, aria2, arthas, audio, cleanup, discover, instance, java, logfile, modrinth,
+    music, paths::Paths, repair, session, tinyremapper, version_tree::RowKind,
 };
 
 use crate::design_tokens::{color, font, layout, radius, space, stroke, weight};
 
 #[rustfmt::skip]
 mod design_tokens;
+mod debug;
 mod focus;
 mod fonts;
 mod icons;
@@ -169,6 +170,13 @@ struct Launcher {
     cache_dir: std::path::PathBuf,
     /// `data/`, the folder 文件 → 打开数据目录 shows.
     data_root: std::path::PathBuf,
+    /// `data/依赖/java`, the managed JDK used to attach Arthas.
+    runtimes: std::path::PathBuf,
+    /// `data/依赖`, where the Arthas release is installed.
+    dependencies: std::path::PathBuf,
+    /// Games this window started, in start order; the debug menu attaches
+    /// to the newest one that is still running.
+    running_games: Vec<debug::GameRun>,
     /// The open title bar menu, if one is down.
     titlebar_menu: Option<TitlebarMenu>,
     /// The Help → About dialog is on screen.
@@ -283,6 +291,8 @@ impl Launcher {
         let settings_saved = state.settings.clone();
         let focus_screen = state.screen;
         let data_root = data.root().to_path_buf();
+        let runtimes = data.runtimes();
+        let dependencies = data.dependencies();
         Self {
             state,
             client,
@@ -337,6 +347,9 @@ impl Launcher {
             settings_path,
             cache_dir,
             data_root,
+            runtimes,
+            dependencies,
+            running_games: Vec::new(),
             titlebar_menu: None,
             about_open: false,
             settings_saved,
@@ -351,6 +364,7 @@ enum TitlebarMenu {
     File,
     Account,
     Run,
+    Debug,
     Help,
 }
 
@@ -614,6 +628,13 @@ fn titlebar_menu_popup(
                     this.export_script(cx);
                 },
             )),
+        TitlebarMenu::Debug => popup.child(titlebar_menu_row(
+            "titlebar-menu-arthas",
+            "附加 Arthas(A)…",
+            colors,
+            cx,
+            |this, cx| this.attach_arthas(cx),
+        )),
         TitlebarMenu::Help => popup.child(titlebar_menu_row(
             "titlebar-menu-about",
             "关于 Aotium Desktop(A)…",
@@ -706,12 +727,17 @@ impl Launcher {
                 self.open_about(cx);
                 return true;
             }
+            (Some(TitlebarMenu::Debug), 'A') => {
+                self.attach_arthas(cx);
+                return true;
+            }
             _ => {}
         }
         let menu = match letter {
             'F' => TitlebarMenu::File,
             'A' => TitlebarMenu::Account,
             'R' => TitlebarMenu::Run,
+            'D' => TitlebarMenu::Debug,
             'H' => TitlebarMenu::Help,
             _ => return false,
         };
@@ -1128,6 +1154,13 @@ impl Render for Launcher {
                                 "titlebar-menu-run",
                                 "运行(R)",
                                 TitlebarMenu::Run,
+                                colors,
+                                cx,
+                            ))
+                            .child(self.titlebar_menu_entry(
+                                "titlebar-menu-debug",
+                                "调试(D)",
+                                TitlebarMenu::Debug,
                                 colors,
                                 cx,
                             ))

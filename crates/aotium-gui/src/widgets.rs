@@ -195,7 +195,7 @@ pub(crate) fn log_pane(
 ///
 /// Sections replace the old bordered cards. They keep the same semantic
 /// grouping without painting a container, so the page reads as one surface.
-fn section_header(colors: &'static color::Palette, title: &str) -> Div {
+pub(crate) fn section_header(colors: &'static color::Palette, title: &str) -> Div {
     section_header_icon(colors, None, title)
 }
 

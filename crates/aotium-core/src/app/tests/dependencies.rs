@@ -1,5 +1,5 @@
-//! The aria2 and TinyRemapper cards on the 依赖 page: probing, downloading,
-//! reporting.
+//! The aria2, TinyRemapper and Arthas cards on the 依赖 page: probing,
+//! downloading, reporting.
 
 use super::*;
 
@@ -223,4 +223,97 @@ fn a_dead_tiny_remapper_worker_does_not_leave_the_card_disabled() {
     app.start_tiny_remapper_install();
     app.handle_task_gone(TaskKind::TinyRemapperInstall);
     assert!(!app.tiny_remapper.downloading);
+}
+
+#[test]
+fn the_arthas_card_starts_with_nothing_installed() {
+    let mut app = app();
+    app.open_java();
+    assert!(app.arthas.installed.is_none());
+    assert!(app.arthas.path.is_none());
+    assert!(!app.arthas.downloading);
+    assert!(!app.arthas.update_available());
+    assert_eq!(arthas_effect(&app), None);
+}
+
+#[test]
+fn arthas_downloads_the_pinned_release_through_the_configured_proxy() {
+    let mut app = app();
+    app.open_java();
+    app.settings.github_proxy = "gh-proxy.com".to_string();
+
+    app.start_arthas_install();
+    assert_eq!(arthas_effect(&app).as_deref(), Some("gh-proxy.com"));
+    assert!(app.arthas.downloading);
+    assert!(app.status.contains("Arthas"), "{}", app.status);
+
+    // A second press while it runs must not queue a second download.
+    app.start_arthas_install();
+    let queued = app
+        .effects()
+        .iter()
+        .filter(|effect| matches!(effect, Effect::InstallArthas { .. }))
+        .count();
+    assert_eq!(queued, 1);
+}
+
+#[test]
+fn arthas_progress_then_installed_records_the_revision() {
+    let mut app = app();
+    app.open_java();
+    app.start_arthas_install();
+
+    app.handle_arthas_install_event(crate::arthas::InstallEvent::Progress {
+        done: 2 * 1024 * 1024,
+        total: 17 * 1024 * 1024,
+        speed: 1024.0 * 1024.0,
+    });
+    assert!(app.arthas.progress_text().contains("MiB/s"));
+    assert!(app.status.contains("Arthas"), "{}", app.status);
+
+    app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
+        version: crate::arthas::REVISION.to_string(),
+        path: std::path::PathBuf::from("/data/依赖/arthas"),
+    });
+    assert!(!app.arthas.downloading);
+    assert_eq!(
+        app.arthas.installed.as_deref(),
+        Some(crate::arthas::REVISION)
+    );
+    assert!(!app.arthas.update_available());
+    assert!(app.status.contains("已安装"), "{}", app.status);
+}
+
+#[test]
+fn the_arthas_update_lights_up_for_an_older_revision() {
+    let mut app = app();
+    app.open_java();
+    app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
+        version: "4.3.6-aotium.0".to_string(),
+        path: std::path::PathBuf::from("/data/依赖/arthas"),
+    });
+    assert!(app.arthas.update_available());
+}
+
+#[test]
+fn a_failed_arthas_download_re_enables_the_button_and_says_why() {
+    let mut app = app();
+    app.open_java();
+    app.start_arthas_install();
+    app.handle_arthas_install_event(crate::arthas::InstallEvent::Failed(
+        "哈希不匹配".to_string(),
+    ));
+    assert!(!app.arthas.downloading, "the card must offer a retry");
+    assert_eq!(app.arthas.message.as_deref(), Some("哈希不匹配"));
+    assert_eq!(app.status, "Arthas 下载失败");
+    assert!(app.log.iter().any(|line| line.contains("哈希不匹配")));
+}
+
+#[test]
+fn a_dead_arthas_worker_does_not_leave_the_card_disabled() {
+    let mut app = app();
+    app.open_java();
+    app.start_arthas_install();
+    app.handle_task_gone(TaskKind::ArthasInstall);
+    assert!(!app.arthas.downloading);
 }
