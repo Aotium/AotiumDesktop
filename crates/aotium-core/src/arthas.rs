@@ -633,7 +633,9 @@ mod tests {
         assert!(URL.ends_with("/arthas.zip"), "{URL}");
         assert_eq!(SHA256.len(), 64);
         assert!(SHA256.chars().all(|c| c.is_ascii_hexdigit()));
-        assert!(SIZE > 0);
+        // A compile-time check: this is a constant, and clippy rejects a
+        // runtime assertion whose answer can never change.
+        const { assert!(SIZE > 0) };
     }
 
     #[test]
