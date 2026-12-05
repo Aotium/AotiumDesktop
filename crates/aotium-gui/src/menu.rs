@@ -28,6 +28,23 @@ fn item(
     )
 }
 
+/// Like [`item`], for an action that needs the window (creating a text field,
+/// for instance).
+fn window_item(
+    label: &'static str,
+    weak: WeakEntity<Launcher>,
+    action: impl Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| div().text_size(px(font::BODY)).child(label)).on_click(
+        move |_, window, app| {
+            let _ = weak.update(app, |this, cx| {
+                action(this, window, cx);
+                this.refresh(cx);
+            });
+        },
+    )
+}
+
 /// Point the selection at `dir`, or say why it cannot be acted on.
 ///
 /// A menu belongs to the row it was opened on, not to whatever was selected
@@ -81,6 +98,18 @@ pub(crate) fn open_folder_menu_item(weak: WeakEntity<Launcher>, dir: String) -> 
             return;
         }
         this.state.request_open_folder();
+    })
+}
+
+/// Turn the row's name into a text field, Windows-style.
+///
+/// The editor is inline: the list keeps its layout and the row's label is
+/// replaced by an input, so nothing covers the instance underneath.
+pub(crate) fn rename_menu_item(weak: WeakEntity<Launcher>, dir: String) -> PopupMenuItem {
+    window_item("重命名", weak, move |this, window, cx| {
+        if select_row(this, &dir, "重命名") {
+            this.begin_rename(dir.clone(), window, cx);
+        }
     })
 }
 

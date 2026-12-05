@@ -4,8 +4,9 @@
 //! JSON, so a profile written by a loader installer (which may carry
 //! `inheritsFrom` instead of a client JAR) still lists correctly.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use crate::error::{Error, Result};
 use crate::version::VersionKind;
 
 /// One installed version directory.
@@ -141,6 +142,222 @@ pub fn scan(root: &Path) -> Vec<LocalVersion> {
     });
 
     found
+}
+
+/// Rename one installed version, folder first.
+///
+/// The directory name is the identity every path is built from, so a rename is
+/// a directory rename plus the files that carry the same name: the profile JSON,
+/// the client jar, the legacy agent and the AOT artifacts. Subdirectories are
+/// game data (`mods`, `logs`, `saves`) and move with the directory untouched.
+///
+/// A loader profile's `inheritsFrom` names its parent's profile id, so when the
+/// renamed profile's own `id` matches the folder, both that id and every child
+/// pointing at it are rewritten to the new name. Otherwise the JSON is left
+/// alone: a hand-written profile may deliberately disagree with its folder.
+pub fn rename_version(root: &Path, from: &str, to: &str) -> Result<()> {
+    let to = to.trim();
+    if !crate::fsutil::is_plain_component(from) || !crate::fsutil::is_plain_component(to) {
+        return Err(Error::invalid(format!("不是合法的版本目录名：{to}")));
+    }
+    if from == to {
+        return Ok(());
+    }
+
+    let versions_dir = root.join("versions");
+    let old_dir = versions_dir.join(from);
+    let new_dir = versions_dir.join(to);
+    if !old_dir.is_dir() {
+        return Err(Error::missing(format!("versions/{from} 不存在")));
+    }
+    if new_dir.exists() {
+        return Err(Error::busy(format!("versions/{to} 已存在")));
+    }
+
+    std::fs::rename(&old_dir, &new_dir).map_err(|error| {
+        Error::io(
+            format!(
+                "无法把 {} 重命名为 {}",
+                old_dir.display(),
+                new_dir.display()
+            ),
+            error,
+        )
+    })?;
+
+    // Rename `<from>.<ext>` files. Roll the whole move back if one of them
+    // cannot be renamed: a half-renamed profile is worse than a failed rename.
+    let prefix = format!("{from}.");
+    let mut renamed: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let entries = match std::fs::read_dir(&new_dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            let _ = std::fs::rename(&new_dir, &old_dir);
+            return Err(Error::io(format!("无法读取 {}", new_dir.display()), error));
+        }
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        if rest.is_empty()
+            || !entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false)
+        {
+            continue;
+        }
+        let source = entry.path();
+        let target = new_dir.join(format!("{to}.{rest}"));
+        if target.exists() {
+            rollback_renames(&renamed, &new_dir, &old_dir);
+            return Err(Error::busy(format!("{} 已存在", target.display())));
+        }
+        if let Err(error) = std::fs::rename(&source, &target) {
+            rollback_renames(&renamed, &new_dir, &old_dir);
+            return Err(Error::io(
+                format!("无法把 {} 重命名为 {}", source.display(), target.display()),
+                error,
+            ));
+        }
+        renamed.push((source, target));
+    }
+
+    // The profile's own id is what children inherit from. Only follow it when
+    // the profile agreed with its folder; a hand-written id stays as written.
+    let follows_folder = rewrite_profile(&new_dir, from, to)?;
+    rewrite_aot_metadata(&new_dir, from, to)?;
+    if follows_folder {
+        rewrite_dependents(&versions_dir, &new_dir, from, to)?;
+    }
+    Ok(())
+}
+
+/// Undo the file renames made so far, then put the directory back.
+fn rollback_renames(renamed: &[(PathBuf, PathBuf)], new_dir: &Path, old_dir: &Path) {
+    for (source, target) in renamed.iter().rev() {
+        let _ = std::fs::rename(target, source);
+    }
+    let _ = std::fs::rename(new_dir, old_dir);
+}
+
+/// Rewrite the profile's `id`/`jar` fields when they named the old folder.
+///
+/// Returns whether the profile's `id` was the folder name, i.e. whether other
+/// profiles that inherit from it need updating too.
+fn rewrite_profile(dir: &Path, from: &str, to: &str) -> Result<bool> {
+    let path = dir.join(format!("{to}.json"));
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(false);
+    };
+    let mut profile: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| Error::invalid(format!("版本文件无法解析：{error}")))?;
+    let Some(object) = profile.as_object_mut() else {
+        return Ok(false);
+    };
+
+    let follows_folder = object.get("id").and_then(|id| id.as_str()) == Some(from);
+    let mut changed = false;
+    if follows_folder {
+        object.insert("id".to_string(), serde_json::Value::String(to.to_string()));
+        changed = true;
+    }
+    if object.get("jar").and_then(|jar| jar.as_str()) == Some(from) {
+        object.insert("jar".to_string(), serde_json::Value::String(to.to_string()));
+        changed = true;
+    }
+    if changed {
+        let body = serde_json::to_vec_pretty(&profile)
+            .map_err(|error| Error::internal(format!("无法写入版本文件：{error}")))?;
+        crate::fsutil::write_atomic(&path, &body, false)
+            .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))?;
+    }
+    Ok(follows_folder)
+}
+
+/// Rename the jar/agent file names recorded in the AOT metadata, if any.
+fn rewrite_aot_metadata(dir: &Path, from: &str, to: &str) -> Result<()> {
+    let path = dir.join(format!("{to}.aot.json"));
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let mut meta: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| Error::invalid(format!("AOT 元数据无法解析：{error}")))?;
+    let prefix = format!("{from}.");
+    let mut changed = false;
+    if let Some(object) = meta.as_object_mut() {
+        for key in ["unsigned_jar", "agent"] {
+            let Some(name) = object.get(key).and_then(|value| value.as_str()) else {
+                continue;
+            };
+            let Some(rest) = name.strip_prefix(&prefix) else {
+                continue;
+            };
+            object.insert(
+                key.to_string(),
+                serde_json::Value::String(format!("{to}.{rest}")),
+            );
+            changed = true;
+        }
+    }
+    if changed {
+        let body = serde_json::to_vec_pretty(&meta)
+            .map_err(|error| Error::internal(format!("无法写入 AOT 元数据：{error}")))?;
+        crate::fsutil::write_atomic(&path, &body, false)
+            .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))?;
+    }
+    Ok(())
+}
+
+/// Point every profile that inherited from the renamed one at its new id.
+fn rewrite_dependents(versions_dir: &Path, renamed_dir: &Path, from: &str, to: &str) -> Result<()> {
+    let Ok(entries) = std::fs::read_dir(versions_dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        // The renamed profile is already updated, and unlike the others its own
+        // name no longer equals its old id.
+        if path == renamed_dir {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let Some(dir) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let profile_path = path.join(format!("{dir}.json"));
+        let Ok(text) = std::fs::read_to_string(&profile_path) else {
+            continue;
+        };
+        let Ok(mut profile) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let Some(object) = profile.as_object_mut() else {
+            continue;
+        };
+        if object.get("inheritsFrom").and_then(|id| id.as_str()) != Some(from) {
+            continue;
+        }
+        object.insert(
+            "inheritsFrom".to_string(),
+            serde_json::Value::String(to.to_string()),
+        );
+        let body = serde_json::to_vec_pretty(&profile)
+            .map_err(|error| Error::internal(format!("无法写入版本文件：{error}")))?;
+        crate::fsutil::write_atomic(&profile_path, &body, false)
+            .map_err(|error| Error::io(format!("无法写入 {}", profile_path.display()), error))?;
+    }
+    Ok(())
 }
 
 /// Read `<dir>/<id>.json` into a [`LocalVersion`], or `None` if it is unreadable.

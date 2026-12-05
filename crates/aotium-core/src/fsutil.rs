@@ -88,6 +88,20 @@ pub fn sha1_file(path: &Path) -> std::io::Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
+/// Whether `id` is one ordinary path component.
+///
+/// Version ids are directory names read off disk, but [`LocalVersion`] is a
+/// public struct, so a hand-made `..`, `/`, or absolute path must not turn a
+/// version delete or rename into an arbitrary filesystem operation.
+pub(crate) fn is_plain_component(id: &str) -> bool {
+    if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\', '\0']) {
+        return false;
+    }
+    let mut components = Path::new(id).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+}
+
 /// Add the executable bits to `path`, keeping whatever else it already has.
 pub fn mark_executable(path: &Path) {
     #[cfg(unix)]

@@ -36,6 +36,22 @@ impl Launcher {
         let Some(code) = gui_key(&event.keystroke) else {
             return;
         };
+        // The inline rename field owns Enter and Escape while it is open. Done
+        // before focus navigation so Enter confirms the name instead of
+        // activating the highlighted row behind the editor.
+        if self.rename_dir.is_some() {
+            match code {
+                Key::Enter => {
+                    self.commit_rename(cx);
+                    return;
+                }
+                Key::Escape => {
+                    self.cancel_rename(cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
         match code {
             Key::Tab | Key::BackTab => {
                 window.focus(&self.focus_handle, cx);

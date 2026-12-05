@@ -858,6 +858,63 @@ impl App {
         }
     }
 
+    /// Rename an installed version by renaming its directory.
+    ///
+    /// Returns whether the list now shows the new name. A rejected name keeps
+    /// the editor open so it can be corrected; the reason is in `status`.
+    pub fn rename_version(&mut self, dir: &str, new_name: &str) -> bool {
+        let new_name = new_name.trim();
+        if new_name.is_empty() {
+            self.status = "版本名不能为空".to_string();
+            return false;
+        }
+        if !self.all_versions.iter().any(|version| version.dir == dir) {
+            self.status = format!("版本 {dir} 已不在列表中，无法重命名");
+            self.log(self.status.clone());
+            return false;
+        }
+        if new_name == dir {
+            return true;
+        }
+        // The training JVM has the instance directory open and is writing its
+        // AOT cache there; moving it would break the run and the cache.
+        if self.aot.training.as_deref() == Some(dir) {
+            self.status = format!("{dir} 正在做 AOT 训练，无法重命名");
+            self.log(self.status.clone());
+            return false;
+        }
+        let mut warning = None;
+        if let Err(error) = discover::rename_version(&self.root, dir, new_name) {
+            // The directory move is the rename; the metadata rewrites happen
+            // after it. If the old folder is gone and the new one is there,
+            // report the move and say what could not be updated instead of
+            // pretending nothing changed. A rejected move leaves both names.
+            let versions = self.root.join("versions");
+            if versions.join(dir).is_dir() || !versions.join(new_name).is_dir() {
+                self.status = format!("重命名 {dir} 失败：{error}");
+                self.log(self.status.clone());
+                return false;
+            }
+            warning = Some(error);
+        }
+
+        self.uninstall_confirm = None;
+        self.size_cache = None;
+        self.all_versions = discover::scan(&self.root);
+        self.clamp_selection();
+        self.selected = self
+            .all_versions
+            .iter()
+            .position(|version| version.dir == new_name)
+            .unwrap_or(0);
+        self.status = match warning {
+            Some(error) => format!("已把 {dir} 重命名为 {new_name}，但元数据未完全更新：{error}"),
+            None => format!("已把 {dir} 重命名为 {new_name}"),
+        };
+        self.log(self.status.clone());
+        true
+    }
+
     /// Show the selected version's folder in the system file manager.
     ///
     /// Only `versions/<dir>` is opened: libraries, assets and the JVM are
@@ -927,7 +984,7 @@ impl App {
         let mut failure: Option<(String, std::io::Error)> = None;
 
         for target in std::iter::once(id.to_string()).chain(dependents.iter().cloned()) {
-            if !is_plain_component(&target) {
+            if !crate::fsutil::is_plain_component(&target) {
                 failure = Some((
                     target,
                     std::io::Error::new(std::io::ErrorKind::InvalidInput, "不是合法的版本目录名"),
@@ -1537,20 +1594,6 @@ impl App {
             }
         }
     }
-}
-
-/// Whether `id` is one ordinary path component.
-///
-/// Version ids are directory names read off disk, but [`LocalVersion`] is a
-/// public struct, so a hand-made `..`, `/`, or absolute path must not turn a
-/// version delete into an arbitrary `remove_dir_all`.
-fn is_plain_component(id: &str) -> bool {
-    if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\', '\0']) {
-        return false;
-    }
-    let mut components = Path::new(id).components();
-    matches!(components.next(), Some(std::path::Component::Normal(_)))
-        && components.next().is_none()
 }
 
 #[cfg(test)]

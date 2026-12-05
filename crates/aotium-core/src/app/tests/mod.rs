@@ -193,6 +193,7 @@ mod mods;
 mod music;
 mod page_state;
 mod picker;
+mod rename;
 mod repair;
 mod session_refresh;
 mod uninstall;

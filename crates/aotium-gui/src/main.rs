@@ -137,6 +137,17 @@ struct Launcher {
     app_id_sub: Option<Subscription>,
     offline_input: Option<Entity<InputState>>,
     offline_sub: Option<Subscription>,
+    /// The inline instance-name editor. Created on first rename, like the other
+    /// fields, and reused for every row; `rename_dir` says which row owns it.
+    rename_input: Option<Entity<InputState>>,
+    rename_sub: Option<Subscription>,
+    /// The version directory being renamed in place, if any.
+    rename_dir: Option<String>,
+    /// Focus requests for the rename editor: while it opens, the field takes
+    /// the keyboard; after it closes, the window root gets it back so Tab and
+    /// Enter navigation keep working.
+    rename_focus_input: bool,
+    rename_focus_back: bool,
     /// The GitHub proxy field on the settings page. Kept separate from
     /// `state.settings` so typing only reaches 配置.toml after "保存".
     github_proxy_input: Option<Entity<InputState>>,
@@ -332,6 +343,11 @@ impl Launcher {
             app_id_sub: None,
             offline_input: None,
             offline_sub: None,
+            rename_input: None,
+            rename_sub: None,
+            rename_dir: None,
+            rename_focus_input: false,
+            rename_focus_back: false,
             github_proxy_input: None,
             accent_input: None,
             accent_note: None,
@@ -1035,6 +1051,28 @@ impl Render for Launcher {
         self.focus_screen = self.state.screen;
         if !self.focus_scheduled {
             self.focus_scheduled = true;
+            cx.on_next_frame(window, |this, window, cx| {
+                window.focus(&this.focus_handle, cx);
+            });
+        }
+        // The editor lives on the main page; navigating away while it is open
+        // drops it instead of leaving Enter wired to a hidden row.
+        if self.state.screen != Screen::Main && self.rename_dir.take().is_some() {
+            self.rename_focus_back = true;
+        }
+        // The inline rename editor gets the keyboard once it has been rendered,
+        // and hands it back to the root when it closes.
+        if std::mem::take(&mut self.rename_focus_input) {
+            if let Some(input) = self.rename_input.clone() {
+                cx.on_next_frame(window, move |this, window, cx| {
+                    if this.rename_dir.is_some() {
+                        let focus = input.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    }
+                });
+            }
+        }
+        if std::mem::take(&mut self.rename_focus_back) {
             cx.on_next_frame(window, |this, window, cx| {
                 window.focus(&this.focus_handle, cx);
             });

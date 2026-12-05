@@ -66,6 +66,83 @@ impl Launcher {
         }
     }
 
+    // ---- inline rename ----
+
+    /// The inline name editor, created once and reused for every row.
+    ///
+    /// The text is pushed into it by [`Launcher::begin_rename`] rather than
+    /// bound to the state machine: until Enter (or a click elsewhere) the name
+    /// lives only in the field, so a cancelled rename changes nothing.
+    fn ensure_rename_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(input) = &self.rename_input {
+            return input.clone();
+        }
+        let input = cx.new(|cx| InputState::new(window, cx));
+        self.rename_sub = Some(cx.subscribe(
+            &input,
+            |this: &mut Launcher, _input, event: &InputEvent, cx| {
+                // Enter is handled by the root key listener, before the focus
+                // queue can see the same key and launch the highlighted row.
+                // Clicking another row or leaving the window commits, like the
+                // desktop's own inline rename.
+                if matches!(event, InputEvent::Blur) && this.rename_dir.is_some() {
+                    this.commit_rename(cx);
+                }
+            },
+        ));
+        self.rename_input = Some(input.clone());
+        input
+    }
+
+    /// Replace `dir`'s label with a text field holding its current name.
+    pub(crate) fn begin_rename(
+        &mut self,
+        dir: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.ensure_rename_input(window, cx);
+        input.update(cx, |state, cx| {
+            state.set_value(dir.clone(), window, cx);
+            // The whole name is selected, so typing replaces it and the old
+            // string stays one Escape away.
+            state.select_all(window, cx);
+        });
+        self.rename_dir = Some(dir);
+        self.rename_focus_input = true;
+    }
+
+    /// Apply the field's text, or keep editing when the name is rejected.
+    pub(crate) fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.rename_dir.clone() else {
+            return;
+        };
+        let name = self
+            .rename_input
+            .as_ref()
+            .map(|input| input.read(cx).value().to_string())
+            .unwrap_or_default();
+        if self.state.rename_version(&dir, &name) {
+            self.rename_dir = None;
+            self.rename_focus_back = true;
+        } else {
+            self.rename_focus_input = true;
+        }
+        self.refresh(cx);
+    }
+
+    /// Drop the editor and leave the folder alone.
+    pub(crate) fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+        if self.rename_dir.take().is_some() {
+            self.rename_focus_back = true;
+            self.refresh(cx);
+        }
+    }
+
     // ---- main screen ----
 
     fn header(&self, colors: &'static color::Palette) -> impl IntoElement {
@@ -147,6 +224,7 @@ impl Launcher {
                 let selected = index == self.state.selected;
                 let broken = !version.has_jar && version.inherits.is_none();
                 let dir = version.dir.clone();
+                let editing = self.rename_dir.as_deref() == Some(dir.as_str());
                 let focused = focus::register_scrolled_row(
                     cx,
                     move |this, cx| {
@@ -158,29 +236,76 @@ impl Launcher {
                     // The absolute right-click backdrop is the first child.
                     1 + index - start,
                 );
-                list = list.child(
-                    div()
-                        .id(format!("version-{index}"))
-                        .h_flex()
-                        .items_center()
-                        .gap(px(space::MD))
-                        .px(px(space::MD))
-                        .py(px(space::SM))
-                        .border_b(px(stroke::THIN))
-                        .border_color(rgb(if focused {
-                            colors.border_focus
-                        } else {
-                            colors.border_default
-                        }))
-                        .bg(if selected {
-                            rgb(colors.selected)
-                        } else if focused {
-                            rgb(colors.hover)
-                        } else {
-                            rgb(colors.canvas)
-                        })
-                        .min_h(px(layout::ROW_HEIGHT))
-                        .cursor_pointer()
+
+                let mut row = div()
+                    .id(format!("version-{index}"))
+                    .h_flex()
+                    .items_center()
+                    .gap(px(space::MD))
+                    .px(px(space::MD))
+                    .py(px(space::SM))
+                    .border_b(px(stroke::THIN))
+                    .border_color(rgb(if focused {
+                        colors.border_focus
+                    } else {
+                        colors.border_default
+                    }))
+                    .bg(if selected {
+                        rgb(colors.selected)
+                    } else if focused {
+                        rgb(colors.hover)
+                    } else {
+                        rgb(colors.canvas)
+                    })
+                    .min_h(px(layout::ROW_HEIGHT))
+                    .child(
+                        div()
+                            .w(px(layout::STATUS_DOT))
+                            .h(px(layout::STATUS_DOT))
+                            .rounded(px(radius::PILL))
+                            .bg(rgb(if broken {
+                                colors.fill_danger
+                            } else {
+                                Self::kind_color(colors, version.kind)
+                            })),
+                    );
+
+                if editing {
+                    if let Some(input) = self.rename_input.clone() {
+                        row = row.child(
+                            div().flex_1().min_w(px(0.0)).child(
+                                Input::new(&input)
+                                    .appearance(true)
+                                    .text_size(px(font::BODY)),
+                            ),
+                        );
+                    }
+                } else {
+                    row = row.child(
+                        div()
+                            .flex_1()
+                            // Version names are directory names and can be
+                            // arbitrarily long; without this the row would
+                            // refuse to shrink and push the details column
+                            // off the window.
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_size(px(font::BODY))
+                            .text_color(rgb(if selected {
+                                colors.text_accent
+                            } else {
+                                colors.text_primary
+                            }))
+                            .child(version.dir.clone()),
+                    );
+                }
+
+                // While the name is being edited the row must not react to a
+                // click (the input needs it) and the menu is meaningless.
+                list = list.child(if editing {
+                    row.into_any_element()
+                } else {
+                    row.cursor_pointer()
                         .hover(move |style| style.bg(rgb(colors.hover)))
                         .on_click(cx.listener(
                             move |this: &mut Launcher, event: &ClickEvent, _window, cx| {
@@ -192,47 +317,21 @@ impl Launcher {
                                 this.refresh(cx);
                             },
                         ))
-                        .child(
-                            div()
-                                .w(px(layout::STATUS_DOT))
-                                .h(px(layout::STATUS_DOT))
-                                .rounded(px(radius::PILL))
-                                .bg(rgb(if broken {
-                                    colors.fill_danger
-                                } else {
-                                    Self::kind_color(colors, version.kind)
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                // Version ids are directory names and can be
-                                // arbitrarily long; without this the row would
-                                // refuse to shrink and push the details column
-                                // off the window.
-                                .min_w(px(0.0))
-                                .truncate()
-                                .text_size(px(font::BODY))
-                                .text_color(rgb(if selected {
-                                    colors.text_accent
-                                } else {
-                                    colors.text_primary
-                                }))
-                                .child(version.id.clone()),
-                        )
                         .context_menu({
                             let weak = weak.clone();
                             move |menu, _, _| {
                                 let dir = dir.clone();
                                 menu.item(launch_menu_item(weak.clone(), dir.clone()))
                                     .item(open_folder_menu_item(weak.clone(), dir.clone()))
+                                    .item(rename_menu_item(weak.clone(), dir.clone()))
                                     .item(repair_menu_item(weak.clone(), dir.clone()))
                                     .item(uninstall_menu_item(weak.clone(), dir))
                                     .separator()
                                     .item(refresh_menu_item(weak.clone()))
                             }
-                        }),
-                );
+                        })
+                        .into_any_element()
+                });
             }
         }
 
