@@ -99,7 +99,7 @@ async function loadRoles() {
 }
 
 export function checkDescriptions(tokens) {
-  return ['text.primary', 'text.secondary', 'text.accent', 'text.accentHover', 'text.onFill', 'status.success', 'status.warning', 'status.danger', 'fill.primary', 'fill.primaryHover', 'fill.neutral', 'fill.warning', 'fill.danger', 'border.strong', 'border.focus']
+  return ['text.primary', 'text.secondary', 'text.accent', 'text.accentHover', 'text.onFill', 'status.success', 'status.warning', 'status.danger', 'fill.primary', 'fill.primaryHover', 'fill.neutral', 'fill.warning', 'fill.danger', 'fill.running', 'border.strong', 'border.focus']
     .filter(path => !tokens[path]?.$description)
     .map(path => `${path} has no description`);
 }
@@ -110,7 +110,7 @@ export function checkSemantics(tokens) {
   const require = path => {
     if (!rgb(path)) errors.push(`missing role ${path}`);
   };
-  for (const path of ['text.primary', 'text.secondary', 'text.accent', 'text.accentHover', 'text.onFill', 'status.success', 'status.warning', 'status.danger', 'fill.primary', 'fill.primaryHover', 'fill.neutral', 'fill.warning', 'fill.danger', 'border.strong', 'border.focus']) require(path);
+  for (const path of ['text.primary', 'text.secondary', 'text.accent', 'text.accentHover', 'text.onFill', 'status.success', 'status.warning', 'status.danger', 'fill.primary', 'fill.primaryHover', 'fill.neutral', 'fill.warning', 'fill.danger', 'fill.running', 'border.strong', 'border.focus']) require(path);
   if (errors.length) return errors;
   for (const fg of ['text.primary', 'text.secondary', 'text.accent', 'text.accentHover', 'status.success', 'status.warning', 'status.danger']) {
     for (const bg of surfaces) {
@@ -126,7 +126,7 @@ export function checkSemantics(tokens) {
       if (boundary < 3) errors.push(`${fill} on ${bg} is ${boundary.toFixed(2)}:1`);
     }
   }
-  for (const fill of ['fill.neutral', 'fill.warning', 'fill.danger']) {
+  for (const fill of ['fill.neutral', 'fill.warning', 'fill.danger', 'fill.running']) {
     for (const bg of page) {
       const ratio = contrast(rgb(fill), rgb(bg));
       if (ratio < 3) errors.push(`${fill} on ${bg} is ${ratio.toFixed(2)}:1`);

@@ -127,6 +127,16 @@ impl Launcher {
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_default();
         if self.state.rename_version(&dir, &name) {
+            // A game started from this window keeps running; its row moved with
+            // the folder, so the running marker has to move too.
+            let new_name = name.trim();
+            if new_name != dir {
+                for game in &mut self.running_games {
+                    if game.dir == dir {
+                        game.dir = new_name.to_string();
+                    }
+                }
+            }
             self.rename_dir = None;
             self.rename_focus_back = true;
         } else {
@@ -223,6 +233,10 @@ impl Launcher {
             {
                 let selected = index == self.state.selected;
                 let broken = !version.has_jar && version.inherits.is_none();
+                let running = self
+                    .running_games
+                    .iter()
+                    .any(|game| game.dir == version.dir);
                 let dir = version.dir.clone();
                 let editing = self.rename_dir.as_deref() == Some(dir.as_str());
                 let focused = focus::register_scrolled_row(
@@ -265,6 +279,8 @@ impl Launcher {
                             .rounded(px(radius::PILL))
                             .bg(rgb(if broken {
                                 colors.fill_danger
+                            } else if running {
+                                colors.fill_running
                             } else {
                                 Self::kind_color(colors, version.kind)
                             })),

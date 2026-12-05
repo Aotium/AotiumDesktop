@@ -93,7 +93,7 @@ test('generated palettes meet text, fill and boundary contrast after sRGB quanti
         assert.ok(contrast(rgb('text.onFill'), rgb(fill)) >= 4.5, `${mode}: text.onFill on ${fill}`);
         for (const bg of page.slice(0, 2)) assert.ok(contrast(rgb(fill), rgb(bg)) >= 3, `${mode}: ${fill} on ${bg}`);
       }
-      for (const fill of ['fill.warning', 'fill.danger', 'fill.neutral']) {
+      for (const fill of ['fill.warning', 'fill.danger', 'fill.neutral', 'fill.running']) {
         for (const bg of page) assert.ok(contrast(rgb(fill), rgb(bg)) >= 3, `${mode}: ${fill} on ${bg}`);
       }
       for (const border of ['border.strong', 'border.focus']) {
@@ -158,7 +158,7 @@ test('usage checks reject literals, mismatched roles and unknown palette fields'
   assert.deepEqual(checkRustRoleUsage('.gap(px(layout::SIDEBAR))'), ['1: gap uses layout']);
 });
 
-test('the shipped light and dark themes contain no green hues', async () => {
+test('green is reserved for the running indicator', async () => {
   const design = generateDesign({ recipe, config });
   for (const mode of Object.keys(design.themes)) {
     const { tokens } = await designArtifacts(design, mode);
@@ -167,7 +167,9 @@ test('the shipped light and dark themes contain no green hues', async () => {
       const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
       if (delta < .04) continue;
       const hue = ((max === r ? (g - b) / delta : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4) * 60 + 360) % 360;
-      assert.ok(hue < 95 || hue > 170, `${mode}/${path} introduces a green hue (${hue}°)`);
+      const allowed = path === 'fill.running' || path === 'primitive.color.green' || path.startsWith('primitive.color.green.');
+      if (allowed) assert.ok(hue >= 95 && hue <= 170, `${mode}/${path} is not green (${hue}°)`);
+      else assert.ok(hue < 95 || hue > 170, `${mode}/${path} introduces a green hue (${hue}°)`);
     }
   }
 });

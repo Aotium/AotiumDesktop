@@ -89,6 +89,10 @@
     "danger": {
       "$value": "{primitive.color.danger.615}",
       "$description": "Destructive filled indicators."
+    },
+    "running": {
+      "$value": "{primitive.color.green.615}",
+      "$description": "A running instance indicator."
     }
   },
   "border": {

@@ -30,7 +30,7 @@ token 路径决定 CSS 变量名与 Rust 调色板字段：
 | | `accent` / `accentHover` | 链接、选中文字、强调图标 |
 | | `onFill` | 主填充上的文字与图标 |
 | fill | `primary` / `primaryHover` | 主按钮、进度、滑块、开关 |
-| | `neutral` / `warning` / `danger` | 指示点与填充指示器 |
+| | `neutral` / `warning` / `danger` / `running` | 指示点与填充指示器 |
 | border | `default` / `strong` / `focus` | 描边、控件边界、焦点环 |
 | status | `success` / `warning` / `danger` | 状态文字与图标 |
 

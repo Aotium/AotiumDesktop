@@ -23,6 +23,7 @@ const descriptions = {
   'fill.neutral': 'Neutral indicators and muted fills.',
   'fill.warning': 'Warning indicators and progress bars.',
   'fill.danger': 'Destructive filled indicators.',
+  'fill.running': 'A running instance indicator.',
   'border.default': 'Dividers, input borders, and container outlines.',
   'border.strong': 'Control boundaries and scrollbar thumbs that need more emphasis.',
   'border.focus': 'Keyboard focus ring.',
@@ -98,6 +99,7 @@ export function generateDesign({ recipe, config }) {
     const fillStatusAccept = candidate => pageRoles.every(role => contrast(candidate.rgb, values[role].rgb) >= minimumContrast.control);
     values.fillWarning = { ...pick('warning', policy.status, fillStatusAccept, 'warning fill'), seed: 'warning' };
     values.fillDanger = { ...pick('danger', policy.status, fillStatusAccept, 'danger fill'), seed: 'danger' };
+    values.fillRunning = { ...pick('green', policy.status, fillStatusAccept, 'running fill'), seed: 'green' };
     values.fillNeutral = { ...pick('neutral', policy.dim, fillStatusAccept, 'neutral fill'), seed: 'neutral' };
 
     values.onFill = onFill;
@@ -158,6 +160,7 @@ export function generateDesign({ recipe, config }) {
         ['fill.neutral', { $value: ref(values.fillNeutral) }],
         ['fill.warning', { $value: ref(values.fillWarning) }],
         ['fill.danger', { $value: ref(values.fillDanger) }],
+        ['fill.running', { $value: ref(values.fillRunning) }],
       ]),
       border: group('Border roles.', [
         ['border.default', { $value: ref(values.border) }],

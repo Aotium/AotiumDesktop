@@ -46,6 +46,7 @@ const fields = [
   ['fill_neutral', 'fill.neutral'],
   ['fill_warning', 'fill.warning'],
   ['fill_danger', 'fill.danger'],
+  ['fill_running', 'fill.running'],
   ['border_default', 'border.default'],
   ['border_strong', 'border.strong'],
   ['border_focus', 'border.focus'],

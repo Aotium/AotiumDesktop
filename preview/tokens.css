@@ -77,6 +77,7 @@
   --color-fill-neutral: #444444;
   --color-fill-primary: #11568b;
   --color-fill-primary-hover: #15456c;
+  --color-fill-running: #2b6a32;
   --color-fill-warning: #77540d;
   --color-status-danger: #a02725;
   --color-status-success: #10598f;
@@ -104,6 +105,7 @@
   --color-fill-neutral: #c4c4c4;
   --color-fill-primary: #0e629e;
   --color-fill-primary-hover: #0c79c4;
+  --color-fill-running: #55b75f;
   --color-fill-warning: #ca9329;
   --color-status-danger: #f07268;
   --color-status-success: #89bdef;

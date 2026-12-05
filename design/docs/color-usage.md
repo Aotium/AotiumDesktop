@@ -22,6 +22,7 @@
 | | `neutral` | 中性指示点与弱填充 |
 | | `warning` | 警告指示器与进度条 |
 | | `danger` | 危险指示器 |
+| | `running` | 正在运行的实例指示点 |
 | border | `default` | 分隔线、输入框、容器描边 |
 | | `strong` | 控件边界、滚动条滑块 |
 | | `focus` | 键盘焦点环 |
