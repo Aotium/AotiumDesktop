@@ -1,9 +1,10 @@
 //! The Arthas card on the 依赖 page.
 //!
 //! Arthas is optional: nothing in the launch path needs it, and the debug menu
-//! is the only consumer. The card therefore downloads one pinned archive and
-//! never blocks an install. [`crate::arthas`] owns the URL, hash and extraction;
-//! this module only mirrors the result into the state the page draws.
+//! is the only consumer. The card checks `release.json`, downloads the newest
+//! archive and never blocks an install. [`crate::arthas`] owns the manifest,
+//! hash and extraction; this module only mirrors the result into the state the
+//! page draws.
 
 use std::path::PathBuf;
 
@@ -23,6 +24,12 @@ pub struct ArthasUi {
     pub downloading: bool,
     /// The last download's result, for the card.
     pub message: Option<String>,
+    /// The newest release named by `release.json`, once it has been read.
+    pub latest: Option<crate::arthas::Release>,
+    /// An update check is in flight.
+    pub fetching: bool,
+    /// Why the last update check failed, until another one succeeds.
+    pub latest_error: Option<String>,
 }
 
 impl Default for ArthasUi {
@@ -33,6 +40,9 @@ impl Default for ArthasUi {
             progress: (0, 0, 0.0),
             downloading: false,
             message: None,
+            latest: None,
+            fetching: false,
+            latest_error: None,
         }
     }
 }
@@ -52,11 +62,13 @@ impl ArthasUi {
         )
     }
 
-    /// Whether the installed tree is not the pinned revision.
+    /// Whether the newest release is a newer build than the installed tree.
     pub fn update_available(&self) -> bool {
-        self.installed
-            .as_deref()
-            .is_some_and(crate::arthas::needs_update)
+        let (Some(installed), Some(latest)) = (self.installed.as_deref(), self.latest.as_ref())
+        else {
+            return false;
+        };
+        latest.is_newer_than(installed)
     }
 }
 
@@ -74,21 +86,71 @@ impl App {
         self.arthas.path = Some(path);
     }
 
-    /// Download the pinned Arthas archive, through the configured GitHub proxy.
+    /// Ask the loop for the newest Aotium/Arthas `release.json`.
+    pub fn start_arthas_check(&mut self) {
+        if self.arthas.fetching || self.arthas.downloading {
+            return;
+        }
+        let proxy = self.settings.github_proxy.clone();
+        self.arthas.fetching = true;
+        self.arthas.latest_error = None;
+        self.log("Arthas：正在检查 Aotium/Arthas 最新版本");
+        self.request(Effect::FetchArthasLatest { proxy });
+    }
+
+    /// Download the newest release, through the configured GitHub proxy.
+    ///
+    /// Without a manifest there is nothing whose hash could be checked, so the
+    /// card starts an update check instead of guessing a URL.
     pub fn start_arthas_install(&mut self) {
         if self.arthas.downloading {
             return;
         }
+        let Some(release) = self.arthas.latest.clone() else {
+            self.start_arthas_check();
+            return;
+        };
         let proxy = self.settings.github_proxy.clone();
         self.arthas.downloading = true;
         self.arthas.progress = (0, 0, 0.0);
         self.arthas.message = None;
-        self.status = format!("Arthas {}：开始下载", crate::arthas::REVISION);
+        self.status = format!("Arthas {}：开始下载", release.version);
         self.log(format!(
             "Arthas {}（Aotium/Arthas Releases）",
-            crate::arthas::REVISION
+            release.version
         ));
-        self.request(Effect::InstallArthas { proxy });
+        self.request(Effect::InstallArthas { proxy, release });
+    }
+
+    /// Apply a report from the update check.
+    pub fn handle_arthas_latest_event(&mut self, event: crate::arthas::LatestEvent) {
+        use crate::arthas::LatestEvent;
+        match event {
+            LatestEvent::Log(line) => self.log(line),
+            LatestEvent::Latest(release) => {
+                self.arthas.fetching = false;
+                self.arthas.latest_error = None;
+                let installed = self.arthas.installed.clone();
+                if let Some(installed) = installed {
+                    if release.is_newer_than(&installed) {
+                        self.log(format!(
+                            "Arthas：发现新版本 {}（已安装 {installed}）",
+                            release.version
+                        ));
+                    } else {
+                        self.log(format!("Arthas：{} 已是最新", release.version));
+                    }
+                } else {
+                    self.log(format!("Arthas：最新版本 {}", release.version));
+                }
+                self.arthas.latest = Some(release);
+            }
+            LatestEvent::Failed(message) => {
+                self.arthas.fetching = false;
+                self.arthas.latest_error = Some(message.clone());
+                self.log(format!("Arthas 更新检测失败：{message}"));
+            }
+        }
     }
 
     /// Apply a report from the Arthas downloader.

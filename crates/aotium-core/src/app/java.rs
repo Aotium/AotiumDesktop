@@ -140,6 +140,14 @@ impl App {
         self.java.installed = crate::java::installed_runtimes(&self.runtimes);
         // One `--version` run; the card has to show what is actually on disk.
         self.refresh_aria2();
+        self.refresh_arthas();
+        // The Arthas card has its own small manifest, so every visit checks it
+        // again: a release published while the launcher stays open must still
+        // become an update. A check already in flight, or a download, is left
+        // alone.
+        if !self.arthas.fetching && !self.arthas.downloading {
+            self.start_arthas_check();
+        }
         // Empty list and not already loading: first visit, or the last fetch
         // failed. A request still in flight is left alone.
         if self.java.runtimes.is_empty() && !self.java.fetching {

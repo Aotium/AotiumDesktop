@@ -225,27 +225,46 @@ fn a_dead_tiny_remapper_worker_does_not_leave_the_card_disabled() {
     assert!(!app.tiny_remapper.downloading);
 }
 
+/// A release the update tests can hand to the card without a network request.
+fn arthas_release(version: &str) -> crate::arthas::Release {
+    crate::arthas::Release {
+        version: version.to_string(),
+        tag: format!("v{version}"),
+        size: 17 * 1024 * 1024,
+        sha256: "bd275fd83e3fa981b94b6016142aaddb6119d35248e5afdc285f27c770c0400b".to_string(),
+        url: format!("https://github.com/Aotium/Arthas/releases/download/v{version}/arthas.zip"),
+    }
+}
+
 #[test]
-fn the_arthas_card_starts_with_nothing_installed() {
+fn the_arthas_card_starts_with_nothing_installed_and_asks_for_the_manifest() {
     let mut app = app();
     app.open_java();
     assert!(app.arthas.installed.is_none());
     assert!(app.arthas.path.is_none());
     assert!(!app.arthas.downloading);
     assert!(!app.arthas.update_available());
+    assert!(app.arthas.fetching);
+    assert!(has_fetch_arthas_latest(&app));
     assert_eq!(arthas_effect(&app), None);
 }
 
 #[test]
-fn arthas_downloads_the_pinned_release_through_the_configured_proxy() {
+fn arthas_downloads_the_latest_release_through_the_configured_proxy() {
     let mut app = app();
     app.open_java();
+    let release = arthas_release("4.3.6-aotium.2");
+    app.handle_arthas_latest_event(crate::arthas::LatestEvent::Latest(release.clone()));
     app.settings.github_proxy = "gh-proxy.com".to_string();
+    app.take_effects();
 
     app.start_arthas_install();
-    assert_eq!(arthas_effect(&app).as_deref(), Some("gh-proxy.com"));
+    assert_eq!(
+        arthas_effect(&app),
+        Some((release.version.clone(), "gh-proxy.com".to_string()))
+    );
     assert!(app.arthas.downloading);
-    assert!(app.status.contains("Arthas"), "{}", app.status);
+    assert!(app.status.contains(&release.version), "{}", app.status);
 
     // A second press while it runs must not queue a second download.
     app.start_arthas_install();
@@ -258,9 +277,11 @@ fn arthas_downloads_the_pinned_release_through_the_configured_proxy() {
 }
 
 #[test]
-fn arthas_progress_then_installed_records_the_revision() {
+fn arthas_progress_then_installed_records_the_manifest_version() {
     let mut app = app();
     app.open_java();
+    let release = arthas_release("4.3.6-aotium.2");
+    app.handle_arthas_latest_event(crate::arthas::LatestEvent::Latest(release.clone()));
     app.start_arthas_install();
 
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Progress {
@@ -272,13 +293,13 @@ fn arthas_progress_then_installed_records_the_revision() {
     assert!(app.status.contains("Arthas"), "{}", app.status);
 
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
-        version: crate::arthas::REVISION.to_string(),
+        version: release.version.clone(),
         path: std::path::PathBuf::from("/data/依赖/arthas"),
     });
     assert!(!app.arthas.downloading);
     assert_eq!(
         app.arthas.installed.as_deref(),
-        Some(crate::arthas::REVISION)
+        Some(release.version.as_str())
     );
     assert!(!app.arthas.update_available());
     assert!(app.status.contains("已安装"), "{}", app.status);
@@ -288,17 +309,54 @@ fn arthas_progress_then_installed_records_the_revision() {
 fn the_arthas_update_lights_up_for_an_older_revision() {
     let mut app = app();
     app.open_java();
+    let release = arthas_release("4.3.6-aotium.2");
+    app.handle_arthas_latest_event(crate::arthas::LatestEvent::Latest(release.clone()));
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
-        version: "4.3.6-aotium.0".to_string(),
+        version: "4.3.6-aotium.1".to_string(),
         path: std::path::PathBuf::from("/data/依赖/arthas"),
     });
     assert!(app.arthas.update_available());
+
+    app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
+        version: release.version,
+        path: std::path::PathBuf::from("/data/依赖/arthas"),
+    });
+    assert!(
+        !app.arthas.update_available(),
+        "the newest release is current"
+    );
+}
+
+#[test]
+fn an_arthas_manifest_failure_leaves_the_card_retryable_and_says_why() {
+    let mut app = app();
+    app.open_java();
+    app.handle_arthas_latest_event(crate::arthas::LatestEvent::Failed(
+        "release.json 无法访问".to_string(),
+    ));
+    assert!(!app.arthas.fetching);
+    assert_eq!(
+        app.arthas.latest_error.as_deref(),
+        Some("release.json 无法访问")
+    );
+    assert!(app.arthas.latest.is_none());
+    assert!(app.log.iter().any(|line| line.contains("更新检测失败")));
+
+    // Pressing the card's check button asks again; it must not pretend the
+    // manifest names a downloadable archive.
+    app.take_effects();
+    app.start_arthas_install();
+    assert!(has_fetch_arthas_latest(&app));
+    assert_eq!(arthas_effect(&app), None);
 }
 
 #[test]
 fn a_failed_arthas_download_re_enables_the_button_and_says_why() {
     let mut app = app();
     app.open_java();
+    app.handle_arthas_latest_event(crate::arthas::LatestEvent::Latest(arthas_release(
+        "4.3.6-aotium.2",
+    )));
     app.start_arthas_install();
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Failed(
         "哈希不匹配".to_string(),
@@ -313,7 +371,41 @@ fn a_failed_arthas_download_re_enables_the_button_and_says_why() {
 fn a_dead_arthas_worker_does_not_leave_the_card_disabled() {
     let mut app = app();
     app.open_java();
+    app.handle_arthas_latest_event(crate::arthas::LatestEvent::Latest(arthas_release(
+        "4.3.6-aotium.2",
+    )));
     app.start_arthas_install();
     app.handle_task_gone(TaskKind::ArthasInstall);
     assert!(!app.arthas.downloading);
+}
+
+#[test]
+fn a_dead_arthas_check_does_not_leave_the_card_checking_forever() {
+    let mut app = app();
+    app.open_java();
+    app.handle_task_gone(TaskKind::ArthasLatest);
+    assert!(!app.arthas.fetching);
+    assert!(app.arthas.latest_error.is_some());
+}
+
+#[test]
+fn returning_to_dependencies_checks_the_manifest_again() {
+    let mut app = app();
+    app.open_java();
+    app.handle_arthas_latest_event(crate::arthas::LatestEvent::Latest(arthas_release(
+        "4.3.6-aotium.2",
+    )));
+    app.take_effects();
+
+    app.show_main();
+    app.open_java();
+
+    assert!(
+        has_fetch_arthas_latest(&app),
+        "a release published later must still become an update"
+    );
+    assert!(
+        app.arthas.latest.is_some(),
+        "the known release stays visible while the new check runs"
+    );
 }

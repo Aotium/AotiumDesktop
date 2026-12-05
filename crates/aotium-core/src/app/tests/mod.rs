@@ -58,11 +58,17 @@ fn tiny_remapper_effect(app: &App) -> bool {
         .any(|effect| matches!(effect, Effect::InstallTinyRemapper))
 }
 
-fn arthas_effect(app: &App) -> Option<String> {
+fn arthas_effect(app: &App) -> Option<(String, String)> {
     app.effects().iter().rev().find_map(|effect| match effect {
-        Effect::InstallArthas { proxy } => Some(proxy.clone()),
+        Effect::InstallArthas { proxy, release } => Some((release.version.clone(), proxy.clone())),
         _ => None,
     })
+}
+
+fn has_fetch_arthas_latest(app: &App) -> bool {
+    app.effects()
+        .iter()
+        .any(|effect| matches!(effect, Effect::FetchArthasLatest { .. }))
 }
 
 fn aria2_effect(app: &App) -> Option<(crate::aria2::Build, String)> {

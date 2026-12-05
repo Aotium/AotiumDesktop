@@ -1,10 +1,12 @@
 //! Attach Arthas to a running game and open its WebUI.
 //!
 //! Arthas is optional: the launcher does not bundle it, but the dependency page
-//! downloads one pinned Aotium release into `data/依赖/arthas` and the debug
-//! menu attaches that copy. The download goes through the user's GitHub proxy,
-//! is checked against [`SHA256`], and is unpacked with its executable bits
-//! intact. [`find_home`] also accepts a directory a player unpacked by hand.
+//! reads the latest Aotium release from its `release.json`, downloads it into
+//! `data/依赖/arthas` and the debug menu attaches that copy. The manifest names
+//! the archive, its size and its SHA-256; the download goes through the user's
+//! GitHub proxy, is checked against that hash, and is unpacked with its
+//! executable bits intact. [`find_home`] also accepts a directory a player
+//! unpacked by hand.
 //!
 //! Two properties matter more than the rest:
 //!
@@ -34,6 +36,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
+
 use crate::error::{Error, Result};
 use crate::http::shorten;
 
@@ -41,26 +45,20 @@ use crate::http::shorten;
 pub const CORE_JAR: &str = "arthas-core.jar";
 pub const AGENT_JAR: &str = "arthas-agent.jar";
 
-/// Upstream version this fork is based on.
-pub const VERSION: &str = "4.3.6";
-/// The exact Aotium release the launcher installs.
+/// The manifest published beside every Aotium/Arthas release.
 ///
-/// Pinned, like every other dependency: the archive is checked against [`SIZE`]
-/// and [`SHA256`], and the marker written next to the jars records this string
-/// so a future release bumps exactly one constant and the card offers an update.
-pub const REVISION: &str = "4.3.6-aotium.1";
-/// Where the archive comes from. A `github.com` URL, so the user's GitHub proxy
-/// applies through [`crate::http::github_candidates`].
-pub const URL: &str =
-    "https://github.com/Aotium/Arthas/releases/download/v4.3.6-aotium.1/arthas.zip";
-/// Size of the published `arthas.zip`.
-pub const SIZE: u64 = 17_608_711;
-/// SHA-256 of the published `arthas.zip`.
-pub const SHA256: &str = "9e494360d5a9268650868c398dfcdf51fa5edc7a43a260091a36c5d0e15a3725";
+/// `releases/latest/download/…` follows the newest published release, so the
+/// launcher does not have to know a tag in advance. A `github.com` URL, so the
+/// user's GitHub proxy applies through [`crate::http::github_candidates`].
+pub const MANIFEST_URL: &str =
+    "https://github.com/Aotium/Arthas/releases/latest/download/release.json";
+/// The archive named by the manifest.
+pub const ARCHIVE: &str = "arthas.zip";
 /// `<data>/依赖/arthas`, beside `java`, `aria2` and `tiny-remapper`.
 pub const DIRECTORY: &str = "arthas";
-/// Records [`REVISION`] inside the install; the core jar's manifest only knows
-/// the upstream `4.3.6`, which is not enough to tell two fork builds apart.
+/// Records the release version inside the install; the core jar's manifest only
+/// knows the upstream `4.3.6`, which is not enough to tell two fork builds
+/// apart.
 const REVISION_FILE: &str = "aotium-revision.txt";
 
 /// How long `arthas-core.jar` may take to attach and exit.
@@ -86,6 +84,39 @@ pub enum Event {
     Ready { port: u16, url: String },
     /// Nothing is listening; `reason` is user-facing.
     Failed { reason: String },
+}
+
+/// One published release, as `release.json` describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    /// The fork build, e.g. `4.3.6-aotium.2`.
+    pub version: String,
+    /// The git tag, e.g. `v4.3.6-aotium.2`.
+    pub tag: String,
+    /// Size of [`ARCHIVE`], in bytes.
+    pub size: u64,
+    /// Lowercase hex SHA-256 of [`ARCHIVE`].
+    pub sha256: String,
+    /// The archive's versioned download URL.
+    pub url: String,
+}
+
+impl Release {
+    /// Whether this release is a newer build than `installed`.
+    pub fn is_newer_than(&self, installed: &str) -> bool {
+        crate::java::is_newer(&self.version, installed)
+    }
+}
+
+/// What one update check reports.
+#[derive(Debug)]
+pub enum LatestEvent {
+    /// A line for the log pane.
+    Log(String),
+    /// The newest release the manifest names.
+    Latest(Release),
+    /// Every candidate failed; `reason` is user-facing.
+    Failed(String),
 }
 
 /// The WebUI address for one attach.
@@ -350,7 +381,7 @@ pub fn installed(deps: &Path) -> Option<PathBuf> {
 /// What is installed: the release marker, else the core jar's version.
 ///
 /// A directory unpacked by hand has no marker; its core jar still names the
-/// upstream version, which is shown and treated as an update to [`REVISION`].
+/// upstream version, which is shown and compared with the next manifest.
 pub fn revision(deps: &Path) -> Option<String> {
     let dir = installed(deps)?;
     if let Ok(text) = fs::read_to_string(dir.join(REVISION_FILE)) {
@@ -360,11 +391,6 @@ pub fn revision(deps: &Path) -> Option<String> {
         }
     }
     probe_version(&dir.join(CORE_JAR))
-}
-
-/// Whether an installed revision is not the pinned one.
-pub fn needs_update(installed: &str) -> bool {
-    installed.trim() != REVISION
 }
 
 /// The `Implementation-Version` of an Arthas core jar, read without a JVM.
@@ -386,6 +412,74 @@ fn probe_version(core: &Path) -> Option<String> {
     })
 }
 
+/// Fetch one candidate's JSON text with a short metadata timeout.
+fn fetch_manifest(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    sender: &Sender<LatestEvent>,
+) -> Result<String> {
+    let outcome = client
+        .get(url)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .and_then(|response| {
+            let status = response.status();
+            response.text().map(|text| (status, text))
+        });
+    match outcome {
+        Ok((status, text)) if status.is_success() => Ok(text),
+        Ok((status, _)) => {
+            let _ = sender.send(LatestEvent::Log(format!("{url} → HTTP {status}")));
+            Err(Error::network(format!("Arthas 发布信息返回 HTTP {status}")))
+        }
+        Err(error) => Err(Error::network(format!("无法访问 Arthas 发布信息：{error}"))),
+    }
+}
+
+/// Pull the archive out of a `release.json` document.
+pub fn parse_release(text: &str) -> Result<Release> {
+    let manifest: ReleaseManifest = serde_json::from_str(text)
+        .map_err(|error| Error::invalid(format!("Arthas release.json 无法解析：{error}")))?;
+    if manifest.version.trim().is_empty() {
+        return Err(Error::invalid("Arthas release.json 没有版本号"));
+    }
+    let file = manifest
+        .files
+        .into_iter()
+        .find(|file| file.name == ARCHIVE)
+        .ok_or_else(|| Error::missing(format!("Arthas release.json 没有 {ARCHIVE}")))?;
+    let sha256 = file.sha256.trim().to_ascii_lowercase();
+    if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(Error::invalid("Arthas release.json 的 SHA-256 格式不对"));
+    }
+    if !file.url.starts_with("https://") {
+        return Err(Error::invalid("Arthas release.json 的下载地址不是 HTTPS"));
+    }
+    Ok(Release {
+        version: manifest.version,
+        tag: manifest.tag,
+        size: file.size,
+        sha256,
+        url: file.url,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseManifest {
+    version: String,
+    #[serde(default)]
+    tag: String,
+    files: Vec<ReleaseFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseFile {
+    name: String,
+    size: u64,
+    sha256: String,
+    url: String,
+}
+
 /// What one download reports.
 #[derive(Debug)]
 pub enum InstallEvent {
@@ -397,7 +491,7 @@ pub enum InstallEvent {
         total: u64,
         speed: f64,
     },
-    /// Extracted and in place; `version` is [`REVISION`].
+    /// Extracted and in place; `version` is the release's version.
     Installed {
         version: String,
         path: PathBuf,
@@ -405,19 +499,61 @@ pub enum InstallEvent {
     Failed(String),
 }
 
-/// Download, verify and unpack the pinned Arthas under `<deps>/arthas`.
+/// Fetch and parse `release.json` from the newest Aotium/Arthas release.
 ///
-/// `proxy` is the GitHub proxy from the settings page; the direct URL is tried
-/// last, exactly like the Java and aria2 downloads.
-pub fn spawn_install(deps: PathBuf, proxy: String) -> Receiver<InstallEvent> {
+/// Each candidate is tried in order (the configured proxy first, then a direct
+/// connection), because a proxy can answer 200 with an error page instead of
+/// the JSON.
+pub fn spawn_latest(proxy: String) -> Receiver<LatestEvent> {
     crate::task::spawn_reporter(
-        "aotium-arthas-install",
-        |error| InstallEvent::Failed(error.user_message()),
-        move |sender| install(&deps, &proxy, &sender),
+        "aotium-arthas-latest",
+        |error| LatestEvent::Failed(error.user_message()),
+        move |sender| {
+            let client = crate::http::blocking_client(Duration::from_secs(60))?;
+            let mut last_error = None;
+            for url in crate::http::github_candidates(MANIFEST_URL, &proxy) {
+                let _ = sender.send(LatestEvent::Log(format!(
+                    "Arthas 更新检测：{}",
+                    shorten(&url)
+                )));
+                let fetched =
+                    fetch_manifest(&client, &url, &sender).and_then(|text| parse_release(&text));
+                match fetched {
+                    Ok(release) => {
+                        let _ = sender.send(LatestEvent::Latest(release));
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        let _ = sender.send(LatestEvent::Log(format!("检测失败：{error}")));
+                        last_error = Some(error);
+                    }
+                }
+            }
+            Err(last_error
+                .unwrap_or_else(|| Error::network(format!("无法获取 {}", shorten(MANIFEST_URL)))))
+        },
     )
 }
 
-fn install(deps: &Path, proxy: &str, sender: &Sender<InstallEvent>) -> Result<()> {
+/// Download, verify and unpack one release under `<deps>/arthas`.
+///
+/// `proxy` is the GitHub proxy from the settings page; the direct URL is tried
+/// last, exactly like the Java and aria2 downloads. Every candidate is verified
+/// against `release.sha256` before it is accepted.
+pub fn spawn_install(deps: PathBuf, proxy: String, release: Release) -> Receiver<InstallEvent> {
+    crate::task::spawn_reporter(
+        "aotium-arthas-install",
+        |error| InstallEvent::Failed(error.user_message()),
+        move |sender| install(&deps, &proxy, &release, &sender),
+    )
+}
+
+fn install(
+    deps: &Path,
+    proxy: &str,
+    release: &Release,
+    sender: &Sender<InstallEvent>,
+) -> Result<()> {
     fs::create_dir_all(deps)
         .map_err(|error| Error::io(format!("无法创建 {}", deps.display()), error))?;
     let staging = deps.join(".arthas-incoming");
@@ -428,12 +564,12 @@ fn install(deps: &Path, proxy: &str, sender: &Sender<InstallEvent>) -> Result<()
         .map_err(|error| Error::io(format!("无法创建 {}", staging.display()), error))?;
 
     let client = crate::http::blocking_client(Duration::from_secs(10 * 60))?;
-    let candidates = crate::http::github_candidates(URL, proxy);
+    let candidates = crate::http::github_candidates(&release.url, proxy);
     let mut last_error = None;
     let mut downloaded = false;
     for url in &candidates {
         let _ = sender.send(InstallEvent::Log(format!("Arthas：{}", shorten(url))));
-        let fetched = match fetch(&client, url, &archive, sender) {
+        let fetched = match fetch(&client, url, &archive, release.size, sender) {
             Ok(()) => true,
             Err(error) => {
                 let _ = sender.send(InstallEvent::Log(format!("下载失败：{error}")));
@@ -444,7 +580,7 @@ fn install(deps: &Path, proxy: &str, sender: &Sender<InstallEvent>) -> Result<()
         if fetched {
             // A proxy that answers 200 with an error page is not a download;
             // verify per candidate, so the direct URL still gets its turn.
-            match crate::java::verify(&archive, SHA256) {
+            match crate::java::verify(&archive, &release.sha256) {
                 Ok(()) => {
                     downloaded = true;
                     break;
@@ -459,9 +595,8 @@ fn install(deps: &Path, proxy: &str, sender: &Sender<InstallEvent>) -> Result<()
     }
     if !downloaded {
         let _ = fs::remove_dir_all(&staging);
-        return Err(
-            last_error.unwrap_or_else(|| Error::network(format!("无法下载 {}", shorten(URL))))
-        );
+        return Err(last_error
+            .unwrap_or_else(|| Error::network(format!("无法下载 {}", shorten(&release.url)))));
     }
     if let Err(error) = extract_zip(&archive, &staging) {
         let _ = fs::remove_file(&archive);
@@ -475,7 +610,7 @@ fn install(deps: &Path, proxy: &str, sender: &Sender<InstallEvent>) -> Result<()
             "下载的 Arthas 包里没有 arthas-core.jar 或 arthas-agent.jar",
         ));
     }
-    fs::write(staging.join(REVISION_FILE), REVISION)
+    fs::write(staging.join(REVISION_FILE), &release.version)
         .map_err(|error| Error::io("无法写入 Arthas 版本标记", error))?;
 
     let target = install_dir(deps);
@@ -496,7 +631,7 @@ fn install(deps: &Path, proxy: &str, sender: &Sender<InstallEvent>) -> Result<()
     }
     let _ = fs::remove_dir_all(&old);
     let _ = sender.send(InstallEvent::Installed {
-        version: REVISION.to_string(),
+        version: release.version.clone(),
         path: target,
     });
     Ok(())
@@ -507,6 +642,7 @@ fn fetch(
     client: &reqwest::blocking::Client,
     url: &str,
     dest: &Path,
+    expected_size: u64,
     sender: &Sender<InstallEvent>,
 ) -> Result<()> {
     let mut response = client
@@ -517,7 +653,7 @@ fn fetch(
     if !status.is_success() {
         return Err(Error::network(format!("{url} → HTTP {status}")));
     }
-    let total = response.content_length().unwrap_or(SIZE);
+    let total = response.content_length().unwrap_or(expected_size);
     let mut file = File::create(dest)
         .map_err(|error| Error::io(format!("无法写入 {}", dest.display()), error))?;
     let started = Instant::now();
@@ -627,15 +763,44 @@ mod tests {
         assert_eq!(ui_url(43210), "http://127.0.0.1:43210/ui/");
     }
 
+    const MANIFEST: &str = r#"{
+        "version": "4.3.6-aotium.2",
+        "tag": "v4.3.6-aotium.2",
+        "files": [{
+            "name": "arthas.zip",
+            "size": 17607373,
+            "sha256": "bd275fd83e3fa981b94b6016142aaddb6119d35248e5afdc285f27c770c0400b",
+            "url": "https://github.com/Aotium/Arthas/releases/download/v4.3.6-aotium.2/arthas.zip"
+        }]
+    }"#;
+
     #[test]
-    fn the_pinned_archive_is_a_pinned_aotium_release() {
-        assert!(URL.contains(REVISION), "{URL}");
-        assert!(URL.ends_with("/arthas.zip"), "{URL}");
-        assert_eq!(SHA256.len(), 64);
-        assert!(SHA256.chars().all(|c| c.is_ascii_hexdigit()));
-        // A compile-time check: this is a constant, and clippy rejects a
-        // runtime assertion whose answer can never change.
-        const { assert!(SIZE > 0) };
+    fn the_release_manifest_names_the_archive_its_size_and_its_hash() {
+        assert!(MANIFEST_URL.ends_with("/release.json"), "{MANIFEST_URL}");
+        let release = parse_release(MANIFEST).unwrap();
+        assert_eq!(release.version, "4.3.6-aotium.2");
+        assert_eq!(release.tag, "v4.3.6-aotium.2");
+        assert_eq!(release.size, 17_607_373);
+        assert_eq!(release.sha256.len(), 64);
+        assert!(release.url.ends_with("/arthas.zip"));
+        assert!(release.is_newer_than("4.3.6-aotium.1"));
+        assert!(!release.is_newer_than("4.3.6-aotium.2"));
+    }
+
+    #[test]
+    fn a_manifest_without_the_archive_or_a_usable_hash_is_rejected() {
+        let no_archive = MANIFEST.replace("arthas.zip", "other.zip");
+        assert!(parse_release(&no_archive).is_err());
+        let bad_hash = MANIFEST.replace(
+            "bd275fd83e3fa981b94b6016142aaddb6119d35248e5afdc285f27c770c0400b",
+            "not-a-hash",
+        );
+        assert!(parse_release(&bad_hash).is_err());
+        let plain_http = MANIFEST.replace(
+            "https://github.com/Aotium/Arthas/releases/download/v4.3.6-aotium.2/arthas.zip",
+            "http://example.invalid/arthas.zip",
+        );
+        assert!(parse_release(&plain_http).is_err());
     }
 
     #[test]
@@ -648,8 +813,6 @@ mod tests {
         assert_eq!(revision(deps.path()), None, "no marker and no manifest");
         fs::write(dir.join(REVISION_FILE), "4.3.6-aotium.0").unwrap();
         assert_eq!(revision(deps.path()).as_deref(), Some("4.3.6-aotium.0"));
-        assert!(needs_update("4.3.6-aotium.0"));
-        assert!(!needs_update("4.3.6-aotium.1"));
     }
 
     #[test]

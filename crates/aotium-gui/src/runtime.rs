@@ -247,8 +247,17 @@ impl Launcher {
                         tiny_remapper_done,
                     );
                 }
-                Effect::InstallArthas { proxy } => {
-                    let rx = arthas::spawn_install(self.state.dependencies.clone(), proxy);
+                Effect::FetchArthasLatest { proxy } => {
+                    let rx = arthas::spawn_latest(proxy);
+                    self.tasks.watch(
+                        TaskKind::ArthasLatest,
+                        rx,
+                        deliver_arthas_latest,
+                        arthas_latest_done,
+                    );
+                }
+                Effect::InstallArthas { proxy, release } => {
+                    let rx = arthas::spawn_install(self.state.dependencies.clone(), proxy, release);
                     self.tasks.watch(
                         TaskKind::ArthasInstall,
                         rx,
@@ -644,6 +653,13 @@ fn arthas_install_done(event: &arthas::InstallEvent) -> bool {
     )
 }
 
+fn arthas_latest_done(event: &arthas::LatestEvent) -> bool {
+    matches!(
+        event,
+        arthas::LatestEvent::Latest(_) | arthas::LatestEvent::Failed(_)
+    )
+}
+
 fn aria2_done(event: &aria2::Event) -> bool {
     matches!(
         event,
@@ -810,6 +826,10 @@ fn deliver_tiny_remapper(launcher: &mut Launcher, event: tinyremapper::Event) {
 
 fn deliver_arthas_install(launcher: &mut Launcher, event: arthas::InstallEvent) {
     launcher.state.handle_arthas_install_event(event);
+}
+
+fn deliver_arthas_latest(launcher: &mut Launcher, event: arthas::LatestEvent) {
+    launcher.state.handle_arthas_latest_event(event);
 }
 
 fn deliver_aria2(launcher: &mut Launcher, event: aria2::Event) {

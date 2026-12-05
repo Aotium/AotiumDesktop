@@ -77,8 +77,13 @@ pub enum Effect {
     },
     /// Download the pinned TinyRemapper jar from Fabric's Maven.
     InstallTinyRemapper,
-    /// Download and unpack the pinned Arthas release, through this proxy.
-    InstallArthas { proxy: String },
+    /// Read the newest Aotium/Arthas `release.json`, through this proxy.
+    FetchArthasLatest { proxy: String },
+    /// Download and unpack one Arthas release, through this proxy.
+    InstallArthas {
+        proxy: String,
+        release: crate::arthas::Release,
+    },
     /// Reclaim shared libraries/assets no remaining version references.
     Sweep(Vec<String>),
     /// Delete language objects no installed instance selects.
@@ -235,6 +240,8 @@ pub enum TaskKind {
     TinyRemapperInstall,
     /// The optional Arthas archive download.
     ArthasInstall,
+    /// The newest Aotium/Arthas release manifest.
+    ArthasLatest,
     /// Reclaiming unreferenced files after an uninstall.
     Sweep,
     /// The settings page's language sweep or cache clear.
@@ -285,6 +292,7 @@ impl TaskKind {
             TaskKind::Aria2Install => "aria2 下载",
             TaskKind::TinyRemapperInstall => "TinyRemapper 下载",
             TaskKind::ArthasInstall => "Arthas 下载",
+            TaskKind::ArthasLatest => "Arthas 更新检测",
             TaskKind::Sweep => "清理",
             TaskKind::Disk => "磁盘清理",
             TaskKind::Aot => "AOT 训练",
@@ -1110,6 +1118,12 @@ impl App {
             TaskKind::ArthasInstall => {
                 // Arthas is optional, but its card still owns the button.
                 self.arthas.downloading = false;
+                self.status = format!("{label}：后台任务意外结束");
+            }
+            TaskKind::ArthasLatest => {
+                // Otherwise the card would keep saying it is still checking.
+                self.arthas.fetching = false;
+                self.arthas.latest_error = Some(format!("{label}线程意外结束"));
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::Disk => {

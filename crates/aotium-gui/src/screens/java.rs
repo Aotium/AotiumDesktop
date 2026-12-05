@@ -4,9 +4,8 @@
 //! offers exactly one of each. The first three are required before a version
 //! can be installed, and the download page says which one is missing.
 //!
-//! Arthas is drawn but not downloadable yet: the debug menu currently attaches
-//! the local build, and the dependency card is the place its pinned release
-//! will move to.
+//! Arthas checks its own `release.json` and can be installed or updated in
+//! place; the debug menu attaches whatever build is on disk.
 
 use crate::widgets::*;
 use crate::*;
@@ -372,12 +371,13 @@ impl Launcher {
                 )),
         );
 
-        // Arthas is optional: one pinned archive, no download gating. The card
-        // mirrors the required tools, but its install is only used by the debug
-        // menu, so nothing on the install path waits for it.
+        // Arthas is optional: the card reads the newest release manifest, so its
+        // install can be updated in place. Nothing on the launch path waits for
+        // it; only the debug menu consumes the installed copy.
         let ar = &self.state.arthas;
         let ar_installed = ar.installed.clone();
         let ar_busy = ar.downloading;
+        let ar_fetching = ar.fetching;
         let ar_update = ar.update_available();
         let ar_progress = ar.progress_text();
         let ar_fraction = if ar.progress.1 > 0 {
@@ -386,23 +386,45 @@ impl Launcher {
             0.0
         };
         let ar_message = ar.message.clone();
+        let ar_latest = ar.latest.clone();
+        let ar_latest_error = ar.latest_error.clone();
 
-        let (ar_label, ar_can_click) = match (ar_installed.is_some(), ar_update) {
-            (false, _) => ("安装", true),
-            (true, true) => ("更新", true),
-            (true, false) => ("更新", false),
+        // Before the manifest has arrived there is nothing to install whose hash
+        // could be checked, so the same button asks for it first.
+        let ar_needs_check = ar_latest.is_none();
+        let ar_label = if ar_needs_check {
+            "检查更新"
+        } else if ar_installed.is_none() {
+            "安装"
+        } else {
+            "更新"
         };
-        let ar_can_click = ar_can_click && !ar_busy;
-        let ar_detail = match &ar_installed {
-            Some(version) => format!(
-                "{version} · JDK 28 · {} · Aotium/Arthas",
-                discover::human_size(aotium_core::arthas::SIZE)
+        let ar_can_click = !ar_busy
+            && !ar_fetching
+            && if ar_installed.is_some() && ar_latest.is_some() {
+                ar_update
+            } else {
+                true
+            };
+        let ar_detail = match (&ar_installed, &ar_latest) {
+            (Some(installed), Some(latest)) if ar_update => format!(
+                "{installed} → {} · JDK 28 · {} · Aotium/Arthas",
+                latest.version,
+                discover::human_size(latest.size)
             ),
-            None => format!(
+            (Some(installed), Some(latest)) => format!(
+                "{installed} · JDK 28 · {} · Aotium/Arthas",
+                discover::human_size(latest.size)
+            ),
+            (Some(installed), None) => {
+                format!("{installed} · JDK 28 · Aotium/Arthas")
+            }
+            (None, Some(latest)) => format!(
                 "{} · JDK 28 · {} · Aotium/Arthas",
-                aotium_core::arthas::VERSION,
-                discover::human_size(aotium_core::arthas::SIZE)
+                latest.version,
+                discover::human_size(latest.size)
             ),
+            (None, None) => "JDK 28 · Aotium/Arthas".to_string(),
         };
 
         let mut arthas_card = div().v_flex().w_full().gap(px(space::SM)).p(px(space::LG));
@@ -466,6 +488,22 @@ impl Launcher {
                         ),
                 );
         }
+        if ar_fetching {
+            arthas_card = arthas_card.child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.text_secondary))
+                    .child("正在检查 Aotium/Arthas 最新版本…"),
+            );
+        }
+        if let Some(error) = ar_latest_error {
+            arthas_card = arthas_card.child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.status_danger))
+                    .child(format!("更新检测失败：{error}")),
+            );
+        }
         if let Some(message) = ar_message {
             arthas_card = arthas_card.child(
                 div()
@@ -486,8 +524,12 @@ impl Launcher {
                     ar_label,
                     ar_can_click,
                     cx,
-                    |this, cx| {
-                        this.state.start_arthas_install();
+                    move |this, cx| {
+                        if ar_needs_check {
+                            this.state.start_arthas_check();
+                        } else {
+                            this.state.start_arthas_install();
+                        }
                         this.refresh(cx);
                     },
                 )),
