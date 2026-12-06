@@ -19,7 +19,7 @@
     "check": "npm run check:schema && npm run generate:check && npm run build:check && npm run check:contrast && npm run check:descriptions && npm run check:usage && npm test"
   },
   "devDependencies": {
-    "@terrazzo/parser": "2.10.0",
+    "@terrazzo/parser": "2.11.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "colorjs.io": "0.7.1"
