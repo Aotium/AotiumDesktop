@@ -176,7 +176,7 @@ async fn repair(
         )));
     }
     report.log(format!(
-        "完整性检查：{} 个文件 · Minecraft {}",
+        "完整性检查：{} 个文件，Minecraft {}",
         plan.entries.len(),
         base_version
     ));
@@ -304,7 +304,7 @@ async fn repair(
         .await
         .map_err(|error| Error::internal(format!("无法写入修复清单：{error}")))?;
     report.log(format!(
-        "修复清单：{} 个文件 · {}",
+        "修复清单：{} 个文件，{}",
         bad.len(),
         crate::discover::human_size(bad.iter().map(|entry| entry.size).sum())
     ));

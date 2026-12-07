@@ -120,7 +120,7 @@ impl InstallSummary {
     /// One line for the result page: time, bytes and average download speed.
     pub fn text(&self) -> String {
         format!(
-            "用时 {} · 共 {} · 平均 {}/s",
+            "用时 {}，共 {}，平均 {}/s",
             self.elapsed_label(),
             crate::discover::human_size(self.bytes),
             crate::discover::human_size(self.average_bytes_per_sec()),
@@ -141,7 +141,7 @@ impl RepairSummary {
     /// One line for the result page.
     pub fn text(&self) -> String {
         format!(
-            "检查 {} 个文件 · 修复 {} 个 · 用时 {:.1} 秒",
+            "检查 {} 个文件，修复 {} 个，用时 {:.1} 秒",
             self.checked,
             self.repaired,
             self.elapsed.as_secs_f64()
@@ -573,7 +573,7 @@ impl App {
         self.download.started = Some(Instant::now());
         self.download.error = None;
         self.screen = Screen::Download;
-        self.status = format!("安装 {version} · {}", loader.display_label());
+        self.status = format!("安装 {version}，{}", loader.display_label());
         self.log(format!("开始安装 {version}（{}）", loader.display_label()));
         self.request(Effect::Install { version, loader });
     }
@@ -636,7 +636,7 @@ impl App {
                 self.download.stage = DownloadStage::Done;
                 self.download.error = None;
                 self.reload();
-                self.status = format!("修复完成：{version} · {}", summary.text());
+                self.status = format!("修复完成：{version}，{}", summary.text());
                 self.log(self.status.clone());
             }
             crate::repair::Event::Failed(message) => {
@@ -694,12 +694,12 @@ impl App {
                 self.download.stage = DownloadStage::Done;
                 self.reload();
                 self.log(format!(
-                    "清单已生成：{version}{} · {text}",
+                    "清单已生成：{version}{}，{text}",
                     loader
                         .as_ref()
                         .map_or_else(String::new, |loader| format!(" + {loader}"))
                 ));
-                self.status = format!("清单已生成：{version} · {text}");
+                self.status = format!("清单已生成：{version}，{text}");
             }
             InstallEvent::Failed(message) => {
                 self.download.fetching = false;

@@ -129,7 +129,7 @@ fn a_refreshed_token_is_what_gets_launched() {
     assert!(
         app.log
             .iter()
-            .any(|line| line.contains("准备启动 1.20.1 · 正版会话（Steve）")),
+            .any(|line| line.contains("准备启动 1.20.1，正版会话（Steve）")),
         "the refreshed session is what launches: {:?}",
         app.log
     );
@@ -152,7 +152,7 @@ fn an_expired_session_falls_back_to_offline_with_a_clear_message() {
     assert!(
         app.log
             .iter()
-            .any(|line| line.contains("准备启动 1.20.1 · 离线（Steve）")),
+            .any(|line| line.contains("准备启动 1.20.1，离线（Steve）")),
         "it falls back to offline with the player name: {:?}",
         app.log
     );
@@ -192,7 +192,7 @@ fn a_failed_refresh_uses_the_token_already_on_disk() {
     assert!(
         app.log
             .iter()
-            .any(|line| line.contains("准备启动 1.20.1 · 正版会话（Steve）")),
+            .any(|line| line.contains("准备启动 1.20.1，正版会话（Steve）")),
         "the token on disk is used: {:?}",
         app.log
     );
@@ -236,7 +236,7 @@ fn a_failed_refresh_with_an_expired_token_starts_offline() {
     assert!(
         app.log
             .iter()
-            .any(|line| line.contains("准备启动 1.20.1 · 离线（Steve）")),
+            .any(|line| line.contains("准备启动 1.20.1，离线（Steve）")),
         "{:?}",
         app.log
     );
@@ -269,7 +269,7 @@ fn a_failed_refresh_without_a_usable_file_still_starts_offline() {
     assert!(
         app.log
             .iter()
-            .any(|line| line.contains("准备启动 1.20.1 · 离线（Steve）")),
+            .any(|line| line.contains("准备启动 1.20.1，离线（Steve）")),
         "an unusable file falls back to offline: {:?}",
         app.log
     );

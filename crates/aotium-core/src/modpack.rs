@@ -328,7 +328,7 @@ pub fn spawn_install_url(
             let pack = read_path(&path)?;
             let instance_id = unique_instance_id(&root, &instance_base(&pack, &title));
             let _ = sender.send(InstallEvent::Log(format!(
-                "整合包：{} · Minecraft {} · Fabric {}",
+                "整合包：{}，Minecraft {}，Fabric {}",
                 pack.name, pack.minecraft, pack.fabric_loader
             )));
             forward(
@@ -359,7 +359,7 @@ pub fn spawn_install_file(
                 .unwrap_or("整合包");
             let instance_id = unique_instance_id(&root, &instance_base(&pack, fallback));
             let _ = sender.send(InstallEvent::Log(format!(
-                "整合包：{} · Minecraft {} · Fabric {}",
+                "整合包：{}，Minecraft {}，Fabric {}",
                 pack.name, pack.minecraft, pack.fabric_loader
             )));
             forward(

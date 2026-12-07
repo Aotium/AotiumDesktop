@@ -271,7 +271,7 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(format!(
-                        "{} · Minecraft {} · 仅 Fabric 客户端模组",
+                        "{}，Minecraft {}，仅 Fabric 客户端模组",
                         mods.dir.as_deref().unwrap_or("—"),
                         mods.game_version
                     )),
@@ -470,7 +470,7 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(format!(
-                        "{} · {} 次下载 · {}",
+                        "{}，{} 次下载，{}",
                         hit.author,
                         hit.downloads,
                         if hit.environment.is_empty() {
@@ -561,7 +561,7 @@ impl Launcher {
                             div()
                                 .text_size(px(font::CAPTION))
                                 .text_color(rgb(colors.text_secondary))
-                                .child(format!("{kind} · {size}")),
+                                .child(format!("{kind}，{size}")),
                         ),
                 );
             }

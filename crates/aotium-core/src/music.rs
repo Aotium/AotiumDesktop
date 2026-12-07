@@ -63,7 +63,7 @@ pub struct Track {
     pub name: String,
     /// `Cat`, `One More Day`, `13` — the file stem, spaced and capitalised.
     pub title: String,
-    /// `唱片`, `主世界`, `创造模式`, `下界 · 绯红森林`… — where the track sits.
+    /// `唱片`, `主世界`, `创造模式`, `下界，绯红森林`… — where the track sits.
     pub group: String,
     /// Bytes the object takes on disk when it is there; the size the index
     /// declares when it is not. An object can be smaller than its index entry —
@@ -312,7 +312,7 @@ fn group(kind: Kind, name: &str) -> String {
                 .iter()
                 .map(|place| place_label(place))
                 .collect::<Vec<_>>()
-                .join(" · ")
+                .join("，")
         }
     }
 }
@@ -670,7 +670,7 @@ mod tests {
                 Kind::Bgm,
                 "minecraft/sounds/music/game/nether/crimson_forest/chrysopoeia.ogg"
             ),
-            "下界 · 绯红森林"
+            "下界，绯红森林"
         );
         assert_eq!(
             group(

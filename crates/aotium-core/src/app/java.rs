@@ -103,14 +103,14 @@ impl JavaUi {
             .count()
     }
 
-    /// `12.3 / 49.6 MiB · 3.1 MiB/s`, or a dash before anything arrives.
+    /// `12.3 / 49.6 MiB，3.1 MiB/s`, or a dash before anything arrives.
     pub fn progress_text(&self) -> String {
         let (done, total, speed) = self.progress;
         if total == 0 {
             return String::new();
         }
         format!(
-            "{} / {} · {}/s",
+            "{} / {}，{}/s",
             crate::discover::human_size(done),
             crate::discover::human_size(total),
             crate::discover::human_size(speed as u64)

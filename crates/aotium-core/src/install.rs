@@ -471,7 +471,7 @@ fn spawn_install_with(
             let client_replaced = fetch.entries.iter().any(|entry| entry.path == client_entry);
 
             let _ = sender.send(InstallEvent::Log(format!(
-                "清单：{files} 个文件 · {}",
+                "清单：{files} 个文件，{}",
                 crate::discover::human_size(total_bytes)
             )));
 

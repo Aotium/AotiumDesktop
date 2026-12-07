@@ -184,7 +184,7 @@ impl App {
             Ok(library) => {
                 let missing = library.missing();
                 self.status = format!(
-                    "{} · {} {} 首{}",
+                    "{}，{} {} 首{}",
                     version,
                     library.kind.label(),
                     library.tracks.len(),
@@ -243,7 +243,7 @@ impl App {
         self.music.cursor = index;
         self.music.position = Duration::ZERO;
         self.music.duration = crate::music::duration(&track.path);
-        self.status = format!("{} · {}", track.group, track.title);
+        self.status = format!("{}，{}", track.group, track.title);
         // Picking a track while the transport runs restarts it at the new one.
         if self.music.playing {
             self.play_current();
@@ -293,7 +293,7 @@ impl App {
             self.music.playing = false;
             self.request_ui(UiRequest::Audio(crate::audio::Command::Pause));
             self.status = format!(
-                "已暂停 · {}",
+                "已暂停，{}",
                 self.music
                     .selected_track()
                     .map_or("", |track| track.title.as_str())
@@ -311,7 +311,7 @@ impl App {
         }
         self.play_current();
         self.status = format!(
-            "播放 · {}",
+            "播放，{}",
             self.music
                 .selected_track()
                 .map_or("", |track| track.title.as_str())
@@ -328,7 +328,7 @@ impl App {
             self.play_current();
         }
         self.status = format!(
-            "播放 · {}",
+            "播放，{}",
             self.music
                 .selected_track()
                 .map_or("", |track| track.title.as_str())

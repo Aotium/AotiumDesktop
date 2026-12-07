@@ -501,7 +501,7 @@ impl Launcher {
             .child(
                 footer_bar(
                     colors,
-                    &format!("选中：{picked} · 下载源 {}", self.state.source_label()),
+                    &format!("选中：{picked}，下载源 {}", self.state.source_label()),
                 )
                 .child(primary_button("安装", cx, |this: &mut Launcher, cx| {
                     this.state.start_install();
@@ -572,7 +572,7 @@ impl Launcher {
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_accent))
                     .child(match loader {
-                        Some(loader) => format!("安装完成：{version} · {loader}"),
+                        Some(loader) => format!("安装完成：{version}，{loader}"),
                         None => format!("安装完成：{version}"),
                     }),
             );

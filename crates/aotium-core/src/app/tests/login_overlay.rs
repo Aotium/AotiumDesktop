@@ -178,7 +178,7 @@ fn success_event_updates_the_header_and_the_account_list() {
 
     assert_eq!(
         app.account.label(),
-        "Steve · Minecraft Launcher",
+        "Steve，Minecraft Launcher",
         "header reflects the new session"
     );
     assert_eq!(app.accounts.len(), 1, "account list is refreshed from disk");
@@ -221,7 +221,7 @@ fn signing_in_twice_keeps_both_sessions_and_the_new_one_wins() {
         2,
         "the second login must not replace the first"
     );
-    assert_eq!(app.account.label(), "Steve (1) · HMCL");
+    assert_eq!(app.account.label(), "Steve (1)，HMCL");
     assert!(app.account.file().unwrap().ends_with("Steve (1).json"));
 
     // Opening the manager highlights the numbered session, not the first
@@ -245,7 +245,7 @@ fn signing_in_twice_keeps_both_sessions_and_the_new_one_wins() {
         application: "Prism".to_string(),
         file: third,
     });
-    assert_eq!(app.account.label(), "Steve (2) · Prism");
+    assert_eq!(app.account.label(), "Steve (2)，Prism");
     assert_eq!(app.accounts.len(), 3);
     assert_eq!(app.accounts_ui.selected, 2);
     match &app.login.step {
@@ -278,7 +278,7 @@ fn removing_one_session_leaves_the_other_signed_in() {
     assert_eq!(app.accounts.len(), 1);
     assert_eq!(
         app.account.label(),
-        "Steve (1) · HMCL",
+        "Steve (1)，HMCL",
         "the session survived"
     );
     assert!(app.status.contains("已移除 Steve"), "{}", app.status);
@@ -294,7 +294,7 @@ fn removing_the_active_session_signs_out_even_if_a_namesake_remains() {
 
     assert_eq!(app.account, Account::SignedOut);
     assert_eq!(app.accounts.len(), 1, "the namesake is not touched");
-    assert_eq!(app.accounts[0].label(), "Steve · Minecraft Launcher");
+    assert_eq!(app.accounts[0].label(), "Steve，Minecraft Launcher");
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn offline_login_accepts_a_vanilla_name_without_the_checkbox() {
     type_name(&mut app, "Steve_01");
     app.confirm_offline_login();
 
-    assert_eq!(app.account.label(), "Steve_01 · Offline");
+    assert_eq!(app.account.label(), "Steve_01，Offline");
     let file = app.account.file().expect("an account file was written");
     assert!(file.is_file());
     assert!(file.ends_with("Steve_01.json"));
@@ -411,7 +411,7 @@ fn the_checkbox_allows_any_name_including_chinese() {
     app.toggle_offline_any();
     assert!(app.login.offline_any);
     app.confirm_offline_login();
-    assert_eq!(app.account.label(), "中文名字 空格 · Offline");
+    assert_eq!(app.account.label(), "中文名字 空格，Offline");
     assert!(matches!(app.login.step, LoginStep::Done { .. }));
 }
 
@@ -483,7 +483,7 @@ fn the_account_manager_can_start_a_fresh_login_after_an_offline_one() {
     let (_tmp, mut app) = offline_screen();
     type_name(&mut app, "Steve");
     app.confirm_offline_login();
-    assert_eq!(app.account.label(), "Steve · Offline");
+    assert_eq!(app.account.label(), "Steve，Offline");
 
     // Reopening starts at the identity list with the old text gone.
     app.open_accounts();
@@ -492,7 +492,7 @@ fn the_account_manager_can_start_a_fresh_login_after_an_offline_one() {
     assert!(app.login.offline_name.is_empty());
     assert_eq!(
         app.account.label(),
-        "Steve · Offline",
+        "Steve，Offline",
         "still the current one"
     );
 }

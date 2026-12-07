@@ -280,7 +280,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child(format!("{} · {} 次下载", hit.author, hit.downloads)),
+                    .child(format!("{}，{} 次下载", hit.author, hit.downloads)),
             );
 
         if packs.loading_versions {
@@ -304,7 +304,7 @@ impl Launcher {
         }
         for (index, version) in packs.versions.iter().enumerate() {
             let picked = index == packs.version_pick;
-            let label = format!("{} · {}", version.version_number, version.version_type);
+            let label = format!("{}，{}", version.version_number, version.version_type);
             let date = version
                 .date_published
                 .get(..10)

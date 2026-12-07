@@ -60,9 +60,9 @@ impl Account {
         format!("{}{}", self.player_name, suffix(self.copy))
     }
 
-    /// Header label: `Steve (1) · 官方启动器`.
+    /// Header label: `Steve (1)，官方启动器`.
     pub fn label(&self) -> String {
-        format!("{} · {}", self.name(), self.application)
+        format!("{}，{}", self.name(), self.application)
     }
 }
 
@@ -318,7 +318,7 @@ mod tests {
         let listed = list(tmp.path());
         assert_eq!(listed.len(), 1);
         assert!(listed[0].offline);
-        assert_eq!(listed[0].label(), "Steve · Offline");
+        assert_eq!(listed[0].label(), "Steve，Offline");
     }
 
     #[test]
@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(accounts[0].application, "Minecraft Launcher");
         assert_eq!(accounts[1].copy, 1);
         assert_eq!(accounts[1].application, "自定义启动器");
-        assert_eq!(accounts[1].label(), "Steve (1) · 自定义启动器");
+        assert_eq!(accounts[1].label(), "Steve (1)，自定义启动器");
     }
 
     #[test]
@@ -448,7 +448,7 @@ mod tests {
 
         let accounts = list(tmp.path());
         assert_eq!(accounts.len(), 1);
-        assert_eq!(accounts[0].label(), "Steve · Minecraft Launcher");
+        assert_eq!(accounts[0].label(), "Steve，Minecraft Launcher");
     }
 
     #[test]

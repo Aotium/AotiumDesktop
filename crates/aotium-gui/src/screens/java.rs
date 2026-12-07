@@ -64,7 +64,7 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(format!(
-                        "{} · {}",
+                        "{}，{}",
                         runtime.version(),
                         discover::human_size(runtime.size)
                     )),
@@ -207,12 +207,12 @@ impl Launcher {
                 .text_color(rgb(colors.text_secondary))
                 .child(match aria2_build {
                     Some(build) => format!(
-                        "{} · {} · {}",
+                        "{}，{}，{}",
                         aria2::VERSION,
                         build.target.label(),
                         discover::human_size(build.size)
                     ),
-                    None => format!("{} · 当前平台没有固定构建", aria2::VERSION),
+                    None => format!("{}，当前平台没有固定构建", aria2::VERSION),
                 }),
         );
         if !aria2_progress.is_empty() {
@@ -315,7 +315,7 @@ impl Launcher {
                 .text_size(px(font::CAPTION))
                 .text_color(rgb(colors.text_secondary))
                 .child(format!(
-                    "{} · 通用 JAR · {} · Fabric Maven",
+                    "{}，通用 JAR，{}，Fabric Maven",
                     tinyremapper::VERSION,
                     discover::human_size(tinyremapper::SIZE)
                 )),
@@ -408,23 +408,23 @@ impl Launcher {
             };
         let ar_detail = match (&ar_installed, &ar_latest) {
             (Some(installed), Some(latest)) if ar_update => format!(
-                "{installed} → {} · JDK 28 · {} · Aotium/Arthas",
+                "{installed} → {}，JDK 28，{}，Aotium/Arthas",
                 latest.version,
                 discover::human_size(latest.size)
             ),
             (Some(installed), Some(latest)) => format!(
-                "{installed} · JDK 28 · {} · Aotium/Arthas",
+                "{installed}，JDK 28，{}，Aotium/Arthas",
                 discover::human_size(latest.size)
             ),
             (Some(installed), None) => {
-                format!("{installed} · JDK 28 · Aotium/Arthas")
+                format!("{installed}，JDK 28，Aotium/Arthas")
             }
             (None, Some(latest)) => format!(
-                "{} · JDK 28 · {} · Aotium/Arthas",
+                "{}，JDK 28，{}，Aotium/Arthas",
                 latest.version,
                 discover::human_size(latest.size)
             ),
-            (None, None) => "JDK 28 · Aotium/Arthas".to_string(),
+            (None, None) => "JDK 28，Aotium/Arthas".to_string(),
         };
 
         let mut arthas_card = div().v_flex().w_full().gap(px(space::SM)).p(px(space::LG));

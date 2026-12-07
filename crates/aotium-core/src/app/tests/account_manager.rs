@@ -17,7 +17,7 @@ fn enter_switches_the_active_account() {
     app.open_accounts();
     app.accounts_ui.selected = 0;
     app.activate_selected_account();
-    assert_eq!(app.account.label(), "Alex · Minecraft Launcher");
+    assert_eq!(app.account.label(), "Alex，Minecraft Launcher");
     assert!(app.log.iter().any(|line| line.contains("切换账户")));
 }
 
@@ -35,7 +35,7 @@ fn deleting_needs_two_presses_and_updates_the_list_and_the_header() {
     assert!(!app.accounts_ui.confirm_delete);
     assert_eq!(app.accounts[0].player_name, "Steve");
     // Alex was not the active account, so the header keeps Steve.
-    assert_eq!(app.account.label(), "Steve · Minecraft Launcher");
+    assert_eq!(app.account.label(), "Steve，Minecraft Launcher");
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn an_offline_login_is_written_as_an_account_file() {
     assert!(doc.get("session").is_none(), "no session to refresh");
 
     // And the list has it, selected, labelled by the same file.
-    assert_eq!(app.account.label(), "Offline_Guy · Offline");
+    assert_eq!(app.account.label(), "Offline_Guy，Offline");
     assert!(app.accounts.iter().any(|account| account.offline
         && account.player_name == "Offline_Guy"
         && account.file == file));
@@ -116,7 +116,7 @@ fn switching_away_from_offline_and_back_uses_the_stored_file() {
 
     app.activate_selected_account();
     assert!(matches!(app.account, Account::Offline { .. }));
-    assert_eq!(app.account.label(), "Offline_Guy · Offline");
+    assert_eq!(app.account.label(), "Offline_Guy，Offline");
 
     // A session row is a different file; going back lands on the offline one.
     let session = app
@@ -135,7 +135,7 @@ fn switching_away_from_offline_and_back_uses_the_stored_file() {
         .unwrap();
     app.accounts_ui.selected = index;
     app.activate_selected_account();
-    assert_eq!(app.account.label(), "Offline_Guy · Offline");
+    assert_eq!(app.account.label(), "Offline_Guy，Offline");
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn an_offline_account_is_not_treated_as_a_session_at_startup() {
         "{:?}",
         app.account
     );
-    assert_eq!(app.account.label(), "Steve · Offline");
+    assert_eq!(app.account.label(), "Steve，Offline");
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn activating_an_account_remembers_its_file() {
     app.accounts_ui.selected = alex;
     app.activate_selected_account();
     assert_eq!(app.settings.account, "Alex.json");
-    assert_eq!(app.account.label(), "Alex · Minecraft Launcher");
+    assert_eq!(app.account.label(), "Alex，Minecraft Launcher");
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn the_account_named_in_settings_wins_at_startup() {
     let (_tmp, mut app) = with_accounts();
     app.settings.account = "Alex.json".to_string();
     app.restore_account();
-    assert_eq!(app.account.label(), "Alex · Minecraft Launcher");
+    assert_eq!(app.account.label(), "Alex，Minecraft Launcher");
     assert_eq!(
         app.accounts_ui.selected,
         app.accounts
@@ -215,6 +215,6 @@ fn a_settings_account_that_no_longer_exists_falls_back_to_the_startup_one() {
     app.settings.account = "Gone.json".to_string();
     app.restore_account();
     // The startup default is still Steve; the stale name is replaced by it.
-    assert_eq!(app.account.label(), "Steve · Minecraft Launcher");
+    assert_eq!(app.account.label(), "Steve，Minecraft Launcher");
     assert_eq!(app.settings.account, "Steve.json");
 }

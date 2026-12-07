@@ -110,7 +110,7 @@ impl Launcher {
         let confirm = if self.state.accounts_ui.confirm_delete {
             "再点一次「移除」确认删除"
         } else {
-            "双击账户也可切换 · 移除需要点两次"
+            "双击账户也可切换，移除需要点两次"
         };
 
         div()

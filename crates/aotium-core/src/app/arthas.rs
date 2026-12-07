@@ -48,14 +48,14 @@ impl Default for ArthasUi {
 }
 
 impl ArthasUi {
-    /// `12.3 / 49.6 MiB · 3.1 MiB/s`, or nothing before the first byte.
+    /// `12.3 / 49.6 MiB，3.1 MiB/s`, or nothing before the first byte.
     pub fn progress_text(&self) -> String {
         let (done, total, speed) = self.progress;
         if total == 0 {
             return String::new();
         }
         format!(
-            "{} / {} · {}/s",
+            "{} / {}，{}/s",
             crate::discover::human_size(done),
             crate::discover::human_size(total),
             crate::discover::human_size(speed as u64)

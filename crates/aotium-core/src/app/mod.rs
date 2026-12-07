@@ -339,19 +339,19 @@ pub enum Account {
 }
 
 impl Account {
-    /// `Steve (1) · 官方启动器` — the number is [`crate::accounts::suffix`].
+    /// `Steve (1)，官方启动器` — the number is [`crate::accounts::suffix`].
     pub fn label(&self) -> String {
         match self {
             Account::SignedOut => "未登录".to_string(),
             Account::Offline { name, copy, .. } => {
-                format!("{name}{} · Offline", accounts::suffix(*copy))
+                format!("{name}{}，Offline", accounts::suffix(*copy))
             }
             Account::SignedIn {
                 name,
                 copy,
                 application,
                 ..
-            } => format!("{name}{} · {application}", accounts::suffix(*copy)),
+            } => format!("{name}{}，{application}", accounts::suffix(*copy)),
         }
     }
 
@@ -1548,7 +1548,7 @@ impl App {
         } else {
             format!("离线（{}）", credentials.username)
         };
-        self.log(format!("准备启动 {} · {session}", version.dir));
+        self.log(format!("准备启动 {}，{session}", version.dir));
         self.status = format!("正在准备启动 {}…", version.dir);
         self.request(Effect::Launch {
             dir: version.dir,

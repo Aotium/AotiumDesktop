@@ -128,7 +128,7 @@ fn account_label_distinguishes_signed_out_and_in() {
             file: PathBuf::from("/acc/Steve.json"),
         }
         .label(),
-        "Steve · 官方启动器"
+        "Steve，官方启动器"
     );
     // A repeated session says which one it is.
     assert_eq!(
@@ -139,6 +139,6 @@ fn account_label_distinguishes_signed_out_and_in() {
             file: PathBuf::from("/acc/Steve (2).json"),
         }
         .label(),
-        "Steve (2) · 官方启动器"
+        "Steve (2)，官方启动器"
     );
 }

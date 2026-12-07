@@ -328,7 +328,7 @@ impl App {
                     application: application.clone(),
                 };
                 self.status = format!("登录成功：{shown}");
-                self.log(format!("登录成功：{shown} · {application}"));
+                self.log(format!("登录成功：{shown}，{application}"));
                 self.log(format!("凭据已保存到 {}", file.display()));
                 if let Some((index, _)) = saved {
                     self.accounts_ui.selected = index;

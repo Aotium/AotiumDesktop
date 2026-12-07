@@ -31,7 +31,7 @@ pub struct FabricInstance {
 
 impl FabricInstance {
     pub fn label(&self) -> String {
-        format!("{} · Minecraft {}", self.dir, self.game_version)
+        format!("{}，Minecraft {}", self.dir, self.game_version)
     }
 }
 
@@ -223,7 +223,7 @@ impl App {
             self.mods.version_pick = 0;
             self.mods.message = None;
             self.log(format!(
-                "Modrinth：安装到 {} · Minecraft {}",
+                "Modrinth：安装到 {}，Minecraft {}",
                 instance.dir, instance.game_version
             ));
         }

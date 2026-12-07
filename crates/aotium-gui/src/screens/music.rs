@@ -213,11 +213,11 @@ impl Launcher {
             Some(library) => {
                 let missing = library.missing();
                 let summary = format!(
-                    "{} · {}{}",
+                    "{}，{}{}",
                     library.version,
                     discover::human_size(library.total_size()),
                     if missing > 0 {
-                        format!(" · {missing} 个文件缺失")
+                        format!("，{missing} 个文件缺失")
                     } else {
                         String::new()
                     }

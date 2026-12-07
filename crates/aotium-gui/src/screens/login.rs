@@ -234,7 +234,7 @@ impl Launcher {
                     div()
                         .text_size(px(font::BODY))
                         .text_color(rgb(colors.text_accent))
-                        .child(format!("登录成功：{player} · {application}")),
+                        .child(format!("登录成功：{player}，{application}")),
                 );
                 hint = "点「关闭」返回".to_string();
             }
