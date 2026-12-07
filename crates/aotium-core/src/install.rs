@@ -1119,6 +1119,25 @@ fn rename_plan(
         if let Ok(rest) = extraction.into.strip_prefix(&old_prefix) {
             extraction.into = new_prefix.join(rest);
         }
+        // The extraction target is a directory *named* after the version it was
+        // downloaded as (`1.12.2-natives`), so the prefix rewrite above leaves
+        // the old id in the folder name while the launch looks for
+        // `<instance>-natives`. Rename it, both on disk and in the plan.
+        let old_natives = format!("{old_id}-natives");
+        if extraction.into.file_name().and_then(|name| name.to_str()) == Some(&old_natives) {
+            let renamed = extraction.into.with_file_name(format!("{new_id}-natives"));
+            // The plan's paths are relative to the game root.
+            let (from, to) = (root.join(&extraction.into), root.join(&renamed));
+            if from.is_dir() && !to.exists() {
+                std::fs::rename(&from, &to).map_err(|error| {
+                    Error::io(
+                        format!("无法把 {} 移动到 {}", from.display(), to.display()),
+                        error,
+                    )
+                })?;
+            }
+            extraction.into = renamed;
+        }
     }
     plan.id = new_id.to_string();
     Ok(())
@@ -1548,6 +1567,16 @@ mod tests {
                 1,
             )],
         );
+        // A vanilla install extracts the natives under the id it was downloaded
+        // as; the profile is renamed afterwards.
+        let natives = dir.join(format!("{old}-natives"));
+        std::fs::create_dir_all(&natives).unwrap();
+        plan = plan.with_extractions(vec![mdt::Extraction {
+            jar: PathBuf::from("versions").join(old).join("lwjgl.jar"),
+            into: PathBuf::from("versions")
+                .join(old)
+                .join(format!("{old}-natives")),
+        }]);
 
         rename_plan(&mut plan, root, "pack-test-1.0.0").unwrap();
 
@@ -1555,6 +1584,15 @@ mod tests {
         assert_eq!(
             plan.entries[0].path,
             PathBuf::from("versions/pack-test-1.0.0/pack-test-1.0.0.jar")
+        );
+        assert_eq!(
+            plan.extractions[0].into,
+            PathBuf::from("versions/pack-test-1.0.0/pack-test-1.0.0-natives")
+        );
+        assert!(
+            root.join("versions/pack-test-1.0.0/pack-test-1.0.0-natives")
+                .is_dir(),
+            "the natives directory on disk is renamed too"
         );
         let profile =
             std::fs::read_to_string(root.join("versions/pack-test-1.0.0/pack-test-1.0.0.json"))

@@ -17,6 +17,25 @@ pub(super) fn find_natives(
             candidates.push(versions.join(parent).join(format!("{parent}-natives")));
         }
     }
+    // An instance renamed after its install keeps the `-natives` directory it
+    // was downloaded under (`1.12.2-natives` inside `versions/原版1.12.2`),
+    // because renaming rewrote the directory prefix but not that folder's own
+    // name. Accept it when it is the only natives directory beside the version.
+    let beside: Vec<PathBuf> = std::fs::read_dir(version_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().ends_with("-natives"))
+        })
+        .collect();
+    if let [only] = beside.as_slice() {
+        candidates.push(only.clone());
+    }
     candidates.into_iter().find(|path| path.is_dir())
 }
 

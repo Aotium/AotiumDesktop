@@ -1500,6 +1500,22 @@ fn a_loader_profile_can_borrow_the_parents_jar_and_natives() {
     );
 }
 
+#[test]
+fn a_renamed_instance_finds_the_natives_it_was_installed_under() {
+    let tmp = tempfile::tempdir().unwrap();
+    let versions = tmp.path().join("versions");
+    // `原版1.12.2` was installed as 1.12.2 and renamed afterwards, so the
+    // natives directory kept its download id.
+    let dir = versions.join("原版1.12.2");
+    std::fs::create_dir_all(dir.join("1.12.2-natives")).unwrap();
+    std::fs::create_dir_all(dir.join("logs")).unwrap();
+
+    assert_eq!(
+        find_natives(&dir, "原版1.12.2", &[]),
+        Some(dir.join("1.12.2-natives"))
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_lwjgl_32_natives_path_is_mirrored_when_the_data_directory_is_not_ascii() {
