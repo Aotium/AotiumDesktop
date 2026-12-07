@@ -54,10 +54,19 @@ pub fn command(request: &Request) -> Command {
     }
     // Conflicts are expected in a full client jar (two members mapped to the
     // same name); the tool picks one and logs it. `--threads` uses the machine.
-    command.arg("--ignoreConflicts").arg(format!(
-        "--threads={}",
-        std::thread::available_parallelism().map_or(1, |count| count.get())
-    ));
+    // `--fixPackageAccess` widens the `protected`/package-private members the
+    // mappings moved to another package: 1.12.2's `BiomeDecorator` lives in
+    // `net.minecraft.world.biome` in the official jar, so `BiomePlains` may
+    // write its protected fields there, and the named mapping puts it in
+    // `net.minecraft.world.gen.feature.decorator`. Without the flag the game
+    // dies on the first such access with an `IllegalAccessError`.
+    command
+        .arg("--ignoreConflicts")
+        .arg("--fixPackageAccess")
+        .arg(format!(
+            "--threads={}",
+            std::thread::available_parallelism().map_or(1, |count| count.get())
+        ));
     command
 }
 
@@ -158,6 +167,9 @@ mod tests {
         );
         assert_eq!(args[7], "/data/libraries/lwjgl.jar");
         assert!(args.iter().any(|arg| arg == "--ignoreConflicts"));
+        // Without this, a renamed profile dies on the first `protected` member
+        // the mapping moved to another package (1.12.2's `IllegalAccessError`).
+        assert!(args.iter().any(|arg| arg == "--fixPackageAccess"));
         assert!(args.iter().any(|arg| arg.starts_with("--threads=")));
     }
 
