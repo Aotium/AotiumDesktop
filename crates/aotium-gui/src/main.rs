@@ -378,7 +378,6 @@ impl Launcher {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TitlebarMenu {
     File,
-    Account,
     Run,
     Debug,
     Help,
@@ -611,17 +610,6 @@ fn titlebar_menu_popup(
                 cx,
                 |this, cx| this.open_data_folder(cx),
             )),
-        TitlebarMenu::Account => popup.child(titlebar_menu_row(
-            "titlebar-menu-login",
-            "登录(L)…",
-            colors,
-            cx,
-            |this, cx| {
-                this.titlebar_menu = None;
-                this.state.open_login();
-                this.refresh(cx);
-            },
-        )),
         TitlebarMenu::Run => popup
             .child(titlebar_menu_row(
                 "titlebar-menu-copy-command",
@@ -707,8 +695,7 @@ impl Launcher {
     /// Returns whether the key belonged to the menu bar, so the focus walk never
     /// sees a mnemonic it would otherwise ignore.
     fn on_mnemonic(&mut self, letter: char, cx: &mut Context<Self>) -> bool {
-        // An open menu picks its own letters first: 文件 → 打开数据目录(O)…,
-        // 账户 → 登录(L)…
+        // An open menu picks its own letters first: 文件 → 打开数据目录(O)…
         match (self.titlebar_menu, letter) {
             (Some(TitlebarMenu::File), 'I') => {
                 self.import_modpack(cx);
@@ -720,12 +707,6 @@ impl Launcher {
             }
             (Some(TitlebarMenu::File), 'O') => {
                 self.open_data_folder(cx);
-                return true;
-            }
-            (Some(TitlebarMenu::Account), 'L') => {
-                self.titlebar_menu = None;
-                self.state.open_login();
-                self.refresh(cx);
                 return true;
             }
             (Some(TitlebarMenu::Run), 'C') => {
@@ -751,7 +732,6 @@ impl Launcher {
         }
         let menu = match letter {
             'F' => TitlebarMenu::File,
-            'A' => TitlebarMenu::Account,
             'R' => TitlebarMenu::Run,
             'D' => TitlebarMenu::Debug,
             'H' => TitlebarMenu::Help,
@@ -1178,13 +1158,6 @@ impl Render for Launcher {
                                 "titlebar-menu-file",
                                 "文件(F)",
                                 TitlebarMenu::File,
-                                colors,
-                                cx,
-                            ))
-                            .child(self.titlebar_menu_entry(
-                                "titlebar-menu-account",
-                                "账户(A)",
-                                TitlebarMenu::Account,
                                 colors,
                                 cx,
                             ))
