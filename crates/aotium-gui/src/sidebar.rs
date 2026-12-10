@@ -78,15 +78,17 @@ impl Page {
         }
     }
 
-    /// One sidebar row: the page's icon plus its label.
+    /// One sidebar row: the page's icon and, unless the sidebar is compact, its
+    /// label.
     fn row(
         self,
         picked: bool,
+        compact: bool,
         colors: &'static crate::design_tokens::color::Palette,
         cx: &mut Context<Launcher>,
     ) -> impl IntoElement {
         let focused = crate::focus::register_row(cx, move |this, cx| this.navigate(self, cx));
-        div()
+        let row = div()
             .id(self.id())
             .h_flex()
             .items_center()
@@ -108,8 +110,13 @@ impl Page {
                 } else {
                     colors.text_secondary
                 },
-            ))
-            .child(
+            ));
+        // Compact: the icon alone, centered in the narrow strip. The label is
+        // the only thing that goes; the row keeps its size and behaviour.
+        let row = if compact {
+            row.justify_center()
+        } else {
+            row.child(
                 div()
                     .text_size(px(font::BODY))
                     .text_color(rgb(if picked {
@@ -124,11 +131,12 @@ impl Page {
                     }))
                     .child(self.label()),
             )
-            .on_click(
-                cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                    this.navigate(self, cx);
-                }),
-            )
+        };
+        row.on_click(
+            cx.listener(move |this: &mut Launcher, _event, _window, cx| {
+                this.navigate(self, cx);
+            }),
+        )
     }
 }
 
@@ -159,14 +167,22 @@ impl Launcher {
     pub(crate) fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         let active = Page::of(self.state.screen);
+        // Compact is the icon-only strip; the wide form (icons plus names) is
+        // the default. The player model needs room, so the strip leaves it out
+        // rather than squeezing it to a sliver.
+        let compact = self.state.settings.sidebar_compact;
         let mut nav = div().v_flex();
         for page in Page::ALL {
-            nav = nav.child(page.row(page == active, colors, cx));
+            nav = nav.child(page.row(page == active, compact, colors, cx));
         }
 
         div()
             .v_flex()
-            .w(px(layout::SIDEBAR))
+            .w(px(if compact {
+                layout::SIDEBAR_COMPACT
+            } else {
+                layout::SIDEBAR
+            }))
             .h_full()
             .pt(px(space::XS))
             .gap(px(space::XL))
@@ -191,12 +207,14 @@ impl Launcher {
                     // The gap's height depends on the window, so the picture
                     // fills it and keeps its aspect instead of forcing a size
                     // that would push the Settings row down.
-                    slot = slot.child(
-                        img(texture)
-                            .w_full()
-                            .h_full()
-                            .object_fit(ObjectFit::Contain),
-                    );
+                    if !compact {
+                        slot = slot.child(
+                            img(texture)
+                                .w_full()
+                                .h_full()
+                                .object_fit(ObjectFit::Contain),
+                        );
+                    }
                 }
                 // A press on the slot arms a rotation; the window root follows
                 // the pointer from there, so the drag keeps working outside the
@@ -214,6 +232,6 @@ impl Launcher {
             })
             // Settings closes the sidebar: like a preference pane, it belongs
             // below the pages, not among them.
-            .child(Page::Settings.row(active == Page::Settings, colors, cx))
+            .child(Page::Settings.row(active == Page::Settings, compact, colors, cx))
     }
 }

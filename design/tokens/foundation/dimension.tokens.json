@@ -94,6 +94,12 @@
         "unit": "px"
       }
     },
+    "sidebarCompact": {
+      "$value": {
+        "value": 48,
+        "unit": "px"
+      }
+    },
     "details": {
       "$value": {
         "value": 352,

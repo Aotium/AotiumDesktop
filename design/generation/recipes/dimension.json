@@ -4,7 +4,7 @@
   "spacing": { "xxs": 50, "xs": 100, "sm": 200, "md": 300, "lg": 400, "xl": 600, "xxl": 800, "xxxl": 1200 },
   "layout": {
     "windowWidth": 29000, "windowHeight": 19000, "minWidth": 24000, "minHeight": 16000,
-    "sidebar": 4600, "details": 8800, "inspector": 7000, "musicVersions": 5500,
+    "sidebar": 4600, "sidebarCompact": 1200, "details": 8800, "inspector": 7000, "musicVersions": 5500,
     "dialog": 12000, "panelHeight": 6800, "progressMax": 7000, "rowHeight": 900,
     "controlHeight": 900, "checkbox": 400, "statusDot": 200, "loaderDot": 150,
     "icon": 600, "indicatorWidth": 75, "indicatorHeight": 400, "labelWidth": 2000, "metadataWidth": 2400,

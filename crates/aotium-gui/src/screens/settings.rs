@@ -260,6 +260,27 @@ impl Launcher {
                     .v_flex()
                     .gap(px(space::XXS))
                     .child(checkbox(
+                        "侧边栏只显示图标",
+                        self.state.settings.sidebar_compact,
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.state.settings.sidebar_compact =
+                                !this.state.settings.sidebar_compact;
+                            this.refresh(cx);
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(font::CAPTION))
+                            .text_color(rgb(colors.text_secondary))
+                            .child("关闭时显示图标和文字（默认）；开启后缩成一条只有图标的窄边。"),
+                    ),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(space::XXS))
+                    .child(checkbox(
                         "在侧边栏显示玩家模型",
                         self.state.settings.show_player_model,
                         cx,

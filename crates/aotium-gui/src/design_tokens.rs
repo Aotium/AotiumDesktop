@@ -36,6 +36,7 @@ pub mod layout {
     pub const PROGRESS_MAX: f32 = 280.0;
     pub const ROW_HEIGHT: f32 = 36.0;
     pub const SIDEBAR: f32 = 184.0;
+    pub const SIDEBAR_COMPACT: f32 = 48.0;
     pub const SLIDER_MIN: f32 = 80.0;
     pub const STATUS_DOT: f32 = 8.0;
     pub const TRACK_GROUP: f32 = 52.0;

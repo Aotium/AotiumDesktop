@@ -1,8 +1,9 @@
 //! `data/配置.toml` — state that should outlive a run.
 //!
 //! Only things the launcher genuinely owns live here: the heap size, the window
-//! size, the color theme and accent color, whether the sidebar draws the player
-//! model, the download screen's kind filter, which saved account was last active
+//! size, the color theme and accent color, the sidebar's width (names or icons
+//! only), whether it draws the player model, the download screen's kind filter,
+//! which saved account was last active
 //! (by file name, never its tokens), and the single GitHub proxy used by every
 //! GitHub download (Java, aria2, AOT runtime setup). The download source is deliberately *not*
 //! persisted (a one-off switch should not become the new normal), and nothing
@@ -49,6 +50,9 @@ pub struct Settings {
     pub theme: Theme,
     /// The accent color as `#RRGGBB`. Kept as text so a hand edit is readable.
     pub accent: String,
+    /// Whether the sidebar shows only page icons instead of icons plus labels.
+    /// Off (the default) is the wide sidebar with names.
+    pub sidebar_compact: bool,
     /// Whether the sidebar draws the signed-in player's 3D model. Turning it off
     /// only hides the preview (and stops its renderer); the account and its
     /// cached textures are untouched.
@@ -72,6 +76,7 @@ impl Default for Settings {
             github_proxy: String::new(),
             theme: Theme::Light,
             accent: Settings::DEFAULT_ACCENT.to_string(),
+            sidebar_compact: false,
             show_player_model: true,
             download_filter: crate::app::VersionFilter::All,
             account: String::new(),
@@ -246,6 +251,7 @@ mod tests {
             github_proxy: "gh-proxy.com".into(),
             theme: Theme::Dark,
             accent: "#C7534E".into(),
+            sidebar_compact: true,
             show_player_model: false,
             download_filter: crate::app::VersionFilter::Snapshot,
             account: "Steve (1).json".into(),
