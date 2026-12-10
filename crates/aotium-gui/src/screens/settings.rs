@@ -171,6 +171,48 @@ impl Launcher {
             );
         }
 
+        // Three sidebar presentations, as a segmented picker like the download
+        // screen's version filter.
+        let mut sidebar_modes = div().h_flex().items_center().gap(px(space::XS));
+        for mode in [
+            aotium_core::settings::SidebarMode::Full,
+            aotium_core::settings::SidebarMode::Compact,
+            aotium_core::settings::SidebarMode::Hover,
+        ] {
+            let picked = self.state.settings.sidebar_mode == mode;
+            let focused = focus::register_row(cx, move |this, cx| {
+                this.state.settings.sidebar_mode = mode;
+                this.refresh(cx);
+            });
+            sidebar_modes = sidebar_modes.child(
+                div()
+                    .id(format!("sidebar-mode-{}", mode.label()))
+                    .px(px(space::MD))
+                    .py(px(space::SM))
+                    .cursor_pointer()
+                    .bg(rgb(if picked {
+                        colors.fill_primary
+                    } else if focused {
+                        colors.hover
+                    } else {
+                        colors.canvas
+                    }))
+                    .text_color(rgb(if picked {
+                        colors.text_on_fill
+                    } else {
+                        colors.text_secondary
+                    }))
+                    .text_size(px(font::CAPTION))
+                    .on_click(
+                        cx.listener(move |this: &mut Launcher, _event, _window, cx| {
+                            this.state.settings.sidebar_mode = mode;
+                            this.refresh(cx);
+                        }),
+                    )
+                    .child(mode.label()),
+            );
+        }
+
         let appearance = div()
             .v_flex()
             .gap(px(space::MD))
@@ -258,23 +300,29 @@ impl Launcher {
             .child(
                 div()
                     .v_flex()
-                    .gap(px(space::XXS))
-                    .child(checkbox(
-                        "侧边栏只显示图标",
-                        self.state.settings.sidebar_compact,
-                        cx,
-                        |this: &mut Launcher, cx| {
-                            this.state.settings.sidebar_compact =
-                                !this.state.settings.sidebar_compact;
-                            this.refresh(cx);
-                        },
-                    ))
+                    .gap(px(space::SM))
+                    // The caption sits above the picker: three labels do not fit
+                    // beside it at the minimum window width.
                     .child(
                         div()
-                            .text_size(px(font::CAPTION))
-                            .text_color(rgb(colors.text_secondary))
-                            .child("关闭时显示图标和文字（默认）；开启后缩成一条只有图标的窄边。"),
-                    ),
+                            .v_flex()
+                            .gap(px(space::XXS))
+                            .child(
+                                div()
+                                    .text_size(px(font::BODY))
+                                    .text_color(rgb(colors.text_primary))
+                                    .child("侧边栏"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(font::CAPTION))
+                                    .text_color(rgb(colors.text_secondary))
+                                    .child(
+                                        "悬停展开：平常只有图标，鼠标移到侧边栏上时变为完整版本。",
+                                    ),
+                            ),
+                    )
+                    .child(sidebar_modes),
             )
             .child(
                 div()

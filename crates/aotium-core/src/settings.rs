@@ -31,6 +31,35 @@ pub enum Theme {
     Dark,
 }
 
+/// How wide the sidebar is and what it shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarMode {
+    /// Icons plus labels, at the full width.
+    #[default]
+    Full,
+    /// Icons only, always the narrow strip.
+    Compact,
+    /// The narrow strip at rest, the full sidebar while the pointer is over it.
+    Hover,
+}
+
+impl SidebarMode {
+    /// What the settings page calls this mode.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "图标 + 文字",
+            Self::Compact => "仅图标",
+            Self::Hover => "悬停展开",
+        }
+    }
+
+    /// Whether the strip is the narrow one while nothing is hovered.
+    pub fn starts_compact(self) -> bool {
+        !matches!(self, Self::Full)
+    }
+}
+
 /// Persisted state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -50,9 +79,9 @@ pub struct Settings {
     pub theme: Theme,
     /// The accent color as `#RRGGBB`. Kept as text so a hand edit is readable.
     pub accent: String,
-    /// Whether the sidebar shows only page icons instead of icons plus labels.
-    /// Off (the default) is the wide sidebar with names.
-    pub sidebar_compact: bool,
+    /// How the sidebar presents its pages: full width with labels, an icon-only
+    /// strip, or a strip that expands while hovered.
+    pub sidebar_mode: SidebarMode,
     /// Whether the sidebar draws the signed-in player's 3D model. Turning it off
     /// only hides the preview (and stops its renderer); the account and its
     /// cached textures are untouched.
@@ -76,7 +105,7 @@ impl Default for Settings {
             github_proxy: String::new(),
             theme: Theme::Light,
             accent: Settings::DEFAULT_ACCENT.to_string(),
-            sidebar_compact: false,
+            sidebar_mode: SidebarMode::Full,
             show_player_model: true,
             download_filter: crate::app::VersionFilter::All,
             account: String::new(),
@@ -127,6 +156,18 @@ pub fn load(path: &Path) -> (Settings, Option<String>) {
             )
         }
     };
+    // The sidebar used to be a plain `sidebar_compact` bool. Read it so a file
+    // written by that build keeps the choice instead of snapping back to full.
+    let legacy_compact = toml::from_str::<toml::Value>(&text)
+        .ok()
+        .filter(|document| document.get("sidebar_mode").is_none())
+        .and_then(|document| {
+            document
+                .get("sidebar_compact")
+                .and_then(|value| value.as_bool())
+        })
+        .unwrap_or(false);
+
     match toml::from_str::<Settings>(&text) {
         Ok(settings) if settings.version > Settings::CURRENT_VERSION => (
             Settings::default(),
@@ -136,7 +177,12 @@ pub fn load(path: &Path) -> (Settings, Option<String>) {
                 settings.version
             )),
         ),
-        Ok(settings) => settings.clamped(),
+        Ok(mut settings) => {
+            if legacy_compact && settings.sidebar_mode == SidebarMode::Full {
+                settings.sidebar_mode = SidebarMode::Compact;
+            }
+            settings.clamped()
+        }
         Err(error) => (
             Settings::default(),
             Some(format!(
@@ -251,7 +297,7 @@ mod tests {
             github_proxy: "gh-proxy.com".into(),
             theme: Theme::Dark,
             accent: "#C7534E".into(),
-            sidebar_compact: true,
+            sidebar_mode: SidebarMode::Hover,
             show_player_model: false,
             download_filter: crate::app::VersionFilter::Snapshot,
             account: "Steve (1).json".into(),
@@ -327,6 +373,24 @@ mod tests {
         );
         assert_eq!(normalize_accent_hex("#abc"), None);
         assert_eq!(normalize_accent_hex("#gggggg"), None);
+    }
+
+    #[test]
+    fn a_legacy_compact_choice_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = Settings::path(tmp.path());
+        std::fs::write(&path, "version = 1\nsidebar_compact = true\n").unwrap();
+        let (settings, note) = load(&path);
+        assert!(note.is_none());
+        assert_eq!(settings.sidebar_mode, SidebarMode::Compact);
+
+        // An explicit mode wins over the leftover key.
+        std::fs::write(
+            &path,
+            "version = 1\nsidebar_compact = true\nsidebar_mode = \"full\"\n",
+        )
+        .unwrap();
+        assert_eq!(load(&path).0.sidebar_mode, SidebarMode::Full);
     }
 
     #[test]

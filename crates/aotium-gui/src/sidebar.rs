@@ -1,6 +1,7 @@
 //! Sidebar pages and the switch between the screens.
 
 use super::*;
+use aotium_core::settings::SidebarMode;
 
 /// The sidebar's pages, in display order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,16 +168,23 @@ impl Launcher {
     pub(crate) fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         let active = Page::of(self.state.screen);
-        // Compact is the icon-only strip; the wide form (icons plus names) is
-        // the default. The player model needs room, so the strip leaves it out
-        // rather than squeezing it to a sliver.
-        let compact = self.state.settings.sidebar_compact;
+        // Full is icons plus names; compact is the icon-only strip; hover starts
+        // as the strip and grows while the pointer is over the sidebar. The
+        // player model needs room, so the strip leaves it out rather than
+        // squeezing it to a sliver.
+        let expanded = match self.state.settings.sidebar_mode {
+            SidebarMode::Full => true,
+            SidebarMode::Compact => false,
+            SidebarMode::Hover => self.sidebar_hovered,
+        };
+        let compact = !expanded;
         let mut nav = div().v_flex();
         for page in Page::ALL {
             nav = nav.child(page.row(page == active, compact, colors, cx));
         }
 
         div()
+            .id("sidebar")
             .v_flex()
             .w(px(if compact {
                 layout::SIDEBAR_COMPACT
@@ -188,6 +196,16 @@ impl Launcher {
             .gap(px(space::XL))
             .border_r(px(stroke::THIN))
             .border_color(rgb(colors.border_default))
+            // Only `Hover` reacts, but tracking it always keeps the state honest
+            // when the mode is switched under a stationary pointer.
+            .on_hover(
+                cx.listener(|this: &mut Launcher, hovered: &bool, _window, cx| {
+                    if this.sidebar_hovered != *hovered {
+                        this.sidebar_hovered = *hovered;
+                        cx.notify();
+                    }
+                }),
+            )
             .child(nav)
             // The player's skin fills the gap between the pages and Settings,
             // bottom-aligned so the model stands on the same line whatever the

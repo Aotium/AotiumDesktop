@@ -114,6 +114,8 @@ struct Launcher {
     install_log: LogView,
     /// The player's skin in the sidebar; empty for an offline account.
     skin_preview: skin::SkinPreview,
+    /// Whether the pointer is over the sidebar, for the hover-expanded mode.
+    sidebar_hovered: bool,
     /// The download cursor last seen, so keyboard movement can scroll it into
     /// view without fighting the user's own wheel/drag scrolling.
     download_cursor_seen: usize,
@@ -333,6 +335,7 @@ impl Launcher {
             icon_client,
             install_log: LogView::default(),
             skin_preview: skin::SkinPreview::default(),
+            sidebar_hovered: false,
             download_cursor_seen: 0,
             log_file,
             focus_handle,
