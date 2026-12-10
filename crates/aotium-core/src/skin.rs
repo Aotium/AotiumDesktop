@@ -1,9 +1,10 @@
-//! Where a player's skin texture comes from.
+//! Where a player's textures come from.
 //!
 //! Mojang's session server publishes a profile for every real (Microsoft) UUID,
-//! with the skin URL among its signed `textures` property. The endpoint needs no
-//! token — the UUID is public — but an offline identity has no profile at all,
-//! which is exactly why the launcher only draws a skin for a signed-in session.
+//! with the skin and cape URLs among its signed `textures` property. The
+//! endpoint needs no token — the UUID is public — but an offline identity has no
+//! profile at all, which is exactly why the launcher only draws a player for a
+//! signed-in session.
 
 use base64::Engine as _;
 
@@ -11,11 +12,20 @@ use crate::error::{Error, Result};
 
 const PROFILE: &str = "https://sessionserver.mojang.com/session/minecraft/profile";
 
-/// Download the skin PNG for `uuid`.
+/// The PNGs a profile points at.
+pub struct Textures {
+    /// The player's skin. Every profile has one.
+    pub skin: Vec<u8>,
+    /// The cape, when the profile declares one. `None` means the player has no
+    /// cape, which is different from "the download failed" (an error).
+    pub cape: Option<Vec<u8>>,
+}
+
+/// Download the skin (and cape, if any) for `uuid`.
 ///
-/// Fails with a network error when the player has no skin or the texture host is
-/// unreachable; the caller keeps whatever it cached last time.
-pub fn fetch(client: &reqwest::blocking::Client, uuid: &str) -> Result<Vec<u8>> {
+/// Fails with a network error when the profile or a texture cannot be read; the
+/// caller keeps whatever it cached last time.
+pub fn fetch(client: &reqwest::blocking::Client, uuid: &str) -> Result<Textures> {
     let profile: serde_json::Value = client
         .get(format!("{PROFILE}/{uuid}"))
         .send()
@@ -42,26 +52,41 @@ pub fn fetch(client: &reqwest::blocking::Client, uuid: &str) -> Result<Vec<u8>> 
         .map_err(|error| Error::network(format!("皮肤属性不是 base64：{error}")))?;
     let textures: serde_json::Value = serde_json::from_slice(&decoded)
         .map_err(|error| Error::network(format!("皮肤属性不是 JSON：{error}")))?;
-    let url = textures
-        .get("textures")
-        .and_then(|textures| textures.get("SKIN"))
-        .and_then(|skin| skin.get("url"))
-        .and_then(|url| url.as_str())
-        .ok_or_else(|| Error::network("玩家没有设置皮肤"))?;
-
-    // Mojang still hands out `http://` texture URLs. The host serves https, and
-    // plain http is blocked on some networks, so ask for the secure scheme.
-    let url = match url.strip_prefix("http://") {
-        Some(rest) => format!("https://{rest}"),
-        None => url.to_string(),
+    let texture_url = |kind: &str| {
+        textures
+            .get("textures")
+            .and_then(|textures| textures.get(kind))
+            .and_then(|texture| texture.get("url"))
+            .and_then(|url| url.as_str())
+            .map(secure)
     };
 
+    let skin = texture_url("SKIN").ok_or_else(|| Error::network("玩家没有设置皮肤"))?;
+    let cape = texture_url("CAPE")
+        .map(|url| download(client, &url, "披风"))
+        .transpose()?;
+    Ok(Textures {
+        skin: download(client, &skin, "皮肤")?,
+        cape,
+    })
+}
+
+/// Mojang still hands out `http://` texture URLs. The host serves https, and
+/// plain http is blocked on some networks, so ask for the secure scheme.
+fn secure(url: &str) -> String {
+    match url.strip_prefix("http://") {
+        Some(rest) => format!("https://{rest}"),
+        None => url.to_string(),
+    }
+}
+
+fn download(client: &reqwest::blocking::Client, url: &str, what: &str) -> Result<Vec<u8>> {
     let png = client
-        .get(&url)
+        .get(url)
         .send()
         .and_then(|response| response.error_for_status())
-        .map_err(|error| Error::network(format!("下载皮肤失败：{error}")))?
+        .map_err(|error| Error::network(format!("下载{what}失败：{error}")))?
         .bytes()
-        .map_err(|error| Error::network(format!("读取皮肤失败：{error}")))?;
+        .map_err(|error| Error::network(format!("读取{what}失败：{error}")))?;
     Ok(png.to_vec())
 }
