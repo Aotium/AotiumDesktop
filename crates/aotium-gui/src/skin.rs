@@ -10,13 +10,14 @@
 //! refresh (startup, and every token refresh before a launch) then replaces the
 //! picture only when the textures really changed.
 //!
-//! Rendering runs on its own thread — eidolon builds a wgpu device for the
-//! offscreen pass — and the result is a plain RGBA image that GPUI uploads like
-//! any other picture.
+//! Rendering happens on one thread per account. It owns the wgpu renderer and
+//! the built model, so dragging only costs a re-render of the same scene, and
+//! the UI thread never blocks on the GPU.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 
 use eidolon::back_equipment::{BackEquipment, BackEquipmentKind};
@@ -41,26 +42,78 @@ const ZOOM: f32 = 1.95;
 /// the body; this much still reads as "facing you" while the cape shows along
 /// the player's far side.
 const YAW: f32 = 145.0;
+/// Degrees of turn per pixel dragged, the same feel as eidolon's own preview.
+const DRAG_SENSITIVITY: f32 = 0.4;
+
+/// Work for the render thread.
+enum Job {
+    /// New textures to build the model from.
+    Load {
+        skin: Vec<u8>,
+        cape: Option<Vec<u8>>,
+        fingerprint: u64,
+    },
+    /// Turn to this yaw (degrees) and render.
+    Yaw(f32),
+    /// The fetch thread is done, whether it produced textures or not.
+    FetchDone,
+    Failed(String),
+}
+
+enum SkinEvent {
+    Rendered {
+        image: Arc<RenderImage>,
+        /// The yaw this frame was rendered at.
+        yaw: f32,
+    },
+    FetchDone,
+    Failed(String),
+}
 
 /// What the sidebar's skin slot currently has.
-#[derive(Default)]
 pub(crate) struct SkinPreview {
     /// The account file the slot belongs to; `None` when nobody is signed in.
     account: Option<PathBuf>,
-    /// The player's UUID, for asking Mojang about the skin.
+    /// The player's UUID, for asking Mojang about the textures.
     uuid: Option<String>,
     /// Where that player's skin PNG is cached.
     cache: Option<PathBuf>,
     /// Where the cape PNG is cached; written only when the profile has a cape.
     cape_cache: Option<PathBuf>,
     texture: Option<Arc<RenderImage>>,
-    /// Hash of the PNG bytes behind `texture`: a refresh that brings the same
-    /// skin back must not repaint the sidebar.
-    fingerprint: Option<u64>,
-    /// A worker is rendering or fetching for `account`.
-    busy: bool,
+    /// Rotation on screen, in degrees. Only yaw: the camera never pitches.
+    yaw: f32,
+    /// The yaw the last frame arrived at, so a drag knows it is ahead.
+    rendered_yaw: Option<f32>,
+    /// Pointer x at the previous move while the left button is down.
+    dragging: Option<f32>,
+    /// Commands for the render thread. Dropping it ends the thread.
+    jobs: Option<Sender<Job>>,
+    /// A frame was requested and has not come back yet.
+    awaiting_frame: bool,
+    /// A cache read or network fetch is running.
+    fetching: bool,
     /// Account whose token was just refreshed; the next frame re-fetches.
     refresh: Option<PathBuf>,
+}
+
+impl Default for SkinPreview {
+    fn default() -> Self {
+        Self {
+            account: None,
+            uuid: None,
+            cache: None,
+            cape_cache: None,
+            texture: None,
+            yaw: YAW,
+            rendered_yaw: None,
+            dragging: None,
+            jobs: None,
+            awaiting_frame: false,
+            fetching: false,
+            refresh: None,
+        }
+    }
 }
 
 impl SkinPreview {
@@ -73,24 +126,6 @@ impl SkinPreview {
     pub(crate) fn note_session_refresh(&mut self, file: PathBuf) {
         self.refresh = Some(file);
     }
-
-    /// One rendered frame, with the cache fingerprint of the bytes it came from.
-    fn show(&mut self, image: Arc<RenderImage>, fingerprint: u64) -> bool {
-        if self.fingerprint == Some(fingerprint) {
-            return false;
-        }
-        self.fingerprint = Some(fingerprint);
-        self.texture = Some(image);
-        true
-    }
-}
-
-enum SkinEvent {
-    Rendered {
-        image: Arc<RenderImage>,
-        fingerprint: u64,
-    },
-    Failed(String),
 }
 
 /// The account file behind a signed-in identity; offline identities have none.
@@ -105,7 +140,7 @@ impl Launcher {
     /// Make the sidebar's skin slot match the current account.
     ///
     /// Called from `render`: comparing paths is cheap, and work only starts once
-    /// per account — from the cached PNG first, then from the network.
+    /// per account — from the cached PNGs first, then from the network.
     pub(crate) fn ensure_skin_preview(&mut self, cx: &mut Context<Self>) {
         let Some(file) = signed_in_file(&self.state.account) else {
             self.skin_preview = SkinPreview::default();
@@ -120,97 +155,69 @@ impl Launcher {
             let dir = self.cache_dir.join("皮肤");
             let cache = dir.join(format!("{uuid}.png"));
             let cape_cache = dir.join(format!("{uuid}-披风.png"));
+
+            // One render thread per account: it owns the renderer and the built
+            // model, so later rotations are cheap and the UI never waits on the
+            // GPU.
+            let (jobs, job_rx) = mpsc::channel();
+            let (events, event_rx) = futures::channel::mpsc::unbounded();
+            std::thread::Builder::new()
+                .name("aotium-skin".to_string())
+                .spawn(move || render_worker(job_rx, events))
+                .ok();
+
             self.skin_preview = SkinPreview {
                 account: Some(file.clone()),
                 uuid: Some(uuid),
-                cache: Some(cache.clone()),
-                cape_cache: Some(cape_cache.clone()),
+                cache: Some(cache),
+                cape_cache: Some(cape_cache),
+                jobs: Some(jobs),
+                fetching: true,
                 ..SkinPreview::default()
             };
-            self.skin_preview.busy = true;
+            self.watch_skin_events(file, event_rx, cx);
             // Cache first: the picture is on screen before the profile request
             // even goes out. A missing cache just means the render waits for
             // the download.
-            self.spawn_skin_work(file, cache, cape_cache, true, cx);
+            self.spawn_fetch(true);
             return;
         }
 
-        // A finished token refresh re-checks the texture, in case the player
-        // changed their skin since the cache was written.
+        // A finished token refresh re-checks the textures, in case the player
+        // changed their skin or cape since the cache was written.
         if self.skin_preview.refresh.as_ref() == Some(&file) {
             self.skin_preview.refresh = None;
-            if !self.skin_preview.busy {
-                let Some(cache) = self.skin_preview.cache.clone() else {
-                    return;
-                };
-                let Some(cape_cache) = self.skin_preview.cape_cache.clone() else {
-                    return;
-                };
-                self.skin_preview.busy = true;
-                self.spawn_skin_work(file, cache, cape_cache, false, cx);
+            if !self.skin_preview.fetching {
+                self.skin_preview.fetching = true;
+                self.spawn_fetch(false);
             }
         }
     }
 
-    /// Render the caches (when asked) and then refresh them from Mojang,
-    /// reporting every picture to the UI as it becomes available.
-    fn spawn_skin_work(
+    /// Apply render results and fetch completions for one account.
+    fn watch_skin_events(
         &mut self,
         file: PathBuf,
-        cache: PathBuf,
-        cape_cache: PathBuf,
-        use_cache: bool,
+        mut events: futures::channel::mpsc::UnboundedReceiver<SkinEvent>,
         cx: &mut Context<Self>,
     ) {
-        let Some(uuid) = self.skin_preview.uuid.clone() else {
-            self.skin_preview.busy = false;
-            return;
-        };
-        let client = self.icon_client.clone();
-        let (sender, mut receiver) = futures::channel::mpsc::unbounded();
-        std::thread::spawn(move || {
-            if use_cache {
-                if let Ok(skin) = std::fs::read(&cache) {
-                    let cape = std::fs::read(&cape_cache).ok();
-                    render_into(&sender, &skin, cape.as_deref());
-                }
-            }
-            match aotium_core::skin::fetch(&client, &uuid) {
-                Ok(textures) => {
-                    if let Some(dir) = cache.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let _ = std::fs::write(&cache, &textures.skin);
-                    match &textures.cape {
-                        // A player who took the cape off must lose the cached
-                        // one too, or it would come back on the next start.
-                        Some(cape) => {
-                            let _ = std::fs::write(&cape_cache, cape);
-                        }
-                        None => {
-                            let _ = std::fs::remove_file(&cape_cache);
-                        }
-                    }
-                    render_into(&sender, &textures.skin, textures.cape.as_deref());
-                }
-                // The cached picture, if there was one, stays on screen.
-                Err(error) => {
-                    let _ = sender.unbounded_send(SkinEvent::Failed(error.to_string()));
-                }
-            }
-        });
         cx.spawn(async move |this, cx| {
-            while let Some(event) = receiver.next().await {
+            while let Some(event) = events.next().await {
                 let _ = this.update(cx, |this, cx| {
                     if this.skin_preview.account.as_ref() != Some(&file) {
                         return;
                     }
                     match event {
-                        SkinEvent::Rendered { image, fingerprint } => {
-                            if this.skin_preview.show(image, fingerprint) {
-                                cx.notify();
-                            }
+                        SkinEvent::Rendered { image, yaw } => {
+                            this.skin_preview.awaiting_frame = false;
+                            this.skin_preview.rendered_yaw = Some(yaw);
+                            this.skin_preview.texture = Some(image);
+                            // The pointer may have moved on while this frame was
+                            // being drawn; follow it now.
+                            this.request_skin_frame();
+                            cx.notify();
                         }
+                        SkinEvent::FetchDone => this.skin_preview.fetching = false,
                         SkinEvent::Failed(error) => {
                             this.state.log(format!("皮肤预览：{error}"));
                             cx.notify();
@@ -218,35 +225,206 @@ impl Launcher {
                     }
                 });
             }
-            // The sender is dropped only when the worker is done, so this is the
-            // one place that clears the flag instead of racing the next refresh.
-            let _ = this.update(cx, |this, _| {
-                if this.skin_preview.account.as_ref() == Some(&file) {
-                    this.skin_preview.busy = false;
-                }
-            });
         })
         .detach();
     }
-}
 
-fn render_into(sender: &UnboundedSender<SkinEvent>, skin: &[u8], cape: Option<&[u8]>) {
-    match render(skin, cape) {
-        Ok(image) => {
-            let _ = sender.unbounded_send(SkinEvent::Rendered {
-                image,
-                fingerprint: fingerprint(skin, cape),
-            });
+    /// Read the caches (when asked) and refresh them from Mojang.
+    fn spawn_fetch(&mut self, use_cache: bool) {
+        let Some(jobs) = self.skin_preview.jobs.clone() else {
+            self.skin_preview.fetching = false;
+            return;
+        };
+        let (Some(uuid), Some(cache), Some(cape_cache)) = (
+            self.skin_preview.uuid.clone(),
+            self.skin_preview.cache.clone(),
+            self.skin_preview.cape_cache.clone(),
+        ) else {
+            self.skin_preview.fetching = false;
+            return;
+        };
+        let client = self.icon_client.clone();
+        std::thread::spawn(move || {
+            fetch_worker(jobs, client, uuid, cache, cape_cache, use_cache);
+        });
+    }
+
+    /// Arm a rotation: the press happened on the preview itself.
+    pub(crate) fn begin_skin_drag(&mut self, x: f32) {
+        if self.skin_preview.texture.is_some() {
+            self.skin_preview.dragging = Some(x);
         }
-        Err(error) => {
-            let _ = sender.unbounded_send(SkinEvent::Failed(error));
+    }
+
+    /// Rotate the model by a horizontal drag, and only horizontally.
+    ///
+    /// The move arrives from the window root, so the pointer may leave the
+    /// preview (or the sidebar) mid-drag and still turn the model. `pressed`
+    /// comes from the event, so a release anywhere ends the drag even without a
+    /// matching mouse-up.
+    pub(crate) fn drag_skin(&mut self, x: f32, pressed: Option<MouseButton>) {
+        if pressed != Some(MouseButton::Left) {
+            self.skin_preview.dragging = None;
+            return;
+        }
+        let Some(last) = self.skin_preview.dragging else {
+            // Not a drag that started on the preview: leave the model alone.
+            return;
+        };
+        self.skin_preview.dragging = Some(x);
+        let dx = x - last;
+        if dx.abs() < 0.5 {
+            return;
+        }
+        self.skin_preview.yaw = turned(self.skin_preview.yaw, dx);
+        self.request_skin_frame();
+    }
+
+    /// Ask the render thread for the yaw the pointer has reached, unless a frame
+    /// is already on its way. One frame in flight keeps a fast drag from queuing
+    /// work the user never sees.
+    fn request_skin_frame(&mut self) {
+        let preview = &mut self.skin_preview;
+        if preview.awaiting_frame || preview.rendered_yaw == Some(preview.yaw) {
+            return;
+        }
+        let Some(jobs) = preview.jobs.as_ref() else {
+            return;
+        };
+        if jobs.send(Job::Yaw(preview.yaw)).is_ok() {
+            preview.awaiting_frame = true;
         }
     }
 }
 
+/// Render thread: owns the renderer and the model, answers yaw requests.
+fn render_worker(jobs: Receiver<Job>, events: UnboundedSender<SkinEvent>) {
+    let mut renderer: Option<Renderer> = None;
+    let mut character: Option<Character> = None;
+    let mut loaded: Option<u64> = None;
+    let mut yaw = YAW;
+
+    while let Ok(job) = jobs.recv() {
+        match job {
+            Job::Load {
+                skin,
+                cape,
+                fingerprint,
+            } => {
+                if loaded == Some(fingerprint) {
+                    continue;
+                }
+                if renderer.is_none() {
+                    match Renderer::new() {
+                        Ok(created) => renderer = Some(created),
+                        Err(error) => {
+                            let _ = events.unbounded_send(SkinEvent::Failed(format!(
+                                "无法创建渲染器：{error}"
+                            )));
+                            continue;
+                        }
+                    }
+                }
+                let gpu = renderer.as_ref().expect("renderer was just created");
+                match build_character(gpu, &skin, cape.as_deref()) {
+                    Ok(built) => {
+                        character = Some(built);
+                        loaded = Some(fingerprint);
+                    }
+                    Err(error) => {
+                        let _ = events.unbounded_send(SkinEvent::Failed(error));
+                        continue;
+                    }
+                }
+            }
+            Job::Yaw(next) => yaw = next,
+            Job::FetchDone => {
+                let _ = events.unbounded_send(SkinEvent::FetchDone);
+                continue;
+            }
+            Job::Failed(error) => {
+                let _ = events.unbounded_send(SkinEvent::Failed(error));
+                continue;
+            }
+        }
+
+        let (Some(gpu), Some(character)) = (renderer.as_ref(), character.as_ref()) else {
+            continue;
+        };
+        match render(gpu, character, yaw) {
+            Ok(image) => {
+                let _ = events.unbounded_send(SkinEvent::Rendered { image, yaw });
+            }
+            Err(error) => {
+                let _ = events.unbounded_send(SkinEvent::Failed(error));
+            }
+        }
+    }
+}
+
+/// Fetch thread: caches first (when asked), then Mojang.
+fn fetch_worker(
+    jobs: Sender<Job>,
+    client: reqwest::blocking::Client,
+    uuid: String,
+    cache: PathBuf,
+    cape_cache: PathBuf,
+    use_cache: bool,
+) {
+    if use_cache {
+        if let Ok(skin) = std::fs::read(&cache) {
+            let cape = std::fs::read(&cape_cache).ok();
+            send_load(&jobs, skin, cape);
+        }
+    }
+
+    match aotium_core::skin::fetch(&client, &uuid) {
+        Ok(textures) => {
+            if let Some(dir) = cache.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(&cache, &textures.skin);
+            match &textures.cape {
+                // A player who took the cape off must lose the cached one too,
+                // or it would come back on the next start.
+                Some(cape) => {
+                    let _ = std::fs::write(&cape_cache, cape);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&cape_cache);
+                }
+            }
+            send_load(&jobs, textures.skin, textures.cape);
+        }
+        // The cached picture, if there was one, stays on screen.
+        Err(error) => {
+            let _ = jobs.send(Job::Failed(error.to_string()));
+        }
+    }
+    let _ = jobs.send(Job::FetchDone);
+}
+
+fn send_load(jobs: &Sender<Job>, skin: Vec<u8>, cape: Option<Vec<u8>>) {
+    let fingerprint = fingerprint(&skin, cape.as_deref());
+    let _ = jobs.send(Job::Load {
+        skin,
+        cape,
+        fingerprint,
+    });
+}
+
+/// The yaw after dragging `dx` pixels.
+///
+/// Dragging right turns the player to its right, like spinning it by the
+/// shoulders: the camera moves the other way around. The result stays in
+/// `0..360`, so a long drag can wrap any number of times without drifting.
+fn turned(yaw: f32, dx: f32) -> f32 {
+    (yaw - dx * DRAG_SENSITIVITY).rem_euclid(360.0)
+}
+
 /// A cheap identity for "the same outfit": two download results with equal
-/// hashes are the same textures, so the sidebar keeps the picture it already
-/// has.
+/// hashes are the same textures, so the model is not rebuilt (and the sidebar
+/// not repainted) for nothing.
 fn fingerprint(skin: &[u8], cape: Option<&[u8]>) -> u64 {
     let mut hasher = DefaultHasher::new();
     skin.hash(&mut hasher);
@@ -254,24 +432,27 @@ fn fingerprint(skin: &[u8], cape: Option<&[u8]>) -> u64 {
     hasher.finish()
 }
 
-fn render(skin: &[u8], cape: Option<&[u8]>) -> Result<Arc<RenderImage>, String> {
-    let renderer = Renderer::new().map_err(|error| format!("无法创建渲染器：{error}"))?;
-    let body = renderer
+fn build_character(gpu: &Renderer, skin: &[u8], cape: Option<&[u8]>) -> Result<Character, String> {
+    let body = gpu
         .load_body_from_memory(skin, skin_type(skin))
         .map_err(|error| format!("皮肤贴图无法识别：{error}"))?;
     let mut character = Character::from_body(body);
     // The cape is a separate 64×32 atlas. A broken one must not cost the player
     // their body, so a cape that fails to load is simply left off.
     if let Some(cape) = cape {
-        if let Ok(atlas) = renderer.load_back_equipment_atlas_from_memory(cape) {
+        if let Ok(atlas) = gpu.load_back_equipment_atlas_from_memory(cape) {
             character.equip(BackEquipment::new(atlas, BackEquipmentKind::Cape));
         }
     }
+    Ok(character)
+}
+
+fn render(gpu: &Renderer, character: &Character, yaw: f32) -> Result<Arc<RenderImage>, String> {
     let mut camera = Camera::new();
     camera.scale = ZOOM;
-    camera.yaw = YAW;
-    let mut image = renderer
-        .render(&character, &camera, WIDTH, HEIGHT)
+    camera.yaw = yaw;
+    let mut image = gpu
+        .render(character, &camera, WIDTH, HEIGHT)
         .map_err(|error| format!("渲染皮肤失败：{error}"))?;
     // GPUI's atlas is BGRA; eidolon reads back RGBA.
     for pixel in image.pixels_mut() {
@@ -308,7 +489,7 @@ fn skin_type(bytes: &[u8]) -> SkinType {
 
 #[cfg(test)]
 mod tests {
-    use super::{fingerprint, ZOOM};
+    use super::{fingerprint, turned, ZOOM};
 
     /// The default camera must frame the whole player inside the sidebar slot,
     /// with a margin at the top and the feet near the bottom.
@@ -318,6 +499,16 @@ mod tests {
         // The player stands from y = 0 to y = 1.8, the camera looks at y = 1.
         assert!(visible_height > 2.1, "visible height {visible_height}");
         assert!(visible_height < 2.6, "visible height {visible_height}");
+    }
+
+    /// Dragging right must bring the back into view (yaw towards 0/360), and a
+    /// long drag must wrap instead of running off to negative degrees.
+    #[test]
+    fn dragging_right_turns_the_player_right() {
+        assert!(turned(145.0, 100.0) < 145.0);
+        assert_eq!(turned(10.0, 50.0), 350.0);
+        // Wrapping the other way too.
+        assert_eq!(turned(350.0, -50.0), 10.0);
     }
 
     #[test]

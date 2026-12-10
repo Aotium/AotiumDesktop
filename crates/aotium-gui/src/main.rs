@@ -1136,7 +1136,14 @@ impl Render for Launcher {
                     // A mouse click leaves keyboard mode; the pointer stays visible.
                     focus::clear(cx);
                 }),
-            );
+            )
+            // Skin rotation follows the pointer at the root, so a drag that
+            // started on the sidebar preview keeps turning the model after the
+            // pointer leaves it. A drag anywhere else finds no armed preview and
+            // changes nothing.
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, _cx| {
+                this.drag_skin(event.position.x.into(), event.pressed_button);
+            }));
         let root = root
             .child(
                 div()

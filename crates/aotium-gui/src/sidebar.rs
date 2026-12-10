@@ -198,7 +198,19 @@ impl Launcher {
                             .object_fit(ObjectFit::Contain),
                     );
                 }
-                slot
+                // A press on the slot arms a rotation; the window root follows
+                // the pointer from there, so the drag keeps working outside the
+                // preview. Only horizontal movement does anything: the camera
+                // never pitches, the way the inventory's preview cannot be
+                // tipped over either.
+                slot.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(
+                        |this: &mut Launcher, event: &MouseDownEvent, _window, _cx| {
+                            this.begin_skin_drag(event.position.x.into());
+                        },
+                    ),
+                )
             })
             // Settings closes the sidebar: like a preference pane, it belongs
             // below the pages, not among them.
