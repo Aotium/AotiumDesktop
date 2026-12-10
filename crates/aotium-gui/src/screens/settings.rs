@@ -254,6 +254,27 @@ impl Launcher {
                             .text_color(rgb(colors.status_danger))
                             .child(note)
                     })),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(space::XXS))
+                    .child(checkbox(
+                        "在侧边栏显示玩家模型",
+                        self.state.settings.show_player_model,
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.state.settings.show_player_model =
+                                !this.state.settings.show_player_model;
+                            this.refresh(cx);
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(font::CAPTION))
+                            .text_color(rgb(colors.text_secondary))
+                            .child("正版账户的 3D 皮肤，可左右拖动旋转；关闭后侧边栏不显示。"),
+                    ),
             );
 
         let heap_slider = heap.clone();

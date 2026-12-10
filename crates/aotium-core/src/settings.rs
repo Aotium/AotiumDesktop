@@ -1,10 +1,10 @@
 //! `data/配置.toml` — state that should outlive a run.
 //!
 //! Only things the launcher genuinely owns live here: the heap size, the window
-//! size, the color theme and accent color, the download screen's kind filter,
-//! which saved account was last active (by file name, never its tokens), and the
-//! single GitHub proxy used by every GitHub download
-//! (Java, aria2, AOT runtime setup). The download source is deliberately *not*
+//! size, the color theme and accent color, whether the sidebar draws the player
+//! model, the download screen's kind filter, which saved account was last active
+//! (by file name, never its tokens), and the single GitHub proxy used by every
+//! GitHub download (Java, aria2, AOT runtime setup). The download source is deliberately *not*
 //! persisted (a one-off switch should not become the new normal), and nothing
 //! about credentials is written here.
 //!
@@ -49,6 +49,10 @@ pub struct Settings {
     pub theme: Theme,
     /// The accent color as `#RRGGBB`. Kept as text so a hand edit is readable.
     pub accent: String,
+    /// Whether the sidebar draws the signed-in player's 3D model. Turning it off
+    /// only hides the preview (and stops its renderer); the account and its
+    /// cached textures are untouched.
+    pub show_player_model: bool,
     /// The kind filter last chosen on the download screen (全部 / 正式版 /
     /// 快照 / 旧版). The search text is deliberately not persisted: a leftover
     /// query would make the next visit look like an empty version list.
@@ -68,6 +72,7 @@ impl Default for Settings {
             github_proxy: String::new(),
             theme: Theme::Light,
             accent: Settings::DEFAULT_ACCENT.to_string(),
+            show_player_model: true,
             download_filter: crate::app::VersionFilter::All,
             account: String::new(),
         }
@@ -241,6 +246,7 @@ mod tests {
             github_proxy: "gh-proxy.com".into(),
             theme: Theme::Dark,
             accent: "#C7534E".into(),
+            show_player_model: false,
             download_filter: crate::app::VersionFilter::Snapshot,
             account: "Steve (1).json".into(),
         };
