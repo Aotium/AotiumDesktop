@@ -41,7 +41,11 @@ pub enum SidebarMode {
     /// Icons only, always the narrow strip.
     Compact,
     /// The narrow strip at rest, the full sidebar while the pointer is over it.
+    /// Expanding pushes the page content aside.
     Hover,
+    /// Like [`SidebarMode::Hover`], but the expanded sidebar floats over the page
+    /// instead of pushing it: the content does not move.
+    Overlay,
 }
 
 impl SidebarMode {
@@ -51,12 +55,8 @@ impl SidebarMode {
             Self::Full => "图标 + 文字",
             Self::Compact => "仅图标",
             Self::Hover => "悬停展开",
+            Self::Overlay => "悬停覆盖",
         }
-    }
-
-    /// Whether the strip is the narrow one while nothing is hovered.
-    pub fn starts_compact(self) -> bool {
-        !matches!(self, Self::Full)
     }
 }
 

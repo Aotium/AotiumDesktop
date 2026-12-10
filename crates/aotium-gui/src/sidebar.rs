@@ -165,17 +165,18 @@ impl Launcher {
         self.refresh(cx);
     }
 
-    pub(crate) fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn sidebar(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = theme::colors(cx);
         let active = Page::of(self.state.screen);
-        // Full is icons plus names; compact is the icon-only strip; hover starts
-        // as the strip and grows while the pointer is over the sidebar. The
+        // Full is icons plus names; compact is the icon-only strip; hover and
+        // overlay start as the strip and grow while the pointer is over the
+        // sidebar (overlay just paints on top instead of pushing the page). The
         // player model needs room, so the strip leaves it out rather than
         // squeezing it to a sliver.
         let expanded = match self.state.settings.sidebar_mode {
             SidebarMode::Full => true,
             SidebarMode::Compact => false,
-            SidebarMode::Hover => self.sidebar_hovered,
+            SidebarMode::Hover | SidebarMode::Overlay => self.sidebar_hovered,
         };
         let compact = !expanded;
         let mut nav = div().v_flex();
@@ -191,7 +192,9 @@ impl Launcher {
             } else {
                 layout::SIDEBAR
             }))
-            .h_full()
+            // Opaque: in overlay mode the expanded sidebar must hide the page
+            // underneath, and canvas is what it would have sat on anyway.
+            .bg(rgb(colors.canvas))
             .pt(px(space::XS))
             .gap(px(space::XL))
             .border_r(px(stroke::THIN))

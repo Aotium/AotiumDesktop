@@ -1071,8 +1071,11 @@ impl Render for Launcher {
         // Login is a flow of its own: the sidebar would invite navigating away
         // mid-login, so it only frames the four pages. Render it before the page
         // so its rows come first in the Tab order.
-        let sidebar = (!self.blocked && self.state.screen != Screen::Login)
-            .then(|| self.sidebar(cx).into_any_element());
+        // Read before `sidebar()` borrows the launcher mutably.
+        let overlay_sidebar =
+            self.state.settings.sidebar_mode == aotium_core::settings::SidebarMode::Overlay;
+        let sidebar =
+            (!self.blocked && self.state.screen != Screen::Login).then(|| self.sidebar(cx));
         let body = if self.blocked {
             self.blocked_screen(cx).into_any_element()
         } else {
@@ -1099,20 +1102,17 @@ impl Render for Launcher {
             .min_h(px(0.0))
             .child(body);
         let workspace = div()
+            .relative()
             .h_flex()
             .flex_1()
             .min_h(px(0.0))
             .p(px(space::MD))
             .gap(px(space::MD));
-        let workspace = if let Some(sidebar) = sidebar {
-            workspace.child(sidebar)
-        } else {
-            workspace
-        };
         // Linux uses client-side decorations and the FramePlugin below to drop
         // component's shadow wrapper. Other platforms keep the normal root,
         // which already has no client border there.
         let root = div()
+            .id("root")
             .v_flex()
             .relative()
             .size_full()
@@ -1146,6 +1146,15 @@ impl Render for Launcher {
             // changes nothing.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, _cx| {
                 this.drag_skin(event.position.x.into(), event.pressed_button);
+            }))
+            // Leaving the window clears the sidebar hover: an overlay sidebar
+            // would otherwise stay expanded over the page while the pointer is
+            // somewhere else entirely.
+            .on_mouse_exit(cx.listener(|this, _event: &MouseExitEvent, _window, cx| {
+                if this.sidebar_hovered {
+                    this.sidebar_hovered = false;
+                    cx.notify();
+                }
             }));
         let root = root
             .child(
@@ -1260,7 +1269,29 @@ impl Render for Launcher {
                         cx,
                     )),
             )
-            .child(workspace.child(content))
+            .child(match (sidebar, overlay_sidebar) {
+                // Push modes: the sidebar takes its width from the row.
+                (Some(sidebar), false) => workspace.child(sidebar.h_full()).child(content),
+                // Overlay mode: the row always reserves the collapsed strip, and
+                // the sidebar floats above the page (painted after the content,
+                // so it covers it) without moving anything.
+                (Some(sidebar), true) => workspace
+                    .child(
+                        div()
+                            .w(px(layout::SIDEBAR_COMPACT))
+                            .h_full()
+                            .flex_shrink_0(),
+                    )
+                    .child(content)
+                    .child(deferred(
+                        sidebar
+                            .absolute()
+                            .top(px(space::MD))
+                            .bottom(px(space::MD))
+                            .left(px(space::MD)),
+                    )),
+                (None, _) => workspace.child(content),
+            })
             .children(overlay);
         // Resize strips replace the ones inside component's WindowBorder, which
         // the FramePlugin drops on Linux.

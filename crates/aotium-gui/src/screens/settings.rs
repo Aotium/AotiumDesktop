@@ -178,6 +178,7 @@ impl Launcher {
             aotium_core::settings::SidebarMode::Full,
             aotium_core::settings::SidebarMode::Compact,
             aotium_core::settings::SidebarMode::Hover,
+            aotium_core::settings::SidebarMode::Overlay,
         ] {
             let picked = self.state.settings.sidebar_mode == mode;
             let focused = focus::register_row(cx, move |this, cx| {
@@ -318,7 +319,8 @@ impl Launcher {
                                     .text_size(px(font::CAPTION))
                                     .text_color(rgb(colors.text_secondary))
                                     .child(
-                                        "悬停展开：平常只有图标，鼠标移到侧边栏上时变为完整版本。",
+                                        "悬停展开：平常只有图标，鼠标移到侧边栏上时变为完整版本；\
+                                         悬停覆盖同前，但浮在页面上方、不推动内容。",
                                     ),
                             ),
                     )
