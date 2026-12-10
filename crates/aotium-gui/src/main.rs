@@ -55,6 +55,7 @@ mod platform;
 mod runtime;
 mod screens;
 mod sidebar;
+mod skin;
 mod tasks;
 mod widgets;
 
@@ -111,6 +112,8 @@ struct Launcher {
     icon_client: reqwest::blocking::Client,
     /// The install screen's activity pane.
     install_log: LogView,
+    /// The player's skin in the sidebar; empty for an offline account.
+    skin_preview: skin::SkinPreview,
     /// The download cursor last seen, so keyboard movement can scroll it into
     /// view without fighting the user's own wheel/drag scrolling.
     download_cursor_seen: usize,
@@ -329,6 +332,7 @@ impl Launcher {
             mod_icons_loading: std::collections::HashSet::new(),
             icon_client,
             install_log: LogView::default(),
+            skin_preview: skin::SkinPreview::default(),
             download_cursor_seen: 0,
             log_file,
             focus_handle,
@@ -1057,6 +1061,10 @@ impl Render for Launcher {
                 window.focus(&this.focus_handle, cx);
             });
         }
+        // The player's skin belongs to the account, so it is refreshed here
+        // rather than from a page: every repaint asks the slot to match the
+        // current identity, and only an account change starts a render.
+        self.ensure_skin_preview(cx);
         // Login is a flow of its own: the sidebar would invite navigating away
         // mid-login, so it only frames the four pages. Render it before the page
         // so its rows come first in the Tab order.

@@ -36,6 +36,7 @@ pub mod remap;
 pub mod repair;
 pub mod session;
 pub mod settings;
+pub mod skin;
 pub mod task;
 pub mod tinyremapper;
 pub mod version;

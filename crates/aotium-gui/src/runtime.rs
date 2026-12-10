@@ -801,7 +801,20 @@ fn music_done(_: &audio::Event) -> bool {
 }
 
 fn deliver_session(launcher: &mut Launcher, event: session::SessionEvent) {
+    // A completed refresh means the session (and the profile it names) is
+    // current, so it is the natural moment to re-check the cached skin. Read the
+    // file first: applying the event consumes it.
+    let refreshed = launcher
+        .state
+        .refreshing_file()
+        .map(|file| file.to_path_buf());
+    let ready = matches!(event, session::SessionEvent::Ready { .. });
     launcher.state.handle_session_event(event);
+    if ready {
+        if let Some(file) = refreshed {
+            launcher.skin_preview.note_session_refresh(file);
+        }
+    }
 }
 
 fn deliver_login(launcher: &mut Launcher, event: LoginEvent) {

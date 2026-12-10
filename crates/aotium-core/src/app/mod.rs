@@ -1419,6 +1419,16 @@ impl App {
         }
     }
 
+    /// The account file whose token refresh is running, if any.
+    ///
+    /// A refresh is the moment the front-end knows the session (and therefore
+    /// the player's profile) is current, so it is also when the cached skin is
+    /// worth re-checking. Read it before [`App::handle_session_event`], which
+    /// consumes the field.
+    pub fn refreshing_file(&self) -> Option<&Path> {
+        self.refreshing.as_deref()
+    }
+
     /// Apply the result of the refresh worker.
     pub fn handle_session_event(&mut self, event: SessionEvent) {
         let pending_file = self.refreshing.take();

@@ -158,6 +158,23 @@ pub fn restrict_dir(dir: &Path) {
     let _ = dir;
 }
 
+/// The UUID in one account file's `player` block.
+///
+/// `Ok(None)` when the file has no player block (nothing to look a profile up
+/// with); a missing or unreadable file is an error. The UUID is what the skin
+/// preview fetches its texture by, so it is read straight from the file the
+/// session was saved in rather than kept in memory.
+pub fn player_uuid(file: &Path) -> std::io::Result<Option<String>> {
+    let text = std::fs::read_to_string(file)?;
+    let doc: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    Ok(doc
+        .get("player")
+        .and_then(|player| player.get("uuid"))
+        .and_then(|uuid| uuid.as_str())
+        .map(str::to_string))
+}
+
 /// List every readable account file, sorted by player name.
 ///
 /// A file that does not parse is skipped, not fatal: one bad credential must not

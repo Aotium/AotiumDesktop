@@ -13,6 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 aotium-core = { path = "../aotium-core" }
+# 皮肤预览：eidolon 离屏渲染，GPUI 再把它当普通图片上传。两者都用 image 0.25，
+# 帧缓冲类型通用，不需要再转一道。
+eidolon = { package = "eidolon-core", version = "0.0.5-alpha.4" }
+image = { version = "0.25", default-features = false, features = ["png"] }
 gpui-kit = "0.12.0"
 futures = "0.3"
 # Decompress the embedded bitmap font at startup instead of storing the raw 15 MB OTF.

@@ -21,6 +21,8 @@ tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 minecraft-auth = { path = "../../vendor/minecraft-auth" }
 mdt-minecraft = { path = "../../vendor/mdt-minecraft" }
+# The profile's `textures` property is base64 over JSON.
+base64 = "0.22"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "sync"] }
 # Ogg Vorbis only: the game ships nothing else, and `default-features = false`

@@ -156,7 +156,7 @@ impl Launcher {
         self.refresh(cx);
     }
 
-    pub(crate) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         let active = Page::of(self.state.screen);
         let mut nav = div().v_flex();
@@ -173,7 +173,33 @@ impl Launcher {
             .border_r(px(stroke::THIN))
             .border_color(rgb(colors.border_default))
             .child(nav)
-            .child(div().flex_1())
+            // The player's skin fills the gap between the pages and Settings,
+            // bottom-aligned so the model stands on the same line whatever the
+            // window height. Offline identities have no skin, so the gap stays
+            // empty for them.
+            .child({
+                let mut slot = div()
+                    .flex_1()
+                    .w_full()
+                    .min_h(px(0.0))
+                    .v_flex()
+                    .justify_end()
+                    .items_center()
+                    .px(px(space::MD))
+                    .pb(px(space::SM));
+                if let Some(texture) = self.skin_preview.texture() {
+                    // The gap's height depends on the window, so the picture
+                    // fills it and keeps its aspect instead of forcing a size
+                    // that would push the Settings row down.
+                    slot = slot.child(
+                        img(texture)
+                            .w_full()
+                            .h_full()
+                            .object_fit(ObjectFit::Contain),
+                    );
+                }
+                slot
+            })
             // Settings closes the sidebar: like a preference pane, it belongs
             // below the pages, not among them.
             .child(Page::Settings.row(active == Page::Settings, colors, cx))
