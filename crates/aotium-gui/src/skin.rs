@@ -142,10 +142,12 @@ impl Launcher {
     /// Called from `render`: comparing paths is cheap, and work only starts once
     /// per account — from the cached PNGs first, then from the network.
     pub(crate) fn ensure_skin_preview(&mut self, cx: &mut Context<Self>) {
-        // One switch in 设置 -> 外观 owns the preview. Turning it off drops the
-        // render thread (by dropping its sender) and the picture; turning it
-        // back on starts from the cache again, so nothing is refetched.
-        if !self.state.settings.show_player_model {
+        // Two settings in 设置 -> 外观 can take the preview away: its own switch,
+        // and the compact sidebar, whose 48px strip has no room for a model.
+        // Either one drops the render thread (by dropping its sender) and the
+        // picture instead of rendering frames nobody sees; turning it back on
+        // starts from the cache again, so nothing is refetched.
+        if !self.state.settings.show_player_model || self.state.settings.sidebar_compact {
             if self.skin_preview.jobs.is_some() || self.skin_preview.texture.is_some() {
                 self.skin_preview = SkinPreview::default();
             }

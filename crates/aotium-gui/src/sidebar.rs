@@ -203,11 +203,13 @@ impl Launcher {
                     .items_center()
                     .px(px(space::MD))
                     .pb(px(space::SM));
-                if let Some(texture) = self.skin_preview.texture() {
-                    // The gap's height depends on the window, so the picture
-                    // fills it and keeps its aspect instead of forcing a size
-                    // that would push the Settings row down.
-                    if !compact {
+                // The preview never exists in the compact strip: the renderer
+                // is stopped for it as well, so there is nothing to draw here.
+                if !compact {
+                    if let Some(texture) = self.skin_preview.texture() {
+                        // The gap's height depends on the window, so the picture
+                        // fills it and keeps its aspect instead of forcing a
+                        // size that would push the Settings row down.
                         slot = slot.child(
                             img(texture)
                                 .w_full()
