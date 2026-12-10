@@ -1283,12 +1283,18 @@ impl Render for Launcher {
                             .flex_shrink_0(),
                     )
                     .child(content)
+                    // A full-size layer with the workspace's own padding puts the
+                    // sidebar exactly where the flow would have, without
+                    // hand-positioned insets (those belong to `layout`, which has
+                    // no spacing steps).
                     .child(deferred(
-                        sidebar
+                        div()
                             .absolute()
-                            .top(px(space::MD))
-                            .bottom(px(space::MD))
-                            .left(px(space::MD)),
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .p(px(space::MD))
+                            .child(sidebar.h_full()),
                     )),
                 (None, _) => workspace.child(content),
             })
