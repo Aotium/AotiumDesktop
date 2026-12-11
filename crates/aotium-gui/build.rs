@@ -30,6 +30,17 @@ fn main() {
         }
     }
 
+    // The expanded Unifont is cached under `data/缓存/字体`, and its name has to
+    // change when the face does — otherwise an upgrade that keeps the same
+    // length would keep serving the old glyphs. Hashing the 3.4 MB source here
+    // costs nothing at run time and keeps the cache key honest.
+    let unifont_gz = std::fs::read(root.join("assets/fonts/aotium-unifont.otf.gz"))
+        .unwrap_or_else(|error| panic!("cannot read the Unifont asset: {error}"));
+    println!(
+        "cargo:rustc-env=AOTIUM_UNIFONT_ID={}",
+        short_hash(&unifont_gz)
+    );
+
     // The About dialog names the commit the binary was built from. Nothing in
     // the sources says what it is, and the build script is the only build-time
     // step allowed to run `git`.
@@ -94,6 +105,17 @@ fn main() {
             .map_or_else(|| "unknown".to_owned(), |sha| short(&sha))
     };
     println!("cargo:rustc-env=AOTIUM_BUILD_COMMIT={revision}");
+}
+
+/// FNV-1a over the asset, rendered as eight hex digits: the cache key for the
+/// expanded face. Not a security hash — it only has to change when the font does.
+fn short_hash(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{:08x}", hash & 0xffff_ffff)
 }
 
 /// The abbreviated form of a commit id: seven characters, as `--short=7`

@@ -342,8 +342,10 @@ dependencies = [
  "futures",
  "gpui-kit",
  "image",
+ "memmap2",
  "open",
  "reqwest",
+ "tempfile",
 ]
 
 [[package]]

@@ -19,8 +19,13 @@ eidolon = { package = "eidolon-core", version = "0.0.5-alpha.4" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 gpui-kit = "0.12.0"
 futures = "0.3"
-# Decompress the embedded bitmap font at startup instead of storing the raw 15 MB OTF.
+# 像素字体启动时解压；Unifont 首次启动展开到 `data/缓存/字体`，之后直接映射。
 flate2 = "1"
+# 映射展开后的 Unifont：页是干净的、可回收的，也不再是 14 MB 私有副本。
+memmap2 = "0.9"
 # 在系统文件管理器里打开目录（Explorer / Finder / xdg-open）。
 open = "5.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
+
+[dev-dependencies]
+tempfile = "3"

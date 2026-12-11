@@ -1446,7 +1446,12 @@ fn resize_overlay() -> Div {
 fn main() {
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
-        fonts::install(cx);
+        // The expanded Unifont is cached next to the downloads: the text system
+        // keeps the face for the life of the process, so mapping a file costs
+        // far less than holding 14 MB of private pages. Written best-effort
+        // before the instance lock is taken, which is safe: the file is only
+        // ever published by an atomic rename of a complete copy.
+        fonts::install(cx, &Paths::discover().cache());
         // Unifont has bitmap strikes for every UI size; grayscale keeps the
         // glyph edges at 0/255 instead of colour-fringed subpixel samples.
         cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
