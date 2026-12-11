@@ -858,6 +858,14 @@ impl App {
         Some((version.dir, dependents, size))
     }
 
+    /// Whether the uninstall confirmation is waiting for an answer.
+    ///
+    /// The front-end treats this like any other modal: the sidebar must not
+    /// expand or take clicks under the scrim.
+    pub fn uninstall_pending(&self) -> bool {
+        self.uninstall_confirm.is_some()
+    }
+
     /// Drop a pending uninstall without deleting anything.
     pub fn cancel_uninstall(&mut self) {
         if self.uninstall_confirm.take().is_some() {

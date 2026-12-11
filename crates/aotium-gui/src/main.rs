@@ -116,6 +116,9 @@ struct Launcher {
     skin_preview: skin::SkinPreview,
     /// Whether the pointer is over the sidebar, for the hover-expanded mode.
     sidebar_hovered: bool,
+    /// Last frame's [`Launcher::modal_open`], so the hover state can be reset
+    /// once a dialog closes.
+    modal_was_open: bool,
     /// The download cursor last seen, so keyboard movement can scroll it into
     /// view without fighting the user's own wheel/drag scrolling.
     download_cursor_seen: usize,
@@ -336,6 +339,7 @@ impl Launcher {
             install_log: LogView::default(),
             skin_preview: skin::SkinPreview::default(),
             sidebar_hovered: false,
+            modal_was_open: false,
             download_cursor_seen: 0,
             log_file,
             focus_handle,
@@ -757,6 +761,15 @@ impl Launcher {
         self.refresh(cx);
     }
 
+    /// Whether a modal owns the window right now.
+    ///
+    /// The sidebar stays out of the way while one is open: it stops expanding on
+    /// hover and stops taking clicks, and its floating layer is drawn under the
+    /// scrim.
+    fn modal_open(&self) -> bool {
+        self.about_open || self.state.uninstall_pending()
+    }
+
     fn close_about(&mut self, cx: &mut Context<Self>) {
         self.about_open = false;
         self.refresh(cx);
@@ -987,20 +1000,26 @@ impl Launcher {
                         this.close_about(cx);
                     })),
             );
+        // Deferred with a higher priority than the sidebar's floating layer:
+        // in overlay mode that layer is deferred too, and a plain child of the
+        // root would be painted under it.
         Some(
-            div()
-                .id("about-scrim")
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(rgba(colors.backdrop))
-                .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
-                .on_mouse_down(MouseButton::Right, cx.listener(|_, _, _, _| {}))
-                .child(body)
-                .into_any_element(),
+            deferred(
+                div()
+                    .id("about-scrim")
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgba(colors.backdrop))
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|_, _, _, _| {}))
+                    .child(body),
+            )
+            .with_priority(1)
+            .into_any_element(),
         )
     }
 }

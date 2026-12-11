@@ -541,23 +541,30 @@ impl Launcher {
                     this.refresh(cx);
                 })),
         );
+        // Deferred with a higher priority than the sidebar's floating layer:
+        // in overlay mode that layer is deferred too, and a plain child of the
+        // root would be painted under it.
         Some(
-            div()
-                .id("uninstall-scrim")
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(rgba(colors.backdrop))
-                // `occlude` is the part that matters: it keeps a stray click from
-                // reaching the footer button underneath and answering the
-                // question by accident. The listener only consumes the event.
-                .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
-                .on_mouse_down(MouseButton::Right, cx.listener(|_, _, _, _| {}))
-                .child(body)
-                .into_any_element(),
+            deferred(
+                div()
+                    .id("uninstall-scrim")
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgba(colors.backdrop))
+                    // `occlude` is the part that matters: it keeps a stray click
+                    // from reaching the footer button underneath and answering
+                    // the question by accident. The listener only consumes the
+                    // event.
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|_, _, _, _| {}))
+                    .child(body),
+            )
+            .with_priority(1)
+            .into_any_element(),
         )
     }
 }

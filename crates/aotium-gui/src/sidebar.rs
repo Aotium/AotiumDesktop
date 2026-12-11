@@ -173,6 +173,17 @@ impl Launcher {
         // sidebar (overlay just paints on top instead of pushing the page). The
         // player model needs room, so the strip leaves it out rather than
         // squeezing it to a sliver.
+        // A modal owns the window: the sidebar keeps whatever shape it has (so
+        // opening a dialog never shifts the page under it) but stops reacting,
+        // and its floating layer is drawn under the scrim.
+        let modal = self.modal_open();
+        if self.modal_was_open && !modal {
+            // The dialog is gone. The pointer may have left the sidebar while it
+            // was open, which no hover event reported; the next move fixes this
+            // if it is still there.
+            self.sidebar_hovered = false;
+        }
+        self.modal_was_open = modal;
         let expanded = match self.state.settings.sidebar_mode {
             SidebarMode::Full => true,
             SidebarMode::Compact => false,
@@ -203,6 +214,9 @@ impl Launcher {
             // when the mode is switched under a stationary pointer.
             .on_hover(
                 cx.listener(|this: &mut Launcher, hovered: &bool, _window, cx| {
+                    if this.modal_open() {
+                        return;
+                    }
                     if this.sidebar_hovered != *hovered {
                         this.sidebar_hovered = *hovered;
                         cx.notify();
