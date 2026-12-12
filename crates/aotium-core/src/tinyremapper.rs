@@ -17,10 +17,10 @@
 //! reports over a channel, exactly like the game, Java and aria2 downloaders.
 
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::error::{Error, Result};
 use crate::http::shorten;
@@ -105,19 +105,7 @@ pub fn parse_manifest(manifest: &str) -> Option<String> {
 /// Versions are dotted numbers (`0.15.0`). Anything unreadable counts as
 /// current: a hand-built jar is usable, just not something to nag about.
 pub fn needs_update(installed: &str) -> bool {
-    match (parse_triple(installed), parse_triple(VERSION)) {
-        (Some(installed), Some(offered)) => installed < offered,
-        _ => false,
-    }
-}
-
-/// `0.15.0` → `(0, 15, 0)`; missing fields are zero, junk is `None`.
-fn parse_triple(version: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = version.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next().map_or(Some(0), |part| part.parse().ok())?;
-    let patch = parts.next().map_or(Some(0), |part| part.parse().ok())?;
-    parts.next().is_none().then_some((major, minor, patch))
+    crate::version::is_outdated(installed, VERSION)
 }
 
 /// What the worker reports.
@@ -194,49 +182,15 @@ fn fetch(
     dest: &Path,
     sender: &Sender<Event>,
 ) -> Result<()> {
-    let mut response = client
-        .get(url)
-        .send()
-        .map_err(|error| Error::network(format!("无法访问 {url}：{error}")))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(Error::network(format!("{url} → HTTP {status}")));
-    }
-    let total = response.content_length().unwrap_or(SIZE);
-    let mut file = File::create(dest)
-        .map_err(|error| Error::io(format!("无法写入 {}", dest.display()), error))?;
-
-    let started = Instant::now();
-    let mut last = Instant::now();
-    let mut done = 0u64;
-    let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let read = response
-            .read(&mut buffer)
-            .map_err(|error| Error::network(format!("下载中断：{error}")))?;
-        if read == 0 {
-            break;
-        }
-        file.write_all(&buffer[..read])
-            .map_err(|error| Error::io("无法写入下载结果", error))?;
-        done += read as u64;
-        if last.elapsed() >= Duration::from_millis(200) {
-            let elapsed = started.elapsed().as_secs_f64().max(0.001);
-            let _ = sender.send(Event::Progress {
-                done,
-                total: total.max(done),
-                speed: done as f64 / elapsed,
-            });
-            last = Instant::now();
-        }
-    }
-    file.flush()
-        .map_err(|error| Error::io("无法写入下载结果", error))
+    crate::http::download_to_file(client, url, dest, SIZE, |done, total, speed| {
+        let _ = sender.send(Event::Progress { done, total, speed });
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
     fn the_pinned_jar_is_on_fabric_maven_and_fully_pinned() {

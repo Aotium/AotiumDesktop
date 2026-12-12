@@ -7,9 +7,15 @@
 //! The vendored crates keep their own clients (they are separate workspaces with
 //! their own configuration surfaces).
 
-use std::time::Duration;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
+
+/// How often a streaming download reports its progress.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Adoptium's API sits behind Cloudflare and answers 403 to clients that look
 /// like a script, so the agent is not optional. Modrinth also requires a
@@ -45,6 +51,60 @@ pub fn blocking_client(total: Duration) -> Result<reqwest::blocking::Client> {
         .timeout(total)
         .build()
         .map_err(|error| Error::internal(format!("无法创建 HTTP 客户端：{error}")))
+}
+
+/// Stream one URL into `dest`, reporting progress as it goes.
+///
+/// Every dependency downloader (Java, aria2, TinyRemapper, Arthas) reads a
+/// blocking response into a file 64 KiB at a time and reports throughput on a
+/// fixed interval. The three copies of that loop had already drifted apart —
+/// one flushed explicitly, two relied on `drop`, one guessed the total from a
+/// manifest — so the loop lives here once. `expected` is the size the manifest
+/// promised; it is only used when the server sends no `Content-Length`.
+///
+/// `progress` receives bytes so far, bytes expected and bytes per second. The
+/// caller owns what to do with them (a channel send, a log line).
+pub fn download_to_file(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    dest: &Path,
+    expected: u64,
+    mut progress: impl FnMut(u64, u64, f64),
+) -> Result<()> {
+    let mut response = client
+        .get(url)
+        .send()
+        .map_err(|error| Error::network(format!("无法访问 {url}：{error}")))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(Error::network(format!("{url} → HTTP {status}")));
+    }
+    let total = response.content_length().unwrap_or(expected);
+    let mut file = File::create(dest)
+        .map_err(|error| Error::io(format!("无法写入 {}", dest.display()), error))?;
+
+    let started = Instant::now();
+    let mut last = Instant::now();
+    let mut done = 0u64;
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = response
+            .read(&mut buffer)
+            .map_err(|error| Error::network(format!("下载中断：{error}")))?;
+        if read == 0 {
+            break;
+        }
+        file.write_all(&buffer[..read])
+            .map_err(|error| Error::io("无法写入下载结果", error))?;
+        done += read as u64;
+        if last.elapsed() >= PROGRESS_INTERVAL {
+            let elapsed = started.elapsed().as_secs_f64().max(0.001);
+            progress(done, total.max(done), done as f64 / elapsed);
+            last = Instant::now();
+        }
+    }
+    file.flush()
+        .map_err(|error| Error::io("无法写入下载结果", error))
 }
 
 /// Keep log lines readable: show the host and the file name, not the whole URL.

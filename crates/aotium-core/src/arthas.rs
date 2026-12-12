@@ -27,7 +27,7 @@
 //! keeps a child process alive after the call returns.
 
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -645,43 +645,9 @@ fn fetch(
     expected_size: u64,
     sender: &Sender<InstallEvent>,
 ) -> Result<()> {
-    let mut response = client
-        .get(url)
-        .send()
-        .map_err(|error| Error::network(format!("无法访问 {url}：{error}")))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(Error::network(format!("{url} → HTTP {status}")));
-    }
-    let total = response.content_length().unwrap_or(expected_size);
-    let mut file = File::create(dest)
-        .map_err(|error| Error::io(format!("无法写入 {}", dest.display()), error))?;
-    let started = Instant::now();
-    let mut last = Instant::now();
-    let mut done = 0u64;
-    let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let read = response
-            .read(&mut buffer)
-            .map_err(|error| Error::network(format!("下载中断：{error}")))?;
-        if read == 0 {
-            break;
-        }
-        file.write_all(&buffer[..read])
-            .map_err(|error| Error::io("无法写入下载结果", error))?;
-        done += read as u64;
-        if last.elapsed() >= Duration::from_millis(200) {
-            let elapsed = started.elapsed().as_secs_f64().max(0.001);
-            let _ = sender.send(InstallEvent::Progress {
-                done,
-                total: total.max(done),
-                speed: done as f64 / elapsed,
-            });
-            last = Instant::now();
-        }
-    }
-    file.flush()
-        .map_err(|error| Error::io("无法写入下载结果", error))
+    crate::http::download_to_file(client, url, dest, expected_size, |done, total, speed| {
+        let _ = sender.send(InstallEvent::Progress { done, total, speed });
+    })
 }
 
 /// Unpack the distribution, keeping the executable bits `as.sh` needs.
@@ -723,6 +689,7 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
     fn finds_a_home_from_the_directory_or_the_jar() {

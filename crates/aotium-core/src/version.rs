@@ -113,6 +113,29 @@ impl McVersion {
     }
 }
 
+/// Whether `installed` predates the pinned `offered` release.
+///
+/// Both dependency cards (aria2c, TinyRemapper) answer "update available?" by
+/// comparing a version read off disk with a constant in their module. The rule
+/// is one decision: dotted numbers, missing fields are zero, and anything
+/// unreadable or with extra fields counts as current — a hand-built binary is
+/// usable, just not something to nag about.
+pub(crate) fn is_outdated(installed: &str, offered: &str) -> bool {
+    match (parse_dotted(installed), parse_dotted(offered)) {
+        (Some(installed), Some(offered)) => installed < offered,
+        _ => false,
+    }
+}
+
+/// `1.37.0` → `(1, 37, 0)`; missing fields are zero, junk is `None`.
+fn parse_dotted(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().map_or(Some(0), |part| part.parse().ok())?;
+    let patch = parts.next().map_or(Some(0), |part| part.parse().ok())?;
+    parts.next().is_none().then_some((major, minor, patch))
+}
+
 impl std::fmt::Display for McVersion {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
@@ -160,6 +183,19 @@ mod tests {
         for id in ["25w46a", "b1.8.1", "a1.2.6", "", "v1.2", "1"] {
             assert_eq!(McVersion::parse(id), None, "{id}");
         }
+    }
+
+    #[test]
+    fn dotted_dependency_versions_compare_numerically() {
+        assert!(is_outdated("1.36.0", "1.37.0"));
+        assert!(is_outdated("1.36", "1.37.0"));
+        assert!(!is_outdated("1.37", "1.37.0"));
+        assert!(!is_outdated("1.37.1", "1.37.0"));
+        assert!(!is_outdated("1.37.0", "1.37.0"));
+        // Unreadable and over-long versions count as current.
+        assert!(!is_outdated("system", "1.37.0"));
+        assert!(!is_outdated("1.37.0.1", "1.37.0"));
+        assert!(!is_outdated("", "1.37.0"));
     }
 
     #[test]
