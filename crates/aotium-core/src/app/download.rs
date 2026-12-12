@@ -370,12 +370,9 @@ impl App {
         }
         Some(Blocked {
             reason: if self.aria2.build.is_some() {
-                format!(
-                    "还没安装 aria2c，下载列表暂时不可用。先在依赖页安装 aria2 {}",
-                    crate::aria2::VERSION
-                )
+                format!("还没装 aria2c {}", crate::aria2::VERSION)
             } else {
-                "还没安装 aria2c，而且当前平台没有固定构建，下载列表暂时不可用".to_string()
+                "还没装 aria2c（无此平台构建）".to_string()
             },
             on: BlockedOn::Aria2,
         })
@@ -393,10 +390,7 @@ impl App {
             return None;
         }
         Some(Blocked {
-            reason: format!(
-                "还没安装 Java {} EA JDK，下载列表暂时不可用。先在依赖页安装它",
-                crate::java::FEATURE
-            ),
+            reason: format!("还没装 JDK {}", crate::java::FEATURE),
             on: BlockedOn::Java,
         })
     }
@@ -410,10 +404,7 @@ impl App {
             return None;
         }
         Some(Blocked {
-            reason: format!(
-                "还没安装 TinyRemapper {}，下载列表暂时不可用。先在依赖页安装它",
-                crate::tinyremapper::VERSION
-            ),
+            reason: format!("还没装 TinyRemapper {}", crate::tinyremapper::VERSION),
             on: BlockedOn::TinyRemapper,
         })
     }

@@ -29,14 +29,11 @@ impl Launcher {
         let status = self.state.status.clone();
         let blocked = self.state.download.blocked.clone();
         let on = blocked.as_ref().map(|blocked| blocked.on);
-        let reason = blocked.map_or_else(
-            || "还没安装 aria2c，下载列表不可用".to_string(),
-            |blocked| blocked.reason,
-        );
+        let reason = blocked.map_or_else(|| "还没装 aria2c".to_string(), |blocked| blocked.reason);
         let mut actions = div().h_flex().gap(px(space::SM));
         if on == Some(BlockedOn::Java) {
             actions = actions.child(primary_button(
-                "安装 Java 28 EA JDK",
+                "安装 JDK 28",
                 cx,
                 |this: &mut Launcher, cx| {
                     this.navigate(crate::sidebar::Page::Runtimes, cx);
@@ -45,14 +42,10 @@ impl Launcher {
         } else if on == Some(BlockedOn::TinyRemapper) {
             // One pinned jar and nothing to choose, so the click starts it the
             // way the aria2 card does.
-            actions = actions.child(primary_button(
-                "安装 TinyRemapper",
-                cx,
-                |this: &mut Launcher, cx| {
-                    this.state.start_tiny_remapper_install();
-                    this.navigate(crate::sidebar::Page::Runtimes, cx);
-                },
-            ));
+            actions = actions.child(primary_button("安装", cx, |this: &mut Launcher, cx| {
+                this.state.start_tiny_remapper_install();
+                this.navigate(crate::sidebar::Page::Runtimes, cx);
+            }));
         } else if self.state.aria2.build.is_some() {
             actions = actions.child(primary_button(
                 "安装 aria2",
@@ -68,15 +61,7 @@ impl Launcher {
             this.refresh(cx);
         }));
 
-        let hint = match on {
-            Some(BlockedOn::Java) => {
-                "下载和启动都需要 Java 28 EA JDK；装好之后这个页面会照常显示版本列表。"
-            }
-            Some(BlockedOn::TinyRemapper) => {
-                "下载的 jar 要先用 TinyRemapper 重映射；装好之后这个页面会照常显示版本列表。"
-            }
-            _ => "下载和修复都由 aria2 执行；装好之后这个页面会照常显示版本列表。",
-        };
+        let hint = "装好后自动显示版本列表";
         let body = div()
             .v_flex()
             .gap(px(space::MD))
@@ -501,7 +486,7 @@ impl Launcher {
             .child(
                 footer_bar(
                     colors,
-                    &format!("选中：{picked}，下载源 {}", self.state.source_label()),
+                    &format!("选中 {picked}，源 {}", self.state.source_label()),
                 )
                 .child(primary_button("安装", cx, |this: &mut Launcher, cx| {
                     this.state.start_install();
@@ -572,8 +557,8 @@ impl Launcher {
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_accent))
                     .child(match loader {
-                        Some(loader) => format!("安装完成：{version}，{loader}"),
-                        None => format!("安装完成：{version}"),
+                        Some(loader) => format!("装好 {version}，{loader}"),
+                        None => format!("装好 {version}"),
                     }),
             );
         }
@@ -591,9 +576,9 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(if repairing {
-                        "正在检查并修复文件，进度见上方日志"
+                        "正在修复，见上方日志"
                     } else {
-                        "下载中，进度见上方日志"
+                        "下载中，见上方日志"
                     }),
             );
         }
@@ -625,8 +610,7 @@ impl Launcher {
         if let Some(state) = &self.search {
             return state.clone();
         }
-        let state = cx
-            .new(|cx| InputState::new(window, cx).placeholder("搜索版本 id，例如 1.21 / snapshot"));
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder("搜索版本，如 1.21"));
         self.search_sub = Some(cx.subscribe(
             &state,
             |this: &mut Launcher, state, event: &InputEvent, cx| {

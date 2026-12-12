@@ -23,7 +23,7 @@ impl Launcher {
             let reason = mods
                 .error
                 .clone()
-                .unwrap_or_else(|| "当前没有可管理的 Fabric 实例".to_string());
+                .unwrap_or_else(|| "没有可用的实例".to_string());
             let body = div()
                 .v_flex()
                 .gap(px(space::MD))
@@ -38,14 +38,12 @@ impl Launcher {
                     div()
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_secondary))
-                        .child("先在主页安装一个 Fabric 实例，或切到上方的「整合包」选项。这里只支持 Fabric 客户端模组；其他加载器不显示。"),
+                        .child("先在主页装一个实例。"),
                 )
-                .child(
-                    div().h_flex().child(button("返回主页", cx, |this, cx| {
-                        this.state.show_main();
-                        this.refresh(cx);
-                    })),
-                );
+                .child(div().h_flex().child(button("返回主页", cx, |this, cx| {
+                    this.state.show_main();
+                    this.refresh(cx);
+                })));
             return div()
                 .v_flex()
                 .flex_1()
@@ -66,7 +64,7 @@ impl Launcher {
         }
 
         let query = if mods.query.trim().is_empty() {
-            "热门 Fabric 模组"
+            "热门模组"
         } else {
             "搜索结果"
         };
@@ -107,7 +105,7 @@ impl Launcher {
                     .p(px(space::MD))
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("正在搜索 Modrinth…"),
+                    .child("正在搜索…"),
             );
         } else if mods.hits.is_empty() {
             results = results.child(
@@ -115,7 +113,7 @@ impl Launcher {
                     .p(px(space::MD))
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("没有找到 Fabric 客户端模组"),
+                    .child("没有找到模组"),
             );
         }
         for (index, hit) in mods.hits.iter().enumerate() {
@@ -270,11 +268,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child(format!(
-                        "{}，Minecraft {}，仅 Fabric 客户端模组",
-                        mods.dir.as_deref().unwrap_or("—"),
-                        mods.game_version
-                    )),
+                    .child(format!("Minecraft {}，Fabric", mods.game_version)),
             )
             .child(
                 div()
@@ -326,7 +320,7 @@ impl Launcher {
             .instances
             .get(mods.instance_pick)
             .map(aotium_core::app::FabricInstance::label)
-            .unwrap_or_else(|| "无可用 Fabric 实例".to_string());
+            .unwrap_or_else(|| "无可用实例".to_string());
         let mut picker = div().relative().flex_shrink_0().w_full().child(
             div()
                 .id("mods-instance-picker")
@@ -386,7 +380,7 @@ impl Launcher {
                         .py(px(space::SM))
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_secondary))
-                        .child("先在主页安装一个 Fabric 实例"),
+                        .child("先在主页装个实例"),
                 );
             }
             for (index, instance) in mods.instances.iter().enumerate() {
@@ -470,7 +464,7 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(format!(
-                        "{}，{} 次下载，{}",
+                        "{}，{} 下载，{}",
                         hit.author,
                         hit.downloads,
                         if hit.environment.is_empty() {
@@ -494,9 +488,9 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(if mods.versions_for.is_some() {
-                        "没有适用于这个实例的 Fabric 版本"
+                        "没有适用的版本"
                     } else {
-                        "选择左侧结果以读取版本"
+                        "选左侧结果读版本"
                     }),
             );
         } else {
@@ -632,7 +626,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("还没有用启动器安装的模组"),
+                    .child("还没有安装模组"),
             );
         }
         for (index, entry) in mods.installed.iter().rev().enumerate() {
@@ -740,9 +734,7 @@ impl Launcher {
         if let Some(state) = &self.mods_search {
             return state.clone();
         }
-        let state = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("搜索 Fabric 模组，例如 sodium / jei")
-        });
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder("搜索模组，如 sodium"));
         let initial = self.state.mods.query.clone();
         state.update(cx, |state, cx| state.set_value(initial, window, cx));
         self.mods_search_sub = Some(cx.subscribe(

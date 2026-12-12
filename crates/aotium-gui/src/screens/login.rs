@@ -17,17 +17,9 @@ impl Launcher {
             LoginStep::Choose => {
                 let chosen = self.state.login.choice;
                 for (index, title, subtitle) in [
-                    (
-                        0usize,
-                        "官方启动器",
-                        "用 Minecraft 官方启动器的应用身份登录",
-                    ),
-                    (
-                        1,
-                        "自定义 app id",
-                        "手填一个 Azure 客户端 id，或选 azure_app_ids.toml 里的凭据",
-                    ),
-                    (2, "离线登录", "没有正版账户：只进单机，联机会被拒绝"),
+                    (0usize, "官方启动器", "官方启动器身份登录"),
+                    (1, "自定义 app id", "手填或选一个 app id"),
+                    (2, "离线登录", "只单机，联机会被拒"),
                 ] {
                     body = body.child(choice_row(
                         title.into(),
@@ -112,7 +104,7 @@ impl Launcher {
                             })),
                     )
                     .child(list);
-                hint = "选择一份现有凭据，或输入 id".to_string();
+                hint = "选凭据或输入 id".to_string();
             }
             LoginStep::OfflineName => {
                 let input = self.ensure_offline_name(window, cx);
@@ -124,7 +116,7 @@ impl Launcher {
                             .p(px(space::MD))
                             .text_size(px(font::BODY))
                             .text_color(rgb(colors.text_secondary))
-                            .child("离线模式没有会话：能进单机，联机会被服务器拒绝。"),
+                            .child("没有会话：只能单机。"),
                     )
                     .child(
                         Input::new(&input)
@@ -132,7 +124,7 @@ impl Launcher {
                             .text_size(px(font::BODY)),
                     )
                     .child(checkbox(
-                        "允许任意用户名（中文、空格等，不要求符合原版规则）",
+                        "允许任意用户名",
                         allow_any,
                         cx,
                         |this: &mut Launcher, cx| {
@@ -221,20 +213,17 @@ impl Launcher {
                         .p(px(space::MD))
                         .text_size(px(font::BODY))
                         .text_color(rgb(colors.text_secondary))
-                        .child("正在向 Microsoft 申请设备代码…")
+                        .child("正在申请设备代码…")
                         .into_any_element()
                 });
-                hint = "在浏览器里确认后，这里会自动完成".to_string();
+                hint = "浏览器确认后自动完成".to_string();
             }
-            LoginStep::Done {
-                player,
-                application,
-            } => {
+            LoginStep::Done { player, .. } => {
                 body = body.child(
                     div()
                         .text_size(px(font::BODY))
                         .text_color(rgb(colors.text_accent))
-                        .child(format!("登录成功：{player}，{application}")),
+                        .child(format!("已登录：{player}")),
                 );
                 hint = "点「关闭」返回".to_string();
             }
@@ -244,7 +233,7 @@ impl Launcher {
                         .p(px(space::MD))
                         .text_size(px(font::BODY))
                         .text_color(rgb(colors.status_danger))
-                        .child(format!("登录失败：{reason}")),
+                        .child(format!("失败：{reason}")),
                 );
                 hint = "可以关闭后重试".to_string();
             }
@@ -294,7 +283,7 @@ impl Launcher {
         if let Some(state) = &self.offline_input {
             return state.clone();
         }
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder("离线用户名，例如 Steve"));
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder("用户名，如 Steve"));
         self.offline_sub = Some(cx.subscribe(
             &state,
             |this: &mut Launcher, state, event: &InputEvent, cx| {
@@ -317,9 +306,7 @@ impl Launcher {
         if let Some(state) = &self.app_id_input {
             return state.clone();
         }
-        let state = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Azure 应用（客户端）id，形如 00000000-0000-…")
-        });
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder("Azure app id"));
         self.app_id_sub = Some(cx.subscribe(
             &state,
             |this: &mut Launcher, state, event: &InputEvent, cx| {

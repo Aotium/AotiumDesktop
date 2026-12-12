@@ -36,7 +36,7 @@ impl Launcher {
                     .p(px(space::LG))
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_secondary))
-                    .child("没有已安装的版本 —— 先下载一个"),
+                    .child("没有版本，先下载"),
             );
         }
         for (index, dir) in music.versions.iter().enumerate() {
@@ -217,7 +217,7 @@ impl Launcher {
                     library.version,
                     discover::human_size(library.total_size()),
                     if missing > 0 {
-                        format!("，{missing} 个文件缺失")
+                        format!("，缺 {missing} 个文件")
                     } else {
                         String::new()
                     }
@@ -227,8 +227,8 @@ impl Launcher {
             None => (0, "没有可列出的曲目".to_string()),
         };
 
-        let versions_title = format!("版本 ({})", music.versions.len());
-        let tracks_title = format!("曲目 ({count})");
+        let versions_title = format!("版本 {}", music.versions.len());
+        let tracks_title = format!("曲目 {count}");
 
         div()
             .v_flex()

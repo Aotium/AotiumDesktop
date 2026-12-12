@@ -108,9 +108,9 @@ impl Launcher {
         }
 
         let confirm = if self.state.accounts_ui.confirm_delete {
-            "再点一次「移除」确认删除"
+            "再点一次确认删除"
         } else {
-            "双击账户也可切换，移除需要点两次"
+            "双击切换，移除点两次"
         };
 
         div()
@@ -121,7 +121,7 @@ impl Launcher {
             .child(screen_title(colors, "账户"))
             .child(panel(
                 colors,
-                &format!("已保存的会话 ({})", self.state.accounts.len()),
+                &format!("会话 ({})", self.state.accounts.len()),
                 list,
                 true,
             ))

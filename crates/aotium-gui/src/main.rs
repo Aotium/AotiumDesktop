@@ -225,7 +225,7 @@ impl Launcher {
         let instance = match instance::acquire(data.root()) {
             Ok(lock) => Some(lock),
             Err(error) => {
-                startup_notes.push(format!("{error}：这个窗口只能退出，关闭另一个后再启动"));
+                startup_notes.push(format!("{error}：只能退出"));
                 None
             }
         };
@@ -273,7 +273,7 @@ impl Launcher {
             state.log(note);
         }
         if let Some(error) = error {
-            state.log(format!("配置读取失败：{error}"));
+            state.log(format!("配置失败：{error}"));
         }
         if let Some(cache) = cache {
             // Only a cache inside our own tree is ours to prune: an `MDT_HOME`
@@ -285,7 +285,7 @@ impl Launcher {
         let log_file = match logfile::LogFile::open(&data.log_file()) {
             Ok(file) => Some(file),
             Err(error) => {
-                state.log(format!("日志文件打不开：{error}"));
+                state.log(format!("日志打不开：{error}"));
                 None
             }
         };
@@ -293,19 +293,19 @@ impl Launcher {
         let client = match aotium_core::http::async_client() {
             Ok(client) => client,
             Err(error) => {
-                state.log(format!("{error}，改用默认 HTTP 配置"));
+                state.log(format!("{error}，用默认 HTTP"));
                 reqwest::Client::new()
             }
         };
         let icon_client = match aotium_core::http::blocking_client(Duration::from_secs(20)) {
             Ok(client) => client,
             Err(error) => {
-                state.log(format!("{error}，图标注下载改用默认 HTTP 配置"));
+                state.log(format!("{error}，图标注走默认"));
                 reqwest::blocking::Client::new()
             }
         };
         if blocked {
-            state.status = "另一个 Aotium 正在使用这个数据目录".to_string();
+            state.status = "这个数据目录已被占用".to_string();
         }
         let settings_saved = state.settings.clone();
         let focus_screen = state.screen;
@@ -602,21 +602,21 @@ fn titlebar_menu_popup(
         TitlebarMenu::File => popup
             .child(titlebar_menu_row(
                 "titlebar-menu-import-pack",
-                "导入整合包文件(I)…",
+                "导入整合包(I)…",
                 colors,
                 cx,
                 |this, cx| this.import_modpack(cx),
             ))
             .child(titlebar_menu_row(
                 "titlebar-menu-export-pack",
-                "导出为整合包(E)…",
+                "导出整合包(E)…",
                 colors,
                 cx,
                 |this, cx| this.export_modpack(cx),
             ))
             .child(titlebar_menu_row(
                 "titlebar-menu-open-data",
-                "打开数据目录(O)…",
+                "数据目录(O)…",
                 colors,
                 cx,
                 |this, cx| this.open_data_folder(cx),
@@ -624,7 +624,7 @@ fn titlebar_menu_popup(
         TitlebarMenu::Run => popup
             .child(titlebar_menu_row(
                 "titlebar-menu-copy-command",
-                "复制启动命令(C)…",
+                "复制命令(C)…",
                 colors,
                 cx,
                 |this, cx| {
@@ -635,7 +635,7 @@ fn titlebar_menu_popup(
             ))
             .child(titlebar_menu_row(
                 "titlebar-menu-export-script",
-                "导出启动脚本(E)…",
+                "导出脚本(E)…",
                 colors,
                 cx,
                 |this, cx| {
@@ -652,7 +652,7 @@ fn titlebar_menu_popup(
         )),
         TitlebarMenu::Help => popup.child(titlebar_menu_row(
             "titlebar-menu-about",
-            "关于 Aotium Desktop(A)…",
+            "关于(A)…",
             colors,
             cx,
             |this, cx| this.open_about(cx),
@@ -828,7 +828,7 @@ impl Launcher {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("选择 .mrpack 整合包文件".into()),
+            prompt: Some("选择 .mrpack 文件".into()),
         });
         cx.spawn(async move |this, cx| {
             let answer = match prompt.await {
@@ -972,7 +972,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_primary))
-                    .child("许可证：GPL-3.0-or-later"),
+                    .child("GPL-3.0-or-later"),
             )
             .child(link)
             .child(

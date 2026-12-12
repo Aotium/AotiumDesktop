@@ -26,7 +26,7 @@ impl Launcher {
             .child(
                 div().w_full().max_w(px(520.0)).child(panel_fit(
                     colors,
-                    "另一个 Aotium 正在运行",
+                    "另一个实例正在运行",
                     div()
                         .v_flex()
                         .gap(px(space::MD))
@@ -35,7 +35,7 @@ impl Launcher {
                             div()
                                 .text_size(px(font::BODY))
                                 .text_color(rgb(colors.text_primary))
-                                .child("这个窗口没有拿到数据目录的锁，因此不会读取版本列表，也不会下载、安装或启动游戏。"),
+                                .child("没有数据目录锁，无法读写。"),
                         )
                         .child(
                             div()
@@ -47,13 +47,15 @@ impl Launcher {
                             div()
                                 .text_size(px(font::CAPTION))
                                 .text_color(rgb(colors.text_secondary))
-                                .child("关闭另一个 Aotium 窗口，然后重新启动这个程序。"),
+                                .child("关闭另一个窗口后重启。"),
                         )
-                        .child(
-                            div().h_flex().justify_end().child(button("退出", cx, |this, cx| {
+                        .child(div().h_flex().justify_end().child(button(
+                            "退出",
+                            cx,
+                            |this, cx| {
                                 this.shutdown(cx);
-                            })),
-                        ),
+                            },
+                        ))),
                 )),
             )
     }
@@ -214,7 +216,7 @@ impl Launcher {
                     .p(px(space::XL))
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_secondary))
-                    .child("没有找到任何版本 —— 右键选择「刷新」重新扫描，或先下载一个版本"),
+                    .child("没有版本：右键刷新或先下载"),
             );
         } else {
             // A large `.minecraft` can hold thousands of versions; only render a
@@ -512,7 +514,7 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(format!(
-                        "会删除 versions/{dir}（{}）",
+                        "删除 {dir}，{}",
                         size.map_or_else(|| "正在计算".to_string(), discover::human_size)
                     )),
             );
@@ -521,7 +523,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.status_warning))
-                    .child(format!("依赖它的版本会一起删除：{}", dependents.join("、"))),
+                    .child(format!("依赖版本一并删除：{}", dependents.join("、"))),
             );
         }
         body = body.child(

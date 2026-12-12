@@ -60,9 +60,7 @@ impl Launcher {
         if let Some(state) = &self.github_proxy_input {
             return state.clone();
         }
-        let state = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("GitHub Proxy，例如 gh-proxy.com（留空直连）")
-        });
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder("如 gh-proxy.com"));
         let saved = self.state.settings.github_proxy.clone();
         state.update(cx, |state, cx| state.set_value(saved, window, cx));
         self.github_proxy_input = Some(state.clone());
@@ -89,10 +87,7 @@ impl Launcher {
     /// form back into the text field.
     fn apply_accent(&mut self, value: &str, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(hex) = aotium_core::settings::normalize_accent_hex(value) else {
-            self.accent_note = Some(format!(
-                "请输入 6 位十六进制颜色，例如 {}",
-                theme::default_hex()
-            ));
+            self.accent_note = Some(format!("需要 6 位颜色，如 {}", theme::default_hex()));
             cx.notify();
             return;
         };
@@ -238,7 +233,7 @@ impl Launcher {
                                 div()
                                     .text_size(px(font::CAPTION))
                                     .text_color(rgb(colors.text_secondary))
-                                    .child(format!("当前：{current}")),
+                                    .child(format!("当前 {current}")),
                             ),
                     )
                     .child(button(toggle_label, cx, move |this, cx| {
@@ -271,7 +266,7 @@ impl Launcher {
                                         div()
                                             .text_size(px(font::CAPTION))
                                             .text_color(rgb(colors.text_secondary))
-                                            .child(format!("当前：{accent_value}")),
+                                            .child(format!("当前 {accent_value}")),
                                     ),
                             )
                             .child(swatches)
@@ -344,7 +339,7 @@ impl Launcher {
                         div()
                             .text_size(px(font::CAPTION))
                             .text_color(rgb(colors.text_secondary))
-                            .child("正版账户的 3D 皮肤，可左右拖动旋转；关闭后侧边栏不显示。"),
+                            .child("3D 皮肤，可拖动旋转。"),
                     ),
             );
 
@@ -366,9 +361,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child(
-                        "游戏堆上限（-Xmx）。启动器固定用 ZGC，并在这个上限内自适应实际用量；1–16 GB。",
-                    ),
+                    .child("内存上限，1–16 GB。"),
             )
             .child(
                 div()
@@ -401,7 +394,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("Java、aria2 等 GitHub 下载统一使用这个代理；留空则直连。"),
+                    .child("下载代理，留空直连。"),
             )
             .child(
                 div()
@@ -424,9 +417,9 @@ impl Launcher {
                         let value = value.trim().to_string();
                         this.state.settings.github_proxy = value.clone();
                         this.state.status = if value.is_empty() {
-                            "GitHub Proxy：已设为直连".to_string()
+                            "已设为直连".to_string()
                         } else {
-                            format!("GitHub Proxy 已保存：{value}")
+                            format!("已保存：{value}")
                         };
                         this.state.log(this.state.status.clone());
                         this.refresh(cx);
@@ -441,9 +434,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child(
-                        "删除语言文件只会移除各实例当前语言之外的资源，资源索引仍保留；清除日志会处理整个 data 目录中的游戏日志、崩溃报告和错误日志，正在使用的文件会跳过；清空缓存会删除下载清单、MDT 注册表和辅助文件，下次安装会重新生成。",
-                    ),
+                    .child("只删不用的文件，可重复执行。"),
             )
             .child(
                 div()

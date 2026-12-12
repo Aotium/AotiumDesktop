@@ -62,8 +62,7 @@ fn select_row(this: &mut Launcher, dir: &str, action: &str) -> bool {
             true
         }
         None => {
-            this.state
-                .log(format!("版本 {dir} 已不在列表中，无法{action}"));
+            this.state.log(format!("{dir} 无法{action}"));
             false
         }
     }

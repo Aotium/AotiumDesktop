@@ -137,7 +137,7 @@ fn the_download_page_is_closed_until_java_is_installed() {
         "{:?}",
         app.download.blocked
     );
-    assert!(app.status.contains("Java 28"), "{}", app.status);
+    assert!(app.status.contains("JDK 28"), "{}", app.status);
     assert!(app.download.all.is_empty());
     assert!(!has_fetch_versions(&app));
 

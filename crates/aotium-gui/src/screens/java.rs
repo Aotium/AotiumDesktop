@@ -53,7 +53,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_primary))
-                    .child(format!("Java {} EA JDK", crate::java::FEATURE)),
+                    .child(format!("JDK {} EA", crate::java::FEATURE)),
             )
             .children(installed.then(|| chip(colors, "已装", colors.status_success)))
             .children((installed && update).then(|| chip(colors, "可更新", colors.status_warning)));
@@ -73,9 +73,9 @@ impl Launcher {
 
         if runtime.is_none() {
             let empty = if show_loading || stage == JavaStage::Loading {
-                "正在查询 Adoptium…"
+                "正在查询…"
             } else {
-                "Adoptium 没有返回可下载的 Java"
+                "没有可下载的 Java"
             };
             card = card.child(
                 div()
@@ -212,7 +212,7 @@ impl Launcher {
                         build.target.label(),
                         discover::human_size(build.size)
                     ),
-                    None => format!("{}，当前平台没有固定构建", aria2::VERSION),
+                    None => format!("{}，无平台构建", aria2::VERSION),
                 }),
         );
         if !aria2_progress.is_empty() {
@@ -315,7 +315,7 @@ impl Launcher {
                 .text_size(px(font::CAPTION))
                 .text_color(rgb(colors.text_secondary))
                 .child(format!(
-                    "{}，通用 JAR，{}，Fabric Maven",
+                    "{}，通用 JAR，{}",
                     tinyremapper::VERSION,
                     discover::human_size(tinyremapper::SIZE)
                 )),
@@ -407,24 +407,21 @@ impl Launcher {
                 true
             };
         let ar_detail = match (&ar_installed, &ar_latest) {
-            (Some(installed), Some(latest)) if ar_update => format!(
-                "{installed} → {}，JDK 28，{}，Aotium/Arthas",
-                latest.version,
-                discover::human_size(latest.size)
-            ),
-            (Some(installed), Some(latest)) => format!(
-                "{installed}，JDK 28，{}，Aotium/Arthas",
-                discover::human_size(latest.size)
-            ),
-            (Some(installed), None) => {
-                format!("{installed}，JDK 28，Aotium/Arthas")
+            (Some(installed), Some(latest)) if ar_update => {
+                format!(
+                    "{installed} → {}，{}",
+                    latest.version,
+                    discover::human_size(latest.size)
+                )
             }
-            (None, Some(latest)) => format!(
-                "{}，JDK 28，{}，Aotium/Arthas",
-                latest.version,
-                discover::human_size(latest.size)
-            ),
-            (None, None) => "JDK 28，Aotium/Arthas".to_string(),
+            (Some(installed), Some(latest)) => {
+                format!("{installed}，{}", discover::human_size(latest.size))
+            }
+            (Some(installed), None) => installed.clone(),
+            (None, Some(latest)) => {
+                format!("{}，{}", latest.version, discover::human_size(latest.size))
+            }
+            (None, None) => "未安装".to_string(),
         };
 
         let mut arthas_card = div().v_flex().w_full().gap(px(space::SM)).p(px(space::LG));
@@ -457,7 +454,7 @@ impl Launcher {
             div()
                 .text_size(px(font::CAPTION))
                 .text_color(rgb(colors.text_secondary))
-                .child("Java 诊断工具，附加到运行中的游戏后在浏览器打开 WebUI，只监听本机 HTTP（不启用 Telnet）。"),
+                .child("诊断工具，附加后开 WebUI"),
         );
         arthas_card = arthas_card.child(
             div()
@@ -493,7 +490,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("正在检查 Aotium/Arthas 最新版本…"),
+                    .child("正在检查更新…"),
             );
         }
         if let Some(error) = ar_latest_error {
@@ -501,7 +498,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.status_danger))
-                    .child(format!("更新检测失败：{error}")),
+                    .child(format!("检测失败：{error}")),
             );
         }
         if let Some(message) = ar_message {

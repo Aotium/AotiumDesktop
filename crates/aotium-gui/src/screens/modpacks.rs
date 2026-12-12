@@ -53,7 +53,7 @@ impl Launcher {
                     .p(px(space::MD))
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("正在搜索 Modrinth…"),
+                    .child("正在搜索…"),
             );
         } else if packs.hits.is_empty() {
             results = results.child(
@@ -61,7 +61,7 @@ impl Launcher {
                     .p(px(space::MD))
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("没有找到 Fabric 整合包"),
+                    .child("没有找到整合包"),
             );
         }
         if let Some(error) = &packs.error {
@@ -181,7 +181,7 @@ impl Launcher {
 
         let left = panel(
             colors,
-            &format!("Fabric 整合包 ({})", packs.hits.len()),
+            &format!("整合包 ({})", packs.hits.len()),
             div()
                 .v_flex()
                 .size_full()
@@ -221,7 +221,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("仅显示 Fabric 整合包；Forge、NeoForge 和 Quilt 包会被明确拒绝，不会出现在这里。"),
+                    .child("只支持 Fabric 整合包。"),
             )
             .child(
                 div()
@@ -296,7 +296,7 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(if packs.versions_for.is_some() {
-                        "没有适用于 Fabric 的 .mrpack 版本"
+                        "没有可安装版本"
                     } else {
                         "选择整合包后读取版本"
                     }),
@@ -402,9 +402,7 @@ impl Launcher {
         if let Some(state) = &self.modpacks_search {
             return state.clone();
         }
-        let state = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("搜索 Fabric 整合包，例如 Fabulously Optimized")
-        });
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder("搜索整合包"));
         let initial = self.state.modpacks.query.clone();
         state.update(cx, |state, cx| state.set_value(initial, window, cx));
         self.modpacks_search_sub = Some(cx.subscribe(
