@@ -12,7 +12,23 @@ pub(crate) fn full_text_tooltip(
     text: impl Into<String>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text = text.into();
-    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+    move |window, cx| {
+        let tooltip_text = text.clone();
+        gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+            div()
+                // Tooltip views render in the window overlay, outside the app
+                // root's inherited text style. Carry both embedded font faces
+                // and their fallback chain explicitly so CJK does not fall back
+                // to a host font (or lose its foreground glyph).
+                .font(theme::text_font())
+                .text_size(px(font::CAPTION))
+                .line_height(relative(font::LINE_HEIGHT_CAPTION))
+                .text_color(rgb(theme::colors(cx).text_primary))
+                .max_w(px(520.0))
+                .child(tooltip_text.clone())
+        })
+        .build(window, cx)
+    }
 }
 
 /// One auto-following log pane's scrolling state.
