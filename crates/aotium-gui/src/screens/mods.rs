@@ -197,7 +197,9 @@ impl Launcher {
                             )
                             .child(
                                 div()
+                                    .id(format!("mod-description-{index}"))
                                     .truncate()
+                                    .tooltip(full_text_tooltip(description.clone()))
                                     .text_size(px(font::CAPTION))
                                     .text_color(rgb(colors.text_secondary))
                                     .child(description),
@@ -347,9 +349,11 @@ impl Launcher {
                 )
                 .child(
                     div()
+                        .id("mods-instance-current")
                         .flex_1()
                         .min_w(px(0.0))
                         .truncate()
+                        .tooltip(full_text_tooltip(current.clone()))
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_primary))
                         .child(current),
@@ -540,9 +544,11 @@ impl Launcher {
                         )
                         .child(
                             div()
+                                .id(format!("mod-version-number-{index}"))
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .truncate()
+                                .tooltip(full_text_tooltip(number.clone()))
                                 .text_size(px(font::BODY))
                                 .text_color(rgb(if picked {
                                     colors.text_accent
@@ -664,14 +670,21 @@ impl Launcher {
                             .min_w(px(0.0))
                             .child(
                                 div()
+                                    .id(format!("installed-mod-title-{index}"))
                                     .truncate()
+                                    .tooltip(full_text_tooltip(format!(
+                                        "{} {}",
+                                        entry.title, entry.version_number
+                                    )))
                                     .text_size(px(font::CAPTION))
                                     .text_color(rgb(colors.text_primary))
                                     .child(format!("{} {}", entry.title, entry.version_number)),
                             )
                             .child(
                                 div()
+                                    .id(format!("installed-mod-file-{index}"))
                                     .truncate()
+                                    .tooltip(full_text_tooltip(entry.filename.clone()))
                                     .text_size(px(font::CAPTION))
                                     .text_color(rgb(colors.text_secondary))
                                     .child(entry.filename.clone()),

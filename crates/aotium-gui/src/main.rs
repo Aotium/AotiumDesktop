@@ -62,6 +62,7 @@ mod tasks;
 mod titlebar;
 mod widgets;
 
+pub(crate) use gpui_kit::prelude::StatefulInteractiveElement;
 use titlebar::*;
 
 pub(crate) use loading::LoadingKey;
@@ -759,8 +760,9 @@ impl Launcher {
 /// is painted solid black on X11 surfaces that do not blend ARGB. The app draws
 /// its own title bar and edge resize strips, so this plugin renders the
 /// application view directly instead. The overlays that come with that
-/// plugin (tooltips, notification and dialog layers) are unused by Aotium;
-/// inline context menus live in the app view and are unaffected.
+/// plugin's notification and dialog layers are unused by Aotium; inline
+/// context menus live in the app view, and truncation tooltips use GPUI's
+/// per-window tooltip support.
 #[cfg(target_os = "linux")]
 struct FramePlugin;
 

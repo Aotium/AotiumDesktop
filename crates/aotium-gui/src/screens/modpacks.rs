@@ -150,7 +150,9 @@ impl Launcher {
                             )
                             .child(
                                 div()
+                                    .id(format!("modpack-description-{index}"))
                                     .truncate()
+                                    .tooltip(full_text_tooltip(description.clone()))
                                     .text_size(px(font::CAPTION))
                                     .text_color(rgb(colors.text_secondary))
                                     .child(description),
@@ -348,9 +350,11 @@ impl Launcher {
                     )
                     .child(
                         div()
+                            .id(format!("modpack-version-label-{index}"))
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate()
+                            .tooltip(full_text_tooltip(label.clone()))
                             .text_size(px(font::CAPTION))
                             .text_color(rgb(colors.text_primary))
                             .child(label),

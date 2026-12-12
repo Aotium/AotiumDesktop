@@ -7,6 +7,14 @@ use super::*;
 
 // ---- shared widgets ----
 
+/// Show the complete value when a single-line text element is ellipsized.
+pub(crate) fn full_text_tooltip(
+    text: impl Into<String>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+}
+
 /// One auto-following log pane's scrolling state.
 ///
 /// Follows the newest line while it is pinned to the bottom; scrolling up stops
@@ -370,9 +378,11 @@ pub(crate) fn footer_bar(colors: &'static color::Palette, status: &str) -> Div {
             // without `min_w(0)`, and the row then pushes the buttons past
             // the right edge. Let it shrink and ellipsize instead.
             div()
+                .id("footer-status")
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
+                .tooltip(full_text_tooltip(status.to_owned()))
                 .text_color(rgb(colors.text_accent))
                 .child(status.to_string()),
         )

@@ -429,9 +429,11 @@ impl Launcher {
                         // loader *and* the mod it always installs, so the label
                         // has to ellipsize instead of pushing the panel apart.
                         div()
+                            .id(format!("loader-version-label-{index}"))
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate()
+                            .tooltip(full_text_tooltip(label.to_owned()))
                             .text_size(px(font::BODY))
                             .text_color(rgb(if picked {
                                 colors.text_accent

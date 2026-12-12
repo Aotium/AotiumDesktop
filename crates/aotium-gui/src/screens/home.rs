@@ -297,6 +297,7 @@ impl Launcher {
                 } else {
                     row = row.child(
                         div()
+                            .id(format!("version-directory-{}", version.dir))
                             .flex_1()
                             // Version names are directory names and can be
                             // arbitrarily long; without this the row would
@@ -304,6 +305,7 @@ impl Launcher {
                             // off the window.
                             .min_w(px(0.0))
                             .truncate()
+                            .tooltip(full_text_tooltip(version.dir.clone()))
                             .text_size(px(font::BODY))
                             .text_color(rgb(if selected {
                                 colors.text_accent
