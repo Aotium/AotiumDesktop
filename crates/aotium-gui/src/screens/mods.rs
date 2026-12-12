@@ -20,11 +20,12 @@ impl Launcher {
         let colors = theme::colors(cx);
         let search = self.ensure_mods_search(window, cx);
         let mods = self.state.mods.clone();
-        self.ensure_mod_icons(&mods.hits, cx);
+        self.ensure_mod_icons(&mods.list.hits, cx);
         let status = self.state.status.clone();
 
         if !mods.has_fabric_target() {
             let reason = mods
+                .list
                 .error
                 .clone()
                 .unwrap_or_else(|| "没有可用的实例".to_string());
@@ -67,7 +68,7 @@ impl Launcher {
                 .into_any_element();
         }
 
-        let query = if mods.query.trim().is_empty() {
+        let query = if mods.list.query.trim().is_empty() {
             "热门模组"
         } else {
             "搜索结果"
@@ -90,7 +91,7 @@ impl Launcher {
             .p(px(space::XS))
             .track_scroll(&self.mods_scroll)
             .overflow_y_scroll();
-        if mods.searching {
+        if mods.list.searching {
             results = results.child(
                 div()
                     .p(px(space::MD))
@@ -98,7 +99,7 @@ impl Launcher {
                     .text_color(rgb(colors.text_secondary))
                     .child("正在搜索…"),
             );
-        } else if mods.hits.is_empty() {
+        } else if mods.list.hits.is_empty() {
             results = results.child(
                 div()
                     .p(px(space::MD))
@@ -107,8 +108,8 @@ impl Launcher {
                     .child("没有找到模组"),
             );
         }
-        for (index, hit) in mods.hits.iter().enumerate() {
-            let picked = index == mods.selected;
+        for (index, hit) in mods.list.hits.iter().enumerate() {
+            let picked = index == mods.list.selected;
             let initial = hit.title.chars().next().unwrap_or('?').to_string();
             let title = hit.title.clone();
             let description = hit.description.clone();
@@ -151,7 +152,7 @@ impl Launcher {
 
         let left = panel(
             colors,
-            &format!("{} ({})", query, mods.hits.len()),
+            &format!("{} ({})", query, mods.list.hits.len()),
             div()
                 .v_flex()
                 .size_full()
@@ -382,27 +383,27 @@ impl Launcher {
             ),
         ));
 
-        if mods.loading_versions {
+        if mods.list.loading_versions {
             body = body.child(
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child("正在读取适用版本…"),
             );
-        } else if mods.versions.is_empty() {
+        } else if mods.list.versions.is_empty() {
             body = body.child(
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child(if mods.versions_for.is_some() {
+                    .child(if mods.list.versions_for.is_some() {
                         "没有适用的版本"
                     } else {
                         "选左侧结果读版本"
                     }),
             );
         } else {
-            for (index, version) in mods.versions.iter().enumerate() {
-                let picked = index == mods.version_pick;
+            for (index, version) in mods.list.versions.iter().enumerate() {
+                let picked = index == mods.list.version_pick;
                 let number = version.version_number.clone();
                 let kind = release_label(&version.version_type).to_string();
                 let size = discover::human_size(version.file_size());
@@ -460,7 +461,7 @@ impl Launcher {
                     .text_color(rgb(colors.text_secondary))
                     .child(message)
             }))
-            .children(mods.error.clone().map(|error| {
+            .children(mods.list.error.clone().map(|error| {
                 div()
                     .px(px(space::MD))
                     .text_size(px(font::CAPTION))
@@ -615,7 +616,7 @@ impl Launcher {
             return state.clone();
         }
         let state = cx.new(|cx| InputState::new(window, cx).placeholder("搜索模组，如 sodium"));
-        let initial = self.state.mods.query.clone();
+        let initial = self.state.mods.list.query.clone();
         state.update(cx, |state, cx| state.set_value(initial, window, cx));
         self.mods_search_sub = Some(cx.subscribe(
             &state,
@@ -671,53 +672,25 @@ fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
     }
 }
 
-/// The letter tile used while an icon loads and when it cannot be loaded.
 /// The mod/modpack switch, shaped like the download page's type filters.
 pub(super) fn modrinth_tabs(
     mods: &aotium_core::app::ModsUi,
     colors: &'static color::Palette,
     cx: &mut Context<Launcher>,
 ) -> impl IntoElement {
-    let mut bar = div().h_flex().items_center().gap(px(space::XS));
-    for tab in [ModrinthTab::Mods, ModrinthTab::Modpacks] {
-        let picked = mods.tab == tab;
-        let label = match tab {
-            ModrinthTab::Mods => "模组",
-            ModrinthTab::Modpacks => "整合包",
-        };
-        let focused = focus::register_row(cx, move |this, cx| {
+    segmented(
+        colors,
+        "modrinth-tab",
+        &[
+            (ModrinthTab::Mods, "模组"),
+            (ModrinthTab::Modpacks, "整合包"),
+        ],
+        mods.tab,
+        cx,
+        |this, cx, tab| {
             this.mods_instance_menu = false;
             this.state.set_modrinth_tab(tab);
             this.refresh(cx);
-        });
-        bar = bar.child(
-            div()
-                .id(format!("modrinth-tab-{label}"))
-                .px(px(space::MD))
-                .py(px(space::XS))
-                .bg(rgb(if picked {
-                    colors.fill_primary
-                } else if focused {
-                    colors.hover
-                } else {
-                    colors.canvas
-                }))
-                .text_color(rgb(if picked {
-                    colors.text_on_fill
-                } else {
-                    colors.text_secondary
-                }))
-                .text_size(px(font::CAPTION))
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                        this.mods_instance_menu = false;
-                        this.state.set_modrinth_tab(tab);
-                        this.refresh(cx);
-                    }),
-                )
-                .child(label),
-        );
-    }
-    bar
+        },
+    )
 }

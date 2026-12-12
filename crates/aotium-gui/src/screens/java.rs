@@ -6,6 +6,8 @@
 //!
 //! Arthas checks its own `release.json` and can be installed or updated in
 //! place; the debug menu attaches whatever build is on disk.
+//!
+//! Every card is a [`DependencyCard`]; the screen only decides what differs.
 
 use crate::widgets::*;
 use crate::*;
@@ -19,518 +21,227 @@ impl Launcher {
         let colors = theme::colors(cx);
         let show_loading = self.loading_visible(crate::LoadingKey::Java);
 
-        let java = &self.state.java;
-        let runtime = java.selected_runtime().cloned();
-        let installed = java.is_installed(crate::java::FEATURE);
-        let update = java.update_count() > 0;
-        let busy = java.stage == JavaStage::Downloading;
-        let progress = java.progress_text();
-        let fraction = if java.progress.1 > 0 {
-            java.progress.0 as f32 / java.progress.1 as f32
-        } else {
-            0.0
-        };
-        let message = java.message.clone();
-        let stage = java.stage;
-
-        // One button, three states: nothing installed → download; installed and
-        // current → a greyed-out update; installed and behind → an update.
-        let (label, can_click) = match (runtime.is_some(), installed, update) {
-            (false, _, _) => ("下载", false),
-            (true, false, _) => ("下载", true),
-            (true, true, true) => ("更新", true),
-            (true, true, false) => ("更新", false),
-        };
-        let can_click = can_click && !busy;
-        let update_action = installed;
-
-        let mut card = div().v_flex().gap(px(space::SM)).p(px(space::LG));
-        let summary = div()
-            .h_flex()
-            .items_center()
-            .gap(px(space::MD))
-            .child(
-                div()
-                    .text_size(px(font::BODY))
-                    .text_color(rgb(colors.text_primary))
-                    .child(format!("JDK {} EA", crate::java::FEATURE)),
-            )
-            .children(installed.then(|| chip(colors, "已装", colors.status_success)))
-            .children((installed && update).then(|| chip(colors, "可更新", colors.status_warning)));
-        card = card.child(summary);
-        if let Some(runtime) = &runtime {
-            card = card.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(format!(
-                        "{}，{}",
-                        runtime.version(),
-                        discover::human_size(runtime.size)
-                    )),
-            );
-        }
-
-        if runtime.is_none() {
-            let empty = if show_loading || stage == JavaStage::Loading {
-                "正在查询…"
-            } else {
-                "没有可下载的 Java"
+        // The JDK card. One button, three states: nothing installed → download;
+        // installed and current → a greyed-out update; installed and behind →
+        // an update.
+        let java_card = {
+            let java = &self.state.java;
+            let runtime = java.selected_runtime().cloned();
+            let installed = java.is_installed(crate::java::FEATURE);
+            let update = java.update_count() > 0;
+            let busy = java.stage == JavaStage::Downloading;
+            let (label, can_click) = match (runtime.is_some(), installed, update) {
+                (false, _, _) => ("下载", false),
+                (true, false, _) => ("下载", true),
+                (true, true, true) => ("更新", true),
+                (true, true, false) => ("更新", false),
             };
-            card = card.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(empty),
-            );
-        }
+            let update_action = installed;
 
-        if !progress.is_empty() {
-            card = card
-                .child(
-                    div()
-                        .text_size(px(font::CAPTION))
-                        .text_color(rgb(colors.text_primary))
-                        .child(progress),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(layout::PROGRESS_HEIGHT))
-                        .rounded(px(radius::SM))
-                        .bg(rgb(colors.raised))
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded(px(radius::SM))
-                                .bg(rgb(colors.fill_primary))
-                                .w(relative(fraction.max(0.001))),
-                        ),
-                );
-        }
-        if let Some(message) = message {
-            card = card.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(message),
-            );
-        }
-
-        // The button lives with the thing it acts on, not in the page footer:
-        // the footer stays for the status line, and the next dependency will
-        // bring its own button.
-        card = card.child(div().flex_1());
-        card = card.child(
-            div()
-                .h_flex()
-                .w_full()
-                .items_center()
-                .gap(px(space::MD))
-                .child(div().flex_1())
-                .children(busy.then(|| chip(colors, "下载中", colors.status_warning)))
-                .child(primary_button_when(
-                    label,
-                    can_click,
-                    cx,
-                    move |this, cx| {
-                        if update_action {
-                            this.state.start_java_updates();
-                        } else {
-                            this.state.start_java_download();
-                        }
-                        this.refresh(cx);
-                    },
-                )),
-        );
-
-        // One card per dependency; each carries the button that acts on it.
-        let aria2 = &self.state.aria2;
-        let aria2_installed = aria2.installed.clone();
-        let aria2_build = aria2.build;
-        let aria2_busy = aria2.downloading;
-        let aria2_update = aria2.update_available();
-        let aria2_progress = aria2.progress_text();
-        let aria2_fraction = if aria2.progress.1 > 0 {
-            aria2.progress.0 as f32 / aria2.progress.1 as f32
-        } else {
-            0.0
+            let mut card = DependencyCard::new(colors, &format!("JDK {} EA", crate::java::FEATURE));
+            if installed {
+                card = card.chip("已装", colors.status_success);
+            }
+            if installed && update {
+                card = card.chip("可更新", colors.status_warning);
+            }
+            if let Some(runtime) = &runtime {
+                card = card.caption(format!(
+                    "{}，{}",
+                    runtime.version(),
+                    discover::human_size(runtime.size)
+                ));
+            } else {
+                card = card.caption(if show_loading || java.stage == JavaStage::Loading {
+                    "正在查询…"
+                } else {
+                    "没有可下载的 Java"
+                });
+            }
+            let progress = java.progress_text();
+            if !progress.is_empty() {
+                card = card.progress(&progress, aotium_core::app::fraction(java.progress));
+            }
+            if let Some(message) = &java.message {
+                card = card.note(message.clone());
+            }
+            card.busy(busy)
+                .button(label, can_click && !busy, cx, move |this, cx| {
+                    if update_action {
+                        this.state.start_java_updates();
+                    } else {
+                        this.state.start_java_download();
+                    }
+                    this.refresh(cx);
+                })
         };
-        let aria2_message = aria2.message.clone();
 
-        // Same shape as the Java card: download until installed, then a greyed
-        // out update that lights up when the pinned build is newer.
-        let (aria2_label, aria2_can_click) = match (
-            aria2_build.is_some(),
-            aria2_installed.is_some(),
-            aria2_update,
-        ) {
-            (false, _, _) => ("下载", false),
-            (true, false, _) => ("下载", true),
-            (true, true, true) => ("更新", true),
-            (true, true, false) => ("更新", false),
+        // aria2c: same shape, but the pinned build is per platform, so the
+        // installed version rides in the title row and the build in a caption.
+        let aria2_card = {
+            let aria2 = &self.state.aria2;
+            let installed = aria2.dep.installed.clone();
+            let build = aria2.build;
+            let busy = aria2.dep.downloading;
+            let update = aria2.update_available();
+            let (label, can_click) = match (build.is_some(), installed.is_some(), update) {
+                (false, _, _) => ("下载", false),
+                (true, false, _) => ("下载", true),
+                (true, true, true) => ("更新", true),
+                (true, true, false) => ("更新", false),
+            };
+
+            let mut card = DependencyCard::new(colors, "aria2c");
+            if installed.is_some() {
+                card = card.chip("已装", colors.status_success);
+            }
+            if installed.is_some() && update {
+                card = card.chip("可更新", colors.status_warning);
+            }
+            if let Some(version) = installed {
+                card = card.summary_version(version);
+            }
+            card = card.caption(match build {
+                Some(build) => format!(
+                    "{}，{}，{}",
+                    aria2::VERSION,
+                    build.target.label(),
+                    discover::human_size(build.size)
+                ),
+                None => format!("{}，无平台构建", aria2::VERSION),
+            });
+            let progress = aria2.dep.progress_text();
+            if !progress.is_empty() {
+                card = card.progress(&progress, aotium_core::app::fraction(aria2.dep.progress));
+            }
+            if let Some(message) = &aria2.dep.message {
+                card = card.note(message.clone());
+            }
+            card.busy(busy)
+                .button(label, can_click && !busy, cx, |this, cx| {
+                    this.state.start_aria2_install();
+                    this.refresh(cx);
+                })
         };
-        let aria2_can_click = aria2_can_click && !aria2_busy;
-
-        let mut aria2_card = div().v_flex().gap(px(space::SM)).p(px(space::LG));
-        let mut aria2_summary = div()
-            .h_flex()
-            .items_center()
-            .gap(px(space::MD))
-            .child(
-                div()
-                    .text_size(px(font::BODY))
-                    .text_color(rgb(colors.text_primary))
-                    .child("aria2c"),
-            )
-            .children(
-                aria2_installed
-                    .is_some()
-                    .then(|| chip(colors, "已装", colors.status_success)),
-            )
-            .children(
-                (aria2_installed.is_some() && aria2_update)
-                    .then(|| chip(colors, "可更新", colors.status_warning)),
-            );
-        if let Some(version) = &aria2_installed {
-            aria2_summary = aria2_summary.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(version.clone()),
-            );
-        }
-        aria2_card = aria2_card.child(aria2_summary);
-        aria2_card = aria2_card.child(
-            div()
-                .text_size(px(font::CAPTION))
-                .text_color(rgb(colors.text_secondary))
-                .child(match aria2_build {
-                    Some(build) => format!(
-                        "{}，{}，{}",
-                        aria2::VERSION,
-                        build.target.label(),
-                        discover::human_size(build.size)
-                    ),
-                    None => format!("{}，无平台构建", aria2::VERSION),
-                }),
-        );
-        if !aria2_progress.is_empty() {
-            aria2_card = aria2_card
-                .child(
-                    div()
-                        .text_size(px(font::CAPTION))
-                        .text_color(rgb(colors.text_primary))
-                        .child(aria2_progress),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(layout::PROGRESS_HEIGHT))
-                        .rounded(px(radius::SM))
-                        .bg(rgb(colors.raised))
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded(px(radius::SM))
-                                .bg(rgb(colors.fill_primary))
-                                .w(relative(aria2_fraction.max(0.001))),
-                        ),
-                );
-        }
-        if let Some(message) = aria2_message {
-            aria2_card = aria2_card.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(message),
-            );
-        }
-        aria2_card = aria2_card.child(div().flex_1());
-        aria2_card = aria2_card.child(
-            div()
-                .h_flex()
-                .w_full()
-                .items_center()
-                .gap(px(space::MD))
-                .child(div().flex_1())
-                .children(aria2_busy.then(|| chip(colors, "下载中", colors.status_warning)))
-                .child(primary_button_when(
-                    aria2_label,
-                    aria2_can_click,
-                    cx,
-                    |this, cx| {
-                        this.state.start_aria2_install();
-                        this.refresh(cx);
-                    },
-                )),
-        );
 
         // The remapping tool: one universal jar from Fabric's Maven, so there is
         // no platform to pick and no build to miss.
-        let tr = &self.state.tiny_remapper;
-        let tr_installed = tr.installed.clone();
-        let tr_busy = tr.downloading;
-        let tr_update = tr.update_available();
-        let tr_progress = tr.progress_text();
-        let tr_fraction = if tr.progress.1 > 0 {
-            tr.progress.0 as f32 / tr.progress.1 as f32
-        } else {
-            0.0
-        };
-        let tr_message = tr.message.clone();
+        let tiny_remapper_card = {
+            let tr = &self.state.tiny_remapper;
+            let installed = tr.dep.installed.clone();
+            let busy = tr.dep.downloading;
+            let update = tr.update_available();
+            let (label, can_click) = match (installed.is_some(), update) {
+                (false, _) => ("下载", true),
+                (true, true) => ("更新", true),
+                (true, false) => ("更新", false),
+            };
 
-        let (tr_label, tr_can_click) = match (tr_installed.is_some(), tr_update) {
-            (false, _) => ("下载", true),
-            (true, true) => ("更新", true),
-            (true, false) => ("更新", false),
+            let mut card = DependencyCard::new(colors, "TinyRemapper");
+            if installed.is_some() {
+                card = card.chip("已装", colors.status_success);
+            }
+            if installed.is_some() && update {
+                card = card.chip("可更新", colors.status_warning);
+            }
+            // The version already opens the caption line; repeating it in the
+            // title row made the narrow column overflow the window edge.
+            card = card.caption(format!(
+                "{}，通用 JAR，{}",
+                tinyremapper::VERSION,
+                discover::human_size(tinyremapper::SIZE)
+            ));
+            let progress = tr.dep.progress_text();
+            if !progress.is_empty() {
+                card = card.progress(&progress, aotium_core::app::fraction(tr.dep.progress));
+            }
+            if let Some(message) = &tr.dep.message {
+                card = card.note(message.clone());
+            }
+            card.busy(busy)
+                .button(label, can_click && !busy, cx, |this, cx| {
+                    this.state.start_tiny_remapper_install();
+                    this.refresh(cx);
+                })
         };
-        let tr_can_click = tr_can_click && !tr_busy;
-
-        let mut tr_card = div().v_flex().gap(px(space::SM)).p(px(space::LG));
-        let tr_summary = div()
-            .h_flex()
-            .items_center()
-            .gap(px(space::MD))
-            .child(
-                div()
-                    .text_size(px(font::BODY))
-                    .text_color(rgb(colors.text_primary))
-                    .child("TinyRemapper"),
-            )
-            .children(
-                tr_installed
-                    .is_some()
-                    .then(|| chip(colors, "已装", colors.status_success)),
-            )
-            .children(
-                (tr_installed.is_some() && tr_update)
-                    .then(|| chip(colors, "可更新", colors.status_warning)),
-            );
-        // The version already opens the caption line below; repeating it here
-        // made the narrow column overflow the window edge.
-        tr_card = tr_card.child(tr_summary);
-        tr_card = tr_card.child(
-            div()
-                .text_size(px(font::CAPTION))
-                .text_color(rgb(colors.text_secondary))
-                .child(format!(
-                    "{}，通用 JAR，{}",
-                    tinyremapper::VERSION,
-                    discover::human_size(tinyremapper::SIZE)
-                )),
-        );
-        if !tr_progress.is_empty() {
-            tr_card = tr_card
-                .child(
-                    div()
-                        .text_size(px(font::CAPTION))
-                        .text_color(rgb(colors.text_primary))
-                        .child(tr_progress),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(layout::PROGRESS_HEIGHT))
-                        .rounded(px(radius::SM))
-                        .bg(rgb(colors.raised))
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded(px(radius::SM))
-                                .bg(rgb(colors.fill_primary))
-                                .w(relative(tr_fraction.max(0.001))),
-                        ),
-                );
-        }
-        if let Some(message) = tr_message {
-            tr_card = tr_card.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(message),
-            );
-        }
-        tr_card = tr_card.child(div().flex_1());
-        tr_card = tr_card.child(
-            div()
-                .h_flex()
-                .w_full()
-                .items_center()
-                .gap(px(space::MD))
-                .child(div().flex_1())
-                .children(tr_busy.then(|| chip(colors, "下载中", colors.status_warning)))
-                .child(primary_button_when(
-                    tr_label,
-                    tr_can_click,
-                    cx,
-                    |this, cx| {
-                        this.state.start_tiny_remapper_install();
-                        this.refresh(cx);
-                    },
-                )),
-        );
 
         // Arthas is optional: the card reads the newest release manifest, so its
         // install can be updated in place. Nothing on the launch path waits for
-        // it; only the debug menu consumes the installed copy.
-        let ar = &self.state.arthas;
-        let ar_installed = ar.installed.clone();
-        let ar_busy = ar.downloading;
-        let ar_fetching = ar.fetching;
-        let ar_update = ar.update_available();
-        let ar_progress = ar.progress_text();
-        let ar_fraction = if ar.progress.1 > 0 {
-            ar.progress.0 as f32 / ar.progress.1 as f32
-        } else {
-            0.0
-        };
-        let ar_message = ar.message.clone();
-        let ar_latest = ar.latest.clone();
-        let ar_latest_error = ar.latest_error.clone();
-
-        // Before the manifest has arrived there is nothing to install whose hash
-        // could be checked, so the same button asks for it first.
-        let ar_needs_check = ar_latest.is_none();
-        let ar_label = if ar_needs_check {
-            "检查更新"
-        } else if ar_installed.is_none() {
-            "安装"
-        } else {
-            "更新"
-        };
-        let ar_can_click = !ar_busy
-            && !ar_fetching
-            && if ar_installed.is_some() && ar_latest.is_some() {
-                ar_update
+        // it; only the debug menu consumes the installed copy. Before the
+        // manifest has arrived there is nothing to install whose hash could be
+        // checked, so the same button asks for it first.
+        let arthas_card = {
+            let ar = &self.state.arthas;
+            let installed = ar.dep.installed.clone();
+            let busy = ar.dep.downloading;
+            let fetching = ar.fetching;
+            let update = ar.update_available();
+            let needs_check = ar.latest.is_none();
+            let label = if needs_check {
+                "检查更新"
+            } else if installed.is_none() {
+                "安装"
             } else {
-                true
+                "更新"
             };
-        let ar_detail = match (&ar_installed, &ar_latest) {
-            (Some(installed), Some(latest)) if ar_update => {
-                format!(
-                    "{installed} → {}，{}",
-                    latest.version,
-                    discover::human_size(latest.size)
-                )
-            }
-            (Some(installed), Some(latest)) => {
-                format!("{installed}，{}", discover::human_size(latest.size))
-            }
-            (Some(installed), None) => installed.clone(),
-            (None, Some(latest)) => {
-                format!("{}，{}", latest.version, discover::human_size(latest.size))
-            }
-            (None, None) => "未安装".to_string(),
-        };
+            let can_click = !busy
+                && !fetching
+                && if installed.is_some() && !needs_check {
+                    update
+                } else {
+                    true
+                };
+            let detail = match (&installed, &ar.latest) {
+                (Some(installed), Some(latest)) if update => {
+                    format!(
+                        "{installed} → {}，{}",
+                        latest.version,
+                        discover::human_size(latest.size)
+                    )
+                }
+                (Some(installed), Some(latest)) => {
+                    format!("{installed}，{}", discover::human_size(latest.size))
+                }
+                (Some(installed), None) => installed.clone(),
+                (None, Some(latest)) => {
+                    format!("{}，{}", latest.version, discover::human_size(latest.size))
+                }
+                (None, None) => "未安装".to_string(),
+            };
 
-        let mut arthas_card = div().v_flex().w_full().gap(px(space::SM)).p(px(space::LG));
-        let arthas_summary = div()
-            .h_flex()
-            .items_center()
-            .gap(px(space::MD))
-            .child(
-                div()
-                    .text_size(px(font::BODY))
-                    .text_color(rgb(colors.text_primary))
-                    .child("Arthas"),
-            )
-            .children(
-                ar_installed
-                    .is_some()
-                    .then(|| chip(colors, "已装", colors.status_success)),
-            )
-            .children(
-                ar_installed
-                    .is_none()
-                    .then(|| chip(colors, "未安装", colors.text_secondary)),
-            )
-            .children(
-                (ar_installed.is_some() && ar_update)
-                    .then(|| chip(colors, "可更新", colors.status_warning)),
-            );
-        arthas_card = arthas_card.child(arthas_summary);
-        arthas_card = arthas_card.child(
-            div()
-                .text_size(px(font::CAPTION))
-                .text_color(rgb(colors.text_secondary))
-                .child("诊断工具，附加后开 WebUI"),
-        );
-        arthas_card = arthas_card.child(
-            div()
-                .text_size(px(font::CAPTION))
-                .text_color(rgb(colors.text_secondary))
-                .child(ar_detail),
-        );
-        if !ar_progress.is_empty() {
-            arthas_card = arthas_card
-                .child(
-                    div()
-                        .text_size(px(font::CAPTION))
-                        .text_color(rgb(colors.text_primary))
-                        .child(ar_progress),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(layout::PROGRESS_HEIGHT))
-                        .rounded(px(radius::SM))
-                        .bg(rgb(colors.raised))
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded(px(radius::SM))
-                                .bg(rgb(colors.fill_primary))
-                                .w(relative(ar_fraction.max(0.001))),
-                        ),
-                );
-        }
-        if ar_fetching {
-            arthas_card = arthas_card.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child("正在检查更新…"),
-            );
-        }
-        if let Some(error) = ar_latest_error {
-            arthas_card = arthas_card.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.status_danger))
-                    .child(format!("检测失败：{error}")),
-            );
-        }
-        if let Some(message) = ar_message {
-            arthas_card = arthas_card.child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(message),
-            );
-        }
-        arthas_card = arthas_card.child(
-            div()
-                .h_flex()
-                .w_full()
-                .items_center()
-                .gap(px(space::MD))
-                .child(div().flex_1())
-                .children(ar_busy.then(|| chip(colors, "下载中", colors.status_warning)))
-                .child(primary_button_when(
-                    ar_label,
-                    ar_can_click,
-                    cx,
-                    move |this, cx| {
-                        if ar_needs_check {
-                            this.state.start_arthas_check();
-                        } else {
-                            this.state.start_arthas_install();
-                        }
-                        this.refresh(cx);
-                    },
-                )),
-        );
+            let mut card = DependencyCard::new(colors, "Arthas");
+            if installed.is_some() {
+                card = card.chip("已装", colors.status_success);
+            } else {
+                card = card.chip("未安装", colors.text_secondary);
+            }
+            if installed.is_some() && update {
+                card = card.chip("可更新", colors.status_warning);
+            }
+            card = card.caption("诊断工具，附加后开 WebUI").caption(detail);
+            let progress = ar.dep.progress_text();
+            if !progress.is_empty() {
+                card = card.progress(&progress, aotium_core::app::fraction(ar.dep.progress));
+            }
+            if fetching {
+                card = card.note("正在检查更新…");
+            }
+            if let Some(error) = &ar.latest_error {
+                card = card.error(format!("检测失败：{error}"));
+            }
+            if let Some(message) = &ar.dep.message {
+                card = card.note(message.clone());
+            }
+            card.busy(busy)
+                .button(label, can_click, cx, move |this, cx| {
+                    if needs_check {
+                        this.state.start_arthas_check();
+                    } else {
+                        this.state.start_arthas_install();
+                    }
+                    this.refresh(cx);
+                })
+        };
 
         let status = self.state.status.clone();
         div()
@@ -546,7 +257,13 @@ impl Launcher {
                     .w_full()
                     .items_stretch()
                     .gap(px(space::MD))
-                    .child(div().v_flex().flex_1().min_w(px(0.0)).child(card.h_full()))
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(java_card.h_full()),
+                    )
                     .child(
                         div()
                             .v_flex()
@@ -559,7 +276,7 @@ impl Launcher {
                             .v_flex()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(tr_card.h_full()),
+                            .child(tiny_remapper_card.h_full()),
                     ),
             )
             .child(section_header(colors, "可选的"))

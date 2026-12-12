@@ -26,6 +26,89 @@ use crate::session::SessionEvent;
 /// How many log lines to keep before dropping the oldest.
 const LOG_CAPACITY: usize = 500;
 
+/// `12.3 / 49.6 MiB，3.1 MiB/s`, or nothing before the first byte.
+///
+/// Every card that moves a file shows this line, and they all reported it with
+/// their own copy of the same format string.
+pub fn progress_text((done, total, speed): (u64, u64, f64)) -> String {
+    if total == 0 {
+        return String::new();
+    }
+    format!(
+        "{} / {}，{}/s",
+        crate::discover::human_size(done),
+        crate::discover::human_size(total),
+        crate::discover::human_size(speed as u64)
+    )
+}
+
+/// How far a `(done, total, speed)` report has got, as a 0..=1 fraction.
+///
+/// The cards size their progress bar with this; the JDK download reports the
+/// same triple without being a [`Dependency`].
+pub fn fraction((done, total, _speed): (u64, u64, f64)) -> f32 {
+    if total > 0 {
+        done as f32 / total as f32
+    } else {
+        0.0
+    }
+}
+
+/// What one downloaded dependency shows on its card.
+///
+/// aria2c, TinyRemapper and Arthas differ in how they detect an installed build
+/// and what they install, not in what the card draws: a version, a path, a
+/// running download with its numbers, and the last result. That shared half is
+/// this struct; the per-card fields stay in [`Aria2Ui`], [`TinyRemapperUi`] and
+/// [`ArthasUi`].
+#[derive(Debug, Clone, Default)]
+pub struct Dependency {
+    /// The version whatever is on disk reports, when there is something there.
+    pub installed: Option<String>,
+    /// Where that build lives.
+    pub path: Option<PathBuf>,
+    /// Bytes done, bytes total, and the average speed.
+    pub progress: (u64, u64, f64),
+    /// A download is in flight.
+    pub downloading: bool,
+    /// The last download's result, for the card.
+    pub message: Option<String>,
+}
+
+impl Dependency {
+    /// The progress line, or nothing before the first byte.
+    pub fn progress_text(&self) -> String {
+        progress_text(self.progress)
+    }
+
+    /// How far the transfer has got, as a 0..=1 fraction.
+    pub fn fraction(&self) -> f32 {
+        fraction(self.progress)
+    }
+
+    /// Start a download: clear the last result and the bar.
+    pub(crate) fn begin(&mut self) {
+        self.downloading = true;
+        self.progress = (0, 0, 0.0);
+        self.message = None;
+    }
+
+    /// Record a finished install.
+    pub(crate) fn mark_installed(&mut self, version: String, path: PathBuf) {
+        self.downloading = false;
+        self.progress = (0, 0, 0.0);
+        self.installed = Some(version);
+        self.path = Some(path);
+    }
+
+    /// Record a failure and keep the message for the card.
+    pub(crate) fn mark_failed(&mut self, message: String) {
+        self.downloading = false;
+        self.progress = (0, 0, 0.0);
+        self.message = Some(message);
+    }
+}
+
 /// Which layer is on top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -389,6 +472,7 @@ impl Account {
 mod account_manager;
 mod aria2;
 mod arthas;
+mod browse;
 mod disk;
 mod download;
 mod java;
@@ -401,6 +485,7 @@ mod tinyremapper;
 pub use self::account_manager::AccountsUi;
 pub use self::aria2::Aria2Ui;
 pub use self::arthas::ArthasUi;
+pub use self::browse::ModrinthList;
 pub use self::disk::DiskUi;
 pub use self::download::{
     Blocked, BlockedOn, DownloadStage, DownloadUi, InstallSummary, RepairSummary, VersionFilter,

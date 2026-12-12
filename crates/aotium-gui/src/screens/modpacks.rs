@@ -22,7 +22,7 @@ impl Launcher {
         let search = self.ensure_modpacks_search(window, cx);
         let mods = self.state.mods.clone();
         let packs = self.state.modpacks.clone();
-        self.ensure_mod_icons(&packs.hits, cx);
+        self.ensure_mod_icons(&packs.list.hits, cx);
         let status = self.state.status.clone();
 
         let toolbar = div()
@@ -43,7 +43,7 @@ impl Launcher {
             .p(px(space::XS))
             .track_scroll(&self.modpacks_scroll)
             .overflow_y_scroll();
-        if packs.searching {
+        if packs.list.searching {
             results = results.child(
                 div()
                     .p(px(space::MD))
@@ -51,7 +51,7 @@ impl Launcher {
                     .text_color(rgb(colors.text_secondary))
                     .child("正在搜索…"),
             );
-        } else if packs.hits.is_empty() {
+        } else if packs.list.hits.is_empty() {
             results = results.child(
                 div()
                     .p(px(space::MD))
@@ -60,7 +60,7 @@ impl Launcher {
                     .child("没有找到整合包"),
             );
         }
-        if let Some(error) = &packs.error {
+        if let Some(error) = &packs.list.error {
             results = results.child(
                 div()
                     .p(px(space::MD))
@@ -69,8 +69,8 @@ impl Launcher {
                     .child(error.clone()),
             );
         }
-        for (index, hit) in packs.hits.iter().enumerate() {
-            let picked = index == packs.selected;
+        for (index, hit) in packs.list.hits.iter().enumerate() {
+            let picked = index == packs.list.selected;
             let title = hit.title.clone();
             let description = hit.description.clone();
             let downloads = hit.downloads;
@@ -109,7 +109,7 @@ impl Launcher {
 
         let left = panel(
             colors,
-            &format!("整合包 ({})", packs.hits.len()),
+            &format!("整合包 ({})", packs.list.hits.len()),
             div()
                 .v_flex()
                 .size_full()
@@ -193,27 +193,27 @@ impl Launcher {
             format!("{}，{} 次下载", hit.author, hit.downloads),
         ));
 
-        if packs.loading_versions {
+        if packs.list.loading_versions {
             body = body.child(
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child("正在读取适用版本…"),
             );
-        } else if packs.versions.is_empty() {
+        } else if packs.list.versions.is_empty() {
             body = body.child(
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child(if packs.versions_for.is_some() {
+                    .child(if packs.list.versions_for.is_some() {
                         "没有可安装版本"
                     } else {
                         "选择整合包后读取版本"
                     }),
             );
         }
-        for (index, version) in packs.versions.iter().enumerate() {
-            let picked = index == packs.version_pick;
+        for (index, version) in packs.list.versions.iter().enumerate() {
+            let picked = index == packs.list.version_pick;
             let label = format!("{}，{}", version.version_number, version.version_type);
             let date = version
                 .date_published
@@ -257,7 +257,7 @@ impl Launcher {
                         .unwrap_or_else(|| "正在安装…".to_string()),
                 )
                 .into_any_element()
-        } else if !packs.versions.is_empty() {
+        } else if !packs.list.versions.is_empty() {
             primary_button("安装所选整合包", cx, |this, cx| {
                 this.state.install_selected_modpack();
                 this.refresh(cx);
@@ -285,7 +285,7 @@ impl Launcher {
             return state.clone();
         }
         let state = cx.new(|cx| InputState::new(window, cx).placeholder("搜索整合包"));
-        let initial = self.state.modpacks.query.clone();
+        let initial = self.state.modpacks.list.query.clone();
         state.update(cx, |state, cx| state.set_value(initial, window, cx));
         self.modpacks_search_sub = Some(cx.subscribe(
             &state,

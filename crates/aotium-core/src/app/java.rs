@@ -103,18 +103,9 @@ impl JavaUi {
             .count()
     }
 
-    /// `12.3 / 49.6 MiB，3.1 MiB/s`, or a dash before anything arrives.
+    /// `12.3 / 49.6 MiB，3.1 MiB/s`, or nothing before anything arrives.
     pub fn progress_text(&self) -> String {
-        let (done, total, speed) = self.progress;
-        if total == 0 {
-            return String::new();
-        }
-        format!(
-            "{} / {}，{}/s",
-            crate::discover::human_size(done),
-            crate::discover::human_size(total),
-            crate::discover::human_size(speed as u64)
-        )
+        progress_text(self.progress)
     }
 }
 
@@ -145,7 +136,7 @@ impl App {
         // again: a release published while the launcher stays open must still
         // become an update. A check already in flight, or a download, is left
         // alone.
-        if !self.arthas.fetching && !self.arthas.downloading {
+        if !self.arthas.fetching && !self.arthas.dep.downloading {
             self.start_arthas_check();
         }
         // Empty list and not already loading: first visit, or the last fetch

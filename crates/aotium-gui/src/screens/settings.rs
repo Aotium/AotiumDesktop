@@ -2,6 +2,7 @@
 
 use crate::widgets::*;
 use crate::*;
+use aotium_core::settings::SidebarMode;
 
 impl Launcher {
     /// Create the heap slider once, seeded from the saved `-Xmx`.
@@ -166,48 +167,23 @@ impl Launcher {
             );
         }
 
-        // Three sidebar presentations, as a segmented picker like the download
-        // screen's version filter.
-        let mut sidebar_modes = div().h_flex().items_center().gap(px(space::XS));
-        for mode in [
-            aotium_core::settings::SidebarMode::Full,
-            aotium_core::settings::SidebarMode::Compact,
-            aotium_core::settings::SidebarMode::Hover,
-            aotium_core::settings::SidebarMode::Overlay,
-        ] {
-            let picked = self.state.settings.sidebar_mode == mode;
-            let focused = focus::register_row(cx, move |this, cx| {
+        // Four sidebar presentations, same control as the download filter.
+        let sidebar_modes = segmented(
+            colors,
+            "sidebar-mode",
+            &[
+                (SidebarMode::Full, SidebarMode::Full.label()),
+                (SidebarMode::Compact, SidebarMode::Compact.label()),
+                (SidebarMode::Hover, SidebarMode::Hover.label()),
+                (SidebarMode::Overlay, SidebarMode::Overlay.label()),
+            ],
+            self.state.settings.sidebar_mode,
+            cx,
+            |this, cx, mode| {
                 this.state.settings.sidebar_mode = mode;
                 this.refresh(cx);
-            });
-            sidebar_modes = sidebar_modes.child(
-                div()
-                    .id(format!("sidebar-mode-{}", mode.label()))
-                    .px(px(space::MD))
-                    .py(px(space::SM))
-                    .cursor_pointer()
-                    .bg(rgb(if picked {
-                        colors.fill_primary
-                    } else if focused {
-                        colors.hover
-                    } else {
-                        colors.canvas
-                    }))
-                    .text_color(rgb(if picked {
-                        colors.text_on_fill
-                    } else {
-                        colors.text_secondary
-                    }))
-                    .text_size(px(font::CAPTION))
-                    .on_click(
-                        cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                            this.state.settings.sidebar_mode = mode;
-                            this.refresh(cx);
-                        }),
-                    )
-                    .child(mode.label()),
-            );
-        }
+            },
+        );
 
         let appearance = div()
             .v_flex()

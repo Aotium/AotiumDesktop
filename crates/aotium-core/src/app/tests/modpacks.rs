@@ -64,7 +64,7 @@ fn choosing_a_pack_requests_its_versions_and_keeps_the_release() {
     app.take_effects();
     app.handle_pack_search_event(crate::modrinth::PackSearchEvent::Loaded(vec![pack_hit()]));
 
-    assert_eq!(app.modpacks.selected, 0);
+    assert_eq!(app.modpacks.list.selected, 0);
     assert!(app.effects().iter().any(|effect| matches!(
         effect,
         Effect::FetchModpackVersions { project_id } if project_id == "pack123"
@@ -74,7 +74,7 @@ fn choosing_a_pack_requests_its_versions_and_keeps_the_release() {
         project_id: "pack123".into(),
         versions: vec![pack_version()],
     });
-    assert_eq!(app.modpacks.versions.len(), 1);
+    assert_eq!(app.modpacks.list.versions.len(), 1);
     assert!(app
         .modpacks
         .selected_version()
@@ -91,6 +91,6 @@ fn a_worker_dying_does_not_leave_the_page_searching() {
     app.set_modrinth_tab(ModrinthTab::Modpacks);
     app.handle_task_gone(TaskKind::PackSearch);
 
-    assert!(!app.modpacks.searching);
-    assert!(app.modpacks.error.is_some());
+    assert!(!app.modpacks.list.searching);
+    assert!(app.modpacks.list.error.is_some());
 }

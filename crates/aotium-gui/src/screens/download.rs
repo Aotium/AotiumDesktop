@@ -94,46 +94,22 @@ impl Launcher {
 
     fn filter_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let mut bar = div().h_flex().items_center().gap(px(space::XS));
-        for filter in [
-            VersionFilter::All,
-            VersionFilter::Release,
-            VersionFilter::Snapshot,
-            VersionFilter::Old,
-        ] {
-            let picked = self.state.download.filter == filter;
-            let focused = focus::register_row(cx, move |this, cx| {
+        segmented(
+            colors,
+            "filter",
+            &[
+                (VersionFilter::All, VersionFilter::All.label()),
+                (VersionFilter::Release, VersionFilter::Release.label()),
+                (VersionFilter::Snapshot, VersionFilter::Snapshot.label()),
+                (VersionFilter::Old, VersionFilter::Old.label()),
+            ],
+            self.state.download.filter,
+            cx,
+            |this, cx, filter| {
                 this.state.set_download_filter(filter);
                 this.refresh(cx);
-            });
-            bar = bar.child(
-                div()
-                    .id(format!("filter-{}", filter.label()))
-                    .px(px(space::MD))
-                    .py(px(space::SM))
-                    .bg(rgb(if picked {
-                        colors.fill_primary
-                    } else if focused {
-                        colors.hover
-                    } else {
-                        colors.canvas
-                    }))
-                    .text_color(rgb(if picked {
-                        colors.text_on_fill
-                    } else {
-                        colors.text_secondary
-                    }))
-                    .text_size(px(font::CAPTION))
-                    .on_click(
-                        cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                            this.state.set_download_filter(filter);
-                            this.refresh(cx);
-                        }),
-                    )
-                    .child(filter.label()),
-            );
-        }
-        bar
+            },
+        )
     }
 
     fn download_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

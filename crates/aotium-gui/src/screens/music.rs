@@ -441,56 +441,20 @@ impl Launcher {
     /// The 唱片 / 背景音乐 switch, leftmost in the transport bar.
     fn music_kind_switch(&self, active: MusicKind, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let mut switch = div()
-            .h_flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(space::XS));
-        for kind in [MusicKind::Records, MusicKind::Bgm] {
-            let picked = kind == active;
-            let focused = focus::register_row(cx, move |this, cx| {
+        segmented(
+            colors,
+            "music-kind",
+            &[
+                (MusicKind::Records, MusicKind::Records.label()),
+                (MusicKind::Bgm, MusicKind::Bgm.label()),
+            ],
+            active,
+            cx,
+            |this, cx, kind| {
                 this.state.set_music_kind(kind);
                 this.refresh(cx);
-            });
-            switch = switch.child(
-                div()
-                    .id(format!("music-kind-{kind:?}"))
-                    .px(px(space::MD))
-                    .py(px(space::SM))
-                    .bg(rgb(if focused {
-                        colors.hover
-                    } else if picked {
-                        colors.selected
-                    } else {
-                        colors.canvas
-                    }))
-                    .min_h(px(layout::ROW_HEIGHT))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(rgb(colors.hover)))
-                    .border_b(px(stroke::THIN))
-                    .border_color(rgb(if focused {
-                        colors.border_focus
-                    } else if picked {
-                        colors.fill_primary
-                    } else {
-                        colors.border_default
-                    }))
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(if picked {
-                        colors.text_accent
-                    } else {
-                        colors.text_secondary
-                    }))
-                    .child(kind.label())
-                    .on_click(
-                        cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                            this.state.set_music_kind(kind);
-                            this.refresh(cx);
-                        }),
-                    ),
-            );
-        }
-        switch
+            },
+        )
     }
 
     /// Build the two sliders once, and wire their drags to the transport.

@@ -362,6 +362,211 @@ pub(crate) fn chip(colors: &'static color::Palette, label: &str, color: u32) -> 
         .child(label.to_string())
 }
 
+/// The progress strip under a dependency card's caption.
+pub(crate) fn progress_bar(colors: &'static color::Palette, fraction: f32) -> impl IntoElement {
+    div()
+        .w_full()
+        .h(px(layout::PROGRESS_HEIGHT))
+        .rounded(px(radius::SM))
+        .bg(rgb(colors.raised))
+        .child(
+            div()
+                .h_full()
+                .rounded(px(radius::SM))
+                .bg(rgb(colors.fill_primary))
+                .w(relative(fraction.max(0.001))),
+        )
+}
+
+/// A row of mutually exclusive tabs: the version filter, the Modrinth
+/// mod/pack switch, the music source and the sidebar presentation.
+///
+/// Four screens had hand-rolled this control, and the selected tab already
+/// looked different on the music page than on the other three. This is the
+/// version three of them used.
+pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
+    colors: &'static color::Palette,
+    id_prefix: &str,
+    options: &[(T, &str)],
+    picked: T,
+    cx: &mut Context<Launcher>,
+    action: impl Fn(&mut Launcher, &mut Context<Launcher>, T) + 'static,
+) -> impl IntoElement {
+    let action = Rc::new(action);
+    let mut bar = div().h_flex().items_center().gap(px(space::XS));
+    for (value, label) in options {
+        let value = *value;
+        let selected = value == picked;
+        let action = action.clone();
+        let focused = crate::focus::register_row(cx, {
+            let action = action.clone();
+            move |this, cx| action(this, cx, value)
+        });
+        bar = bar.child(
+            div()
+                .id(format!("{id_prefix}-{label}"))
+                .px(px(space::MD))
+                .py(px(space::SM))
+                .cursor_pointer()
+                .hover(move |style| style.bg(rgb(colors.hover)))
+                .bg(rgb(if selected {
+                    colors.fill_primary
+                } else if focused {
+                    colors.hover
+                } else {
+                    colors.canvas
+                }))
+                .text_color(rgb(if selected {
+                    colors.text_on_fill
+                } else {
+                    colors.text_secondary
+                }))
+                .text_size(px(font::CAPTION))
+                .on_click(
+                    cx.listener(move |this: &mut Launcher, _event, _window, cx| {
+                        action(this, cx, value);
+                    }),
+                )
+                .child(label.to_string()),
+        );
+    }
+    bar
+}
+
+/// One card per dependency: title, chips, captions, progress and the button
+/// that acts on it.
+///
+/// The 依赖 page draws four of these (the JDK, aria2c, TinyRemapper and
+/// Arthas) and they used to be four copies of the same layout. What is left for
+/// the screen to decide is what actually differs: which chips are lit, what the
+/// captions say, and what the button calls.
+pub(crate) struct DependencyCard {
+    colors: &'static color::Palette,
+    /// The title row, grown chip by chip before the card is finished.
+    summary: Div,
+    /// Everything under the title: captions, progress, notes.
+    lines: Div,
+    busy: bool,
+}
+
+impl DependencyCard {
+    pub(crate) fn new(colors: &'static color::Palette, title: &str) -> Self {
+        Self {
+            colors,
+            summary: div().h_flex().items_center().gap(px(space::MD)).child(
+                div()
+                    .text_size(px(font::BODY))
+                    .text_color(rgb(colors.text_primary))
+                    .child(title.to_string()),
+            ),
+            lines: div().v_flex().gap(px(space::SM)),
+            busy: false,
+        }
+    }
+
+    /// A state chip beside the title (`已装`, `可更新`, …).
+    pub(crate) fn chip(mut self, label: &'static str, color: u32) -> Self {
+        self.summary = self.summary.child(chip(self.colors, label, color));
+        self
+    }
+
+    /// A version that reads as part of the title row rather than a caption.
+    pub(crate) fn summary_version(mut self, version: impl Into<SharedString>) -> Self {
+        self.summary = self.summary.child(
+            div()
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(self.colors.text_secondary))
+                .child(version.into()),
+        );
+        self
+    }
+
+    /// A secondary caption line: build, size, install target.
+    pub(crate) fn caption(mut self, text: impl Into<SharedString>) -> Self {
+        self.lines = self.lines.child(
+            div()
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(self.colors.text_secondary))
+                .child(text.into()),
+        );
+        self
+    }
+
+    /// The running download: its numbers and the bar they measure.
+    pub(crate) fn progress(mut self, text: &str, fraction: f32) -> Self {
+        self.lines = self
+            .lines
+            .child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(self.colors.text_primary))
+                    .child(text.to_string()),
+            )
+            .child(progress_bar(self.colors, fraction));
+        self
+    }
+
+    /// A quiet extra line: the last result, or a check in flight.
+    pub(crate) fn note(mut self, text: impl Into<SharedString>) -> Self {
+        self.lines = self.lines.child(
+            div()
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(self.colors.text_secondary))
+                .child(text.into()),
+        );
+        self
+    }
+
+    /// A line that reports a failure.
+    pub(crate) fn error(mut self, text: impl Into<SharedString>) -> Self {
+        self.lines = self.lines.child(
+            div()
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(self.colors.status_danger))
+                .child(text.into()),
+        );
+        self
+    }
+
+    /// Whether the card is downloading right now (lights the `下载中` chip).
+    pub(crate) fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
+
+    /// Close the card with its one button.
+    pub(crate) fn button(
+        self,
+        label: &'static str,
+        enabled: bool,
+        cx: &mut Context<Launcher>,
+        action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
+    ) -> Div {
+        let colors = self.colors;
+        div()
+            .v_flex()
+            .w_full()
+            .gap(px(space::SM))
+            .p(px(space::LG))
+            .child(self.summary)
+            .child(self.lines)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(space::MD))
+                    .child(div().flex_1())
+                    .children(
+                        self.busy
+                            .then(|| chip(colors, "下载中", colors.status_warning)),
+                    )
+                    .child(primary_button_when(label, enabled, cx, action)),
+            )
+    }
+}
+
 pub(crate) fn screen_title(colors: &'static color::Palette, text: &str) -> impl IntoElement {
     div()
         .h_flex()

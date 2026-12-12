@@ -273,17 +273,17 @@ impl App {
             }
             TaskKind::Aria2Install => {
                 // The card would otherwise keep its button disabled forever.
-                self.aria2.downloading = false;
+                self.aria2.dep.downloading = false;
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::TinyRemapperInstall => {
                 // Same: a dead worker must not leave the card stuck on 下载中.
-                self.tiny_remapper.downloading = false;
+                self.tiny_remapper.dep.downloading = false;
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::ArthasInstall => {
                 // Arthas is optional, but its card still owns the button.
-                self.arthas.downloading = false;
+                self.arthas.dep.downloading = false;
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::ArthasLatest => {
@@ -308,28 +308,28 @@ impl App {
                 }
             }
             TaskKind::ModSearch => {
-                self.mods.searching = false;
-                self.mods.error = Some(format!("{label}线程意外结束"));
+                self.mods.list.searching = false;
+                self.mods.list.error = Some(format!("{label}线程意外结束"));
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::ModVersions => {
-                self.mods.loading_versions = false;
-                self.mods.error = Some(format!("{label}线程意外结束"));
+                self.mods.list.loading_versions = false;
+                self.mods.list.error = Some(format!("{label}线程意外结束"));
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::ModInstall => {
                 self.mods.installing = false;
-                self.mods.error = Some(format!("{label}线程意外结束"));
+                self.mods.list.error = Some(format!("{label}线程意外结束"));
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::PackSearch => {
-                self.modpacks.searching = false;
-                self.modpacks.error = Some(format!("{label}线程意外结束"));
+                self.modpacks.list.searching = false;
+                self.modpacks.list.error = Some(format!("{label}线程意外结束"));
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::PackVersions => {
-                self.modpacks.loading_versions = false;
-                self.modpacks.error = Some(format!("{label}线程意外结束"));
+                self.modpacks.list.loading_versions = false;
+                self.modpacks.list.error = Some(format!("{label}线程意外结束"));
                 self.status = format!("{label}：后台任务意外结束");
             }
             TaskKind::PackExport => {

@@ -68,7 +68,7 @@ fn modrinth_rejects_a_vanilla_instance() {
 
     assert_eq!(app.screen, Screen::Mods);
     assert!(!app.mods.has_fabric_target());
-    assert!(app.mods.error.as_deref().unwrap().contains("Fabric"));
+    assert!(app.mods.list.error.as_deref().unwrap().contains("Fabric"));
     assert!(!app
         .effects()
         .iter()
@@ -104,7 +104,7 @@ fn a_search_result_is_selected_and_its_versions_are_requested() {
         hits: vec![search_hit()],
     });
 
-    assert_eq!(app.mods.selected, 0);
+    assert_eq!(app.mods.list.selected, 0);
     assert!(app.effects().iter().any(|effect| matches!(
         effect,
         Effect::FetchModVersions { project_id, .. } if project_id == "AANobbMI"
@@ -132,7 +132,10 @@ fn the_newest_release_is_preselected_and_installable() {
         ],
     });
 
-    assert_eq!(app.mods.version_pick, 1, "release wins over a newer beta");
+    assert_eq!(
+        app.mods.list.version_pick, 1,
+        "release wins over a newer beta"
+    );
     app.install_selected_mod();
     assert!(app.effects().iter().any(|effect| matches!(
         effect,

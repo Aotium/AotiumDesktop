@@ -341,6 +341,6 @@ fn tiny_remapper_ready(app: &mut App) {
 }
 
 fn aria2_ready(app: &mut App) {
-    app.aria2.path = Some(PathBuf::from("/deps/aria2/aria2c"));
-    app.aria2.installed = Some(crate::aria2::VERSION.to_string());
+    app.aria2.dep.path = Some(PathBuf::from("/deps/aria2/aria2c"));
+    app.aria2.dep.installed = Some(crate::aria2::VERSION.to_string());
 }
