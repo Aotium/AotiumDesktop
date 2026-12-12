@@ -1,6 +1,10 @@
 //! The Modrinth page: search a Fabric instance's game version, pick a version,
 //! install it (plus required Fabric dependencies), and remove what we installed.
 
+use super::modrinth::{
+    avatar, detail_empty, detail_header, hit_row, release_label, results_shell, search_row,
+    version_row,
+};
 use crate::widgets::*;
 use crate::*;
 
@@ -73,23 +77,10 @@ impl Launcher {
             .gap(px(space::SM))
             .mb(px(space::MD))
             .child(self.instance_picker(colors, &mods, cx))
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(space::MD))
-                    .child(
-                        div().flex_1().min_w(px(0.0)).child(
-                            Input::new(&search)
-                                .appearance(true)
-                                .text_size(px(font::BODY)),
-                        ),
-                    )
-                    .child(primary_button("搜索", cx, |this, cx| {
-                        this.state.search_mods();
-                        this.refresh(cx);
-                    })),
-            );
+            .child(search_row(&search, cx, |this, cx| {
+                this.state.search_mods();
+                this.refresh(cx);
+            }));
 
         let mut results = div()
             .id("mods-results")
@@ -139,94 +130,24 @@ impl Launcher {
                 .icon_url
                 .as_ref()
                 .and_then(|url| self.mod_icons.get(url))
-                .and_then(|icon| icon.clone())
-                .map(|image| {
-                    img(image)
-                        .w(px(40.0))
-                        .h(px(40.0))
-                        .object_fit(ObjectFit::Cover)
-                        .rounded(px(radius::SM))
-                        .into_any_element()
-                })
-                .unwrap_or_else(|| mod_icon_letter(colors, &initial));
-            results = results.child(
-                div()
-                    .id(format!("mod-hit-{index}"))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(space::MD))
-                    .px(px(space::MD))
-                    .py(px(space::SM))
-                    .border_b(px(stroke::THIN))
-                    .border_color(rgb(if focused {
-                        colors.border_focus
-                    } else {
-                        colors.border_default
-                    }))
-                    .bg(rgb(if picked {
-                        colors.selected
-                    } else if focused {
-                        colors.hover
-                    } else {
-                        colors.canvas
-                    }))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(rgb(colors.hover)))
-                    .on_click(
-                        cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                            this.state.select_mods_hit(index);
-                            this.refresh(cx);
-                        }),
-                    )
-                    .child(div().w(px(40.0)).h(px(40.0)).flex_shrink_0().child(icon))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .gap(px(space::XXS))
-                            .child(
-                                div()
-                                    .text_size(px(font::BODY))
-                                    .text_color(rgb(if picked {
-                                        colors.text_accent
-                                    } else {
-                                        colors.text_primary
-                                    }))
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .id(format!("mod-description-{index}"))
-                                    .truncate()
-                                    .tooltip(full_text_tooltip(description.clone()))
-                                    .text_size(px(font::CAPTION))
-                                    .text_color(rgb(colors.text_secondary))
-                                    .child(description),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(font::CAPTION))
-                            .text_color(rgb(colors.text_secondary))
-                            .child(format!("{} 次下载", downloads)),
-                    ),
-            );
+                .and_then(|icon| icon.clone());
+            results = results.child(hit_row(
+                colors,
+                "mod",
+                index,
+                avatar(icon, colors, &initial),
+                title,
+                description,
+                downloads,
+                picked,
+                focused,
+                cx,
+                move |this, cx| {
+                    this.state.select_mods_hit(index);
+                    this.refresh(cx);
+                },
+            ));
         }
-
-        let results_shell = div()
-            .relative()
-            .flex_1()
-            .w_full()
-            .min_h(px(0.0))
-            .child(results)
-            .child(
-                div().absolute().inset_0().child(
-                    Scrollbar::vertical(&self.mods_scroll)
-                        .mode(ScrollbarMode::Always)
-                        .viewport_from_layout(),
-                ),
-            );
 
         let left = panel(
             colors,
@@ -237,7 +158,7 @@ impl Launcher {
                 .min_h(px(0.0))
                 .p(px(space::MD))
                 .child(toolbar)
-                .child(results_shell),
+                .child(results_shell(&self.mods_scroll, results)),
             true,
         );
 
@@ -443,41 +364,23 @@ impl Launcher {
             .overflow_y_scroll();
 
         let Some(hit) = mods.selected_hit() else {
-            return div()
-                .p(px(space::LG))
-                .text_size(px(font::CAPTION))
-                .text_color(rgb(colors.text_secondary))
-                .child("从左侧选择一个模组")
-                .into_any_element();
+            return detail_empty(colors, "从左侧选择一个模组").into_any_element();
         };
-        body = body
-            .child(
-                div()
-                    .text_size(px(font::BODY))
-                    .text_color(rgb(colors.text_primary))
-                    .child(hit.title.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(hit.description.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(format!(
-                        "{}，{} 下载，{}",
-                        hit.author,
-                        hit.downloads,
-                        if hit.environment.is_empty() {
-                            "环境未标注".to_string()
-                        } else {
-                            hit.environment.join(" / ")
-                        }
-                    )),
-            );
+        body = body.child(detail_header(
+            colors,
+            hit.title.clone(),
+            hit.description.clone(),
+            format!(
+                "{}，{} 下载，{}",
+                hit.author,
+                hit.downloads,
+                if hit.environment.is_empty() {
+                    "环境未标注".to_string()
+                } else {
+                    hit.environment.join(" / ")
+                }
+            ),
+        ));
 
         if mods.loading_versions {
             body = body.child(
@@ -513,57 +416,21 @@ impl Launcher {
                     // The title, description and metadata come before the rows.
                     3 + index,
                 );
-                body = body.child(
-                    div()
-                        .id(format!("mod-version-{index}"))
-                        .h_flex()
-                        .items_center()
-                        .gap(px(space::MD))
-                        .px(px(space::MD))
-                        .py(px(space::SM))
-                        .border_b(px(stroke::THIN))
-                        .border_color(rgb(if focused {
-                            colors.border_focus
-                        } else {
-                            colors.border_default
-                        }))
-                        .bg(rgb(if picked {
-                            colors.selected
-                        } else if focused {
-                            colors.hover
-                        } else {
-                            colors.canvas
-                        }))
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(rgb(colors.hover)))
-                        .on_click(
-                            cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                                this.state.select_mod_version(index);
-                                this.refresh(cx);
-                            }),
-                        )
-                        .child(
-                            div()
-                                .id(format!("mod-version-number-{index}"))
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .tooltip(full_text_tooltip(number.clone()))
-                                .text_size(px(font::BODY))
-                                .text_color(rgb(if picked {
-                                    colors.text_accent
-                                } else {
-                                    colors.text_primary
-                                }))
-                                .child(number),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(font::CAPTION))
-                                .text_color(rgb(colors.text_secondary))
-                                .child(format!("{kind}，{size}")),
-                        ),
-                );
+                body = body.child(version_row(
+                    colors,
+                    "mod-version",
+                    index,
+                    number,
+                    format!("{kind}，{size}"),
+                    font::BODY,
+                    picked,
+                    focused,
+                    cx,
+                    move |this, cx| {
+                        this.state.select_mod_version(index);
+                        this.refresh(cx);
+                    },
+                ));
             }
         }
 
@@ -853,28 +720,4 @@ pub(super) fn modrinth_tabs(
         );
     }
     bar
-}
-
-fn mod_icon_letter(colors: &'static color::Palette, initial: &str) -> AnyElement {
-    div()
-        .w(px(40.0))
-        .h(px(40.0))
-        .border(px(stroke::THIN))
-        .border_color(rgb(colors.border_default))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(font::BODY))
-        .text_color(rgb(colors.text_accent))
-        .child(initial.to_string())
-        .into_any_element()
-}
-
-fn release_label(kind: &str) -> &'static str {
-    match kind {
-        "release" => "正式版",
-        "beta" => "Beta",
-        "alpha" => "Alpha",
-        _ => "未知",
-    }
 }

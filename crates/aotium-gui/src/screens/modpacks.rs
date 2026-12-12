@@ -4,6 +4,9 @@
 //! page does not require an instance to be selected. Installation hands over to
 //! the normal download progress screen, which owns the aria2 run and its log.
 
+use super::modrinth::{
+    avatar, detail_empty, detail_header, hit_row, results_shell, search_row, version_row,
+};
 use crate::widgets::*;
 use crate::*;
 
@@ -27,14 +30,7 @@ impl Launcher {
             .items_center()
             .gap(px(space::MD))
             .mb(px(space::MD))
-            .child(
-                div().flex_1().min_w(px(0.0)).child(
-                    Input::new(&search)
-                        .appearance(true)
-                        .text_size(px(font::BODY)),
-                ),
-            )
-            .child(primary_button("搜索", cx, |this, cx| {
+            .child(search_row(&search, cx, |this, cx| {
                 this.state.search_modpacks();
                 this.refresh(cx);
             }));
@@ -83,16 +79,7 @@ impl Launcher {
                 .icon_url
                 .as_ref()
                 .and_then(|url| self.mod_icons.get(url))
-                .and_then(|icon| icon.clone())
-                .map(|image| {
-                    img(image)
-                        .w(px(40.0))
-                        .h(px(40.0))
-                        .object_fit(ObjectFit::Cover)
-                        .rounded(px(radius::SM))
-                        .into_any_element()
-                })
-                .unwrap_or_else(|| pack_icon(colors, &initial));
+                .and_then(|icon| icon.clone());
             let focused = focus::register_scrolled_row(
                 cx,
                 move |this, cx| {
@@ -102,84 +89,23 @@ impl Launcher {
                 self.modpacks_scroll.clone(),
                 index,
             );
-            results = results.child(
-                div()
-                    .id(format!("modpack-hit-{index}"))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(space::MD))
-                    .px(px(space::MD))
-                    .py(px(space::SM))
-                    .border_b(px(stroke::THIN))
-                    .border_color(rgb(if focused {
-                        colors.border_focus
-                    } else {
-                        colors.border_default
-                    }))
-                    .bg(rgb(if picked {
-                        colors.selected
-                    } else if focused {
-                        colors.hover
-                    } else {
-                        colors.canvas
-                    }))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(rgb(colors.hover)))
-                    .on_click(
-                        cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                            this.state.select_modpack_hit(index);
-                            this.refresh(cx);
-                        }),
-                    )
-                    .child(div().w(px(40.0)).h(px(40.0)).flex_shrink_0().child(icon))
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .gap(px(space::XXS))
-                            .child(
-                                div()
-                                    .text_size(px(font::BODY))
-                                    .text_color(rgb(if picked {
-                                        colors.text_accent
-                                    } else {
-                                        colors.text_primary
-                                    }))
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .id(format!("modpack-description-{index}"))
-                                    .truncate()
-                                    .tooltip(full_text_tooltip(description.clone()))
-                                    .text_size(px(font::CAPTION))
-                                    .text_color(rgb(colors.text_secondary))
-                                    .child(description),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(font::CAPTION))
-                            .text_color(rgb(colors.text_secondary))
-                            .child(format!("{} 次下载", downloads)),
-                    ),
-            );
+            results = results.child(hit_row(
+                colors,
+                "modpack",
+                index,
+                avatar(icon, colors, &initial),
+                title,
+                description,
+                downloads,
+                picked,
+                focused,
+                cx,
+                move |this, cx| {
+                    this.state.select_modpack_hit(index);
+                    this.refresh(cx);
+                },
+            ));
         }
-
-        let results_shell = div()
-            .relative()
-            .flex_1()
-            .w_full()
-            .min_h(px(0.0))
-            .child(results)
-            .child(
-                div().absolute().inset_0().child(
-                    Scrollbar::vertical(&self.modpacks_scroll)
-                        .mode(ScrollbarMode::Always)
-                        .viewport_from_layout(),
-                ),
-            );
 
         let left = panel(
             colors,
@@ -190,7 +116,7 @@ impl Launcher {
                 .min_h(px(0.0))
                 .p(px(space::MD))
                 .child(toolbar)
-                .child(results_shell),
+                .child(results_shell(&self.modpacks_scroll, results)),
             true,
         );
 
@@ -247,12 +173,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let Some(hit) = packs.selected_hit() else {
-            return div()
-                .p(px(space::LG))
-                .text_size(px(font::CAPTION))
-                .text_color(rgb(colors.text_secondary))
-                .child("从左侧选择一个整合包")
-                .into_any_element();
+            return detail_empty(colors, "从左侧选择一个整合包").into_any_element();
         };
 
         let mut body = div()
@@ -265,25 +186,12 @@ impl Launcher {
             .track_scroll(&self.modpacks_detail_scroll)
             .overflow_y_scroll();
 
-        body = body
-            .child(
-                div()
-                    .text_size(px(font::BODY))
-                    .text_color(rgb(colors.text_primary))
-                    .child(hit.title.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(hit.description.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(font::CAPTION))
-                    .text_color(rgb(colors.text_secondary))
-                    .child(format!("{}，{} 次下载", hit.author, hit.downloads)),
-            );
+        body = body.child(detail_header(
+            colors,
+            hit.title.clone(),
+            hit.description.clone(),
+            format!("{}，{} 次下载", hit.author, hit.downloads),
+        ));
 
         if packs.loading_versions {
             body = body.child(
@@ -321,51 +229,21 @@ impl Launcher {
                 // Title, description and metadata come before the rows.
                 3 + index,
             );
-            body = body.child(
-                div()
-                    .id(format!("modpack-version-{index}"))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(space::SM))
-                    .px(px(space::SM))
-                    .py(px(space::XS))
-                    .cursor_pointer()
-                    .border(px(stroke::THIN))
-                    .border_color(rgb(if focused {
-                        colors.border_focus
-                    } else {
-                        colors.border_default
-                    }))
-                    .bg(rgb(if picked {
-                        colors.selected
-                    } else {
-                        colors.canvas
-                    }))
-                    .hover(move |style| style.bg(rgb(colors.hover)))
-                    .on_click(
-                        cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                            this.state.select_modpack_version(index);
-                            this.refresh(cx);
-                        }),
-                    )
-                    .child(
-                        div()
-                            .id(format!("modpack-version-label-{index}"))
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .tooltip(full_text_tooltip(label.clone()))
-                            .text_size(px(font::CAPTION))
-                            .text_color(rgb(colors.text_primary))
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(font::CAPTION))
-                            .text_color(rgb(colors.text_secondary))
-                            .child(date.to_string()),
-                    ),
-            );
+            body = body.child(version_row(
+                colors,
+                "modpack-version",
+                index,
+                label,
+                date.to_string(),
+                font::CAPTION,
+                picked,
+                focused,
+                cx,
+                move |this, cx| {
+                    this.state.select_modpack_version(index);
+                    this.refresh(cx);
+                },
+            ));
         }
 
         let action = div().w_full().p(px(space::XS)).child(if packs.installing {
@@ -425,19 +303,4 @@ impl Launcher {
         self.modpacks_search = Some(state.clone());
         state
     }
-}
-
-fn pack_icon(colors: &'static color::Palette, initial: &str) -> AnyElement {
-    div()
-        .w(px(40.0))
-        .h(px(40.0))
-        .border(px(stroke::THIN))
-        .border_color(rgb(colors.border_default))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(font::BODY))
-        .text_color(rgb(colors.text_accent))
-        .child(initial.to_string())
-        .into_any_element()
 }
