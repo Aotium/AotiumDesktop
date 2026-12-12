@@ -13,16 +13,12 @@ impl Launcher {
             .id("accounts")
             .v_flex()
             .p(px(space::XS))
+            .size_full()
+            .min_h(px(0.0))
             .track_scroll(&self.accounts_scroll)
             .overflow_y_scroll();
         if self.state.accounts.is_empty() {
-            list = list.child(
-                div()
-                    .p(px(space::LG))
-                    .text_size(px(font::BODY))
-                    .text_color(rgb(colors.text_secondary))
-                    .child("还没有账户"),
-            );
+            list = list.child(empty_mark(colors));
         }
         for (index, account) in self.state.accounts.iter().enumerate() {
             let selected = index == self.state.accounts_ui.selected;

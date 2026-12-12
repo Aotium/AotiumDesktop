@@ -11,9 +11,9 @@ lookup, no `assets/` tree at startup.
 - Designer: Gerrit Halfmann (halfmage)
 - License: MIT — the full text is in `LICENSE`.
 - Taken, unchanged: `svg/blocks.svg`, `svg/colors-swatch.svg`,
-  `svg/download.svg`, `svg/home.svg`, `svg/memory-stick.svg`, `svg/music.svg`,
-  `svg/package.svg`, `svg/pause.svg`, `svg/play.svg`, `svg/settings-2.svg`,
-  `svg/trash.svg`, `svg/user.svg`, `svg/volume-2.svg`.
+  `svg/download.svg`, `svg/home.svg`, `svg/inbox.svg`, `svg/memory-stick.svg`,
+  `svg/music.svg`, `svg/package.svg`, `svg/pause.svg`, `svg/play.svg`,
+  `svg/settings-2.svg`, `svg/trash.svg`, `svg/user.svg`, `svg/volume-2.svg`.
 - Changes: none. The artwork, the file names and the `<path>` data are
   upstream's, byte for byte.
 - Only the **free** set was taken. pixelarticons also sells a Pro set; nothing
@@ -29,6 +29,7 @@ which is also the line box of 16 px body text at the 1.5 line height, so an
 icon and the label beside it are the same height by construction.
 
 At that size one art pixel is one screen pixel: resvg has nothing to resample,
-so the edges stay square. Rendered at any other size the strokes land on
-fractions of a pixel and go soft — a different size wants a different set, not
-a scaled copy of this one.
+so the edges stay square. A whole multiple (the empty-version-list mark draws at
+2×) maps each art pixel onto an exact square block and stays crisp. Rendered at
+any other size the strokes land on fractions of a pixel and go soft — that wants
+a different set, not a scaled copy of this one.

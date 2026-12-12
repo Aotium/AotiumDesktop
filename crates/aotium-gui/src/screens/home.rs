@@ -211,13 +211,9 @@ impl Launcher {
         );
 
         if self.state.all_versions.is_empty() {
-            list = list.child(
-                div()
-                    .p(px(space::XL))
-                    .text_size(px(font::BODY))
-                    .text_color(rgb(colors.text_secondary))
-                    .child("没有版本：右键刷新或先下载"),
-            );
+            // An empty list says it with the glyph, not a sentence: the blank
+            // area's own right-click menu already offers download and refresh.
+            list = list.child(empty_mark(colors));
         } else {
             // A large `.minecraft` can hold thousands of versions; only render a
             // page around the selection instead of building every row per frame.

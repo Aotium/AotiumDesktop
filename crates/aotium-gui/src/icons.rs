@@ -6,9 +6,12 @@
 //! pinned commit, license and the (empty) list of changes are in
 //! `assets/icons/NOTICE.md`.
 //!
-//! The art is 24×24 and is always drawn at [`layout::ICON`], which is the same
-//! 24 px: one art pixel is one screen pixel, so resvg never resamples a stroke
-//! and the pixel edges stay square.
+//! The art is 24×24 and is drawn at [`layout::ICON`], which is the same 24 px:
+//! one art pixel is one screen pixel, so resvg never resamples a stroke and the
+//! pixel edges stay square. The one exception is the version list's empty mark,
+//! drawn at 2× ([`icon_scaled`]) because it stands alone in a blank panel: a
+//! whole multiple still maps every art pixel onto an exact square block, so
+//! nothing is resampled.
 
 use gpui_kit::{px, rgb, svg, IntoElement, Styled};
 
@@ -29,6 +32,8 @@ pub(crate) enum Icon {
     Play,
     Pause,
     Volume,
+    /// Nothing to show: the home version list when it is empty.
+    Inbox,
     /// The settings sections: appearance (accent swatches), memory, the
     /// download proxy, and the disk sweep.
     Swatch,
@@ -39,7 +44,7 @@ pub(crate) enum Icon {
 impl Icon {
     /// Every icon, for the test that guards the grid they are drawn on.
     #[cfg(test)]
-    const ALL: [Icon; 13] = [
+    const ALL: [Icon; 14] = [
         Icon::Home,
         Icon::User,
         Icon::Download,
@@ -50,6 +55,7 @@ impl Icon {
         Icon::Play,
         Icon::Pause,
         Icon::Volume,
+        Icon::Inbox,
         Icon::Swatch,
         Icon::Memory,
         Icon::Trash,
@@ -71,6 +77,7 @@ impl Icon {
             Icon::Play => include_bytes!("../../../assets/icons/play.svg"),
             Icon::Pause => include_bytes!("../../../assets/icons/pause.svg"),
             Icon::Volume => include_bytes!("../../../assets/icons/volume-2.svg"),
+            Icon::Inbox => include_bytes!("../../../assets/icons/inbox.svg"),
             Icon::Swatch => include_bytes!("../../../assets/icons/colors-swatch.svg"),
             Icon::Memory => include_bytes!("../../../assets/icons/memory-stick.svg"),
             Icon::Trash => include_bytes!("../../../assets/icons/trash.svg"),
@@ -88,6 +95,21 @@ pub(crate) fn icon(kind: Icon, color: u32) -> impl IntoElement {
         .data(Icon::data(kind))
         .w(px(layout::ICON))
         .h(px(layout::ICON))
+        .flex_shrink_0()
+        .text_color(rgb(color))
+}
+
+/// The same art at an integer multiple of [`layout::ICON`].
+///
+/// Only whole multiples keep an art pixel whole: at 2× every pixel of the
+/// artwork becomes an exact 2×2 square, so the edges stay square and the
+/// glyph stays crisp. Anything else is a resample and goes soft.
+pub(crate) fn icon_scaled(kind: Icon, color: u32, factor: f32) -> impl IntoElement {
+    let size = layout::ICON * factor;
+    svg()
+        .data(Icon::data(kind))
+        .w(px(size))
+        .h(px(size))
         .flex_shrink_0()
         .text_color(rgb(color))
 }

@@ -31,13 +31,7 @@ impl Launcher {
             .track_scroll(&self.music_versions_scroll)
             .overflow_y_scroll();
         if music.versions.is_empty() {
-            versions = versions.child(
-                div()
-                    .p(px(space::LG))
-                    .text_size(px(font::BODY))
-                    .text_color(rgb(colors.text_secondary))
-                    .child("没有版本，先下载"),
-            );
+            versions = versions.child(empty_mark(colors));
         }
         for (index, dir) in music.versions.iter().enumerate() {
             let selected = index == music.selected;
@@ -101,6 +95,9 @@ impl Launcher {
             .overflow_y_scroll();
         let library = music.library.as_ref();
         if let Some(library) = library {
+            if library.tracks.is_empty() {
+                tracks = tracks.child(empty_mark(colors));
+            }
             for (index, track) in library.tracks.iter().enumerate() {
                 let selected = index == music.cursor;
                 let cursor_focused = selected && music.focus == MusicFocus::Tracks;
@@ -194,19 +191,22 @@ impl Launcher {
                         .children((!present).then(|| chip(colors, "缺失", colors.status_danger))),
                 );
             }
-        } else {
+        } else if music.versions.is_empty() {
+            // Nothing installed: the panel beside this one already carries the
+            // message, so the track list says it with the same mark instead of
+            // repeating the sentence twice.
+            tracks = tracks.child(empty_mark(colors));
+        } else if let Some(message) = &music.message {
+            // A scan failure is the one thing here worth reading: keep it.
             tracks = tracks.child(
                 div()
                     .p(px(space::LG))
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_secondary))
-                    .child(
-                        music
-                            .message
-                            .clone()
-                            .unwrap_or_else(|| "选一个版本".to_string()),
-                    ),
+                    .child(message.clone()),
             );
+        } else {
+            tracks = tracks.child(empty_mark(colors));
         }
 
         let (count, summary) = match library {

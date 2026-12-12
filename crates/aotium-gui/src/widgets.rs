@@ -308,6 +308,25 @@ pub(crate) fn slider_focus_frame(colors: &'static color::Palette, focused: bool)
     })
 }
 
+/// The quiet "nothing here" mark for a list with no rows.
+///
+/// A list that is empty says so with the glyph instead of a sentence: the
+/// picture is read at a glance and costs no line of text. It fills the space
+/// the rows would have used, so it sits in the middle of the panel.
+pub(crate) fn empty_mark(colors: &'static color::Palette) -> impl IntoElement {
+    div()
+        .flex_1()
+        .w_full()
+        .h_flex()
+        .items_center()
+        .justify_center()
+        .child(crate::icons::icon_scaled(
+            crate::icons::Icon::Inbox,
+            colors.text_secondary,
+            2.0,
+        ))
+}
+
 pub(crate) fn chip(colors: &'static color::Palette, label: &str, color: u32) -> impl IntoElement {
     div()
         .px(px(space::XS))
