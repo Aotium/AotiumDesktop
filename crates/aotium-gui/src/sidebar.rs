@@ -89,17 +89,18 @@ impl Page {
         cx: &mut Context<Launcher>,
     ) -> impl IntoElement {
         let focused = crate::focus::register_row(cx, move |this, cx| this.navigate(self, cx));
-        let row = div()
-            .id(self.id())
+        // The icon keeps the collapsed strip's column in both modes. The strip
+        // is `SIDEBAR_COMPACT` wide with its 1 px divider drawn inside it, so
+        // the column is that width minus the divider — exactly the strip's
+        // content box. The icon is centred in it, which is where the strip puts
+        // it too, so expanding the labels never moves it.
+        let icon_column = div()
+            .w(px(layout::SIDEBAR_COMPACT - stroke::THIN))
+            .h(px(layout::ICON))
+            .flex_shrink_0()
             .h_flex()
             .items_center()
-            .gap(px(space::MD))
-            .px(px(space::SM))
-            .py(px(space::SM))
-            .min_h(px(34.0))
-            .cursor_pointer()
-            .bg(rgb(if focused { colors.hover } else { colors.canvas }))
-            .hover(move |style| style.bg(rgb(colors.hover)))
+            .justify_center()
             .child(crate::icons::icon(
                 self.icon(),
                 // The accent bar used to say "you are here" in the theme color
@@ -112,12 +113,23 @@ impl Page {
                     colors.text_secondary
                 },
             ));
-        // Compact: the icon alone, centered in the narrow strip. The label is
-        // the only thing that goes; the row keeps its size and behaviour.
+        let row = div()
+            .id(self.id())
+            .h_flex()
+            .items_center()
+            .py(px(space::SM))
+            .min_h(px(34.0))
+            .cursor_pointer()
+            .bg(rgb(if focused { colors.hover } else { colors.canvas }))
+            .hover(move |style| style.bg(rgb(colors.hover)))
+            .child(icon_column);
+        // Compact: the column is the whole row. Expanded: the label follows it
+        // at the column's edge, so the gap beside the icon is the column's own
+        // centring space.
         let row = if compact {
-            row.justify_center()
+            row
         } else {
-            row.child(
+            row.pr(px(space::SM)).child(
                 div()
                     .text_size(px(font::BODY))
                     .text_color(rgb(if picked {
