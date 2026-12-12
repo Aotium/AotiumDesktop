@@ -22,6 +22,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
+use crate::http::get_text_async;
 
 /// Bumped whenever [`proguard_to_tiny`] changes what it writes; it is part of the
 /// cache file name, so a converter fix does not reuse an old, wrong file.
@@ -223,7 +224,7 @@ async fn feather(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
         });
     }
 
-    let metadata = get_text(client, FEATHER_METADATA, "Feather 版本索引").await?;
+    let metadata = get_text_async(client, FEATHER_METADATA, "Feather 版本索引").await?;
     let artifact = feather_artifact(&metadata, version).ok_or_else(|| {
         Error::missing(format!(
             "Feather 没有 {version} 的映射（只覆盖到 1.14.4，且从 Infdev 起）"
@@ -233,7 +234,7 @@ async fn feather(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
     let dir_url = format!("{FEATHER_REPO}/{}", encode(&artifact));
     let jar_name = format!("feather-{artifact}-mergedv2.jar");
     let jar_url = format!("{dir_url}/{}", encode(&jar_name));
-    let sha1 = get_text(client, &format!("{jar_url}.sha1"), "Feather 校验值")
+    let sha1 = get_text_async(client, &format!("{jar_url}.sha1"), "Feather 校验值")
         .await
         .ok()
         .map(|text| {
@@ -288,7 +289,7 @@ async fn intermediary(version: &str, dir: &Path, client: &reqwest::Client) -> Re
 
     let jar_name = format!("intermediary-{version}-v2.jar");
     let jar_url = format!("{FABRIC_MAVEN}/{version}/{jar_name}");
-    let sha1 = get_text(
+    let sha1 = get_text_async(
         client,
         &format!("{jar_url}.sha1"),
         "Fabric intermediary 校验值",
@@ -371,7 +372,7 @@ async fn calamus(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
     let dir_url = format!("{CALAMUS_REPO}/{artifact}/{version}");
     let jar_name = format!("{artifact}-{version}-v2.jar");
     let jar_url = format!("{dir_url}/{jar_name}");
-    let sha1 = get_text(client, &format!("{jar_url}.sha1"), "Calamus 校验值")
+    let sha1 = get_text_async(client, &format!("{jar_url}.sha1"), "Calamus 校验值")
         .await
         .ok()
         .map(|text| {
@@ -625,24 +626,6 @@ pub fn extract_mappings(bytes: &[u8]) -> Result<Vec<u8>> {
 /// URL-encode the `+` in a Maven version so it is not read as a space.
 fn encode(value: &str) -> String {
     value.replace('+', "%2B")
-}
-
-async fn get_text(client: &reqwest::Client, url: &str, what: &str) -> Result<String> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| Error::network(format!("{what}：无法访问 {url}：{error}")))?;
-    if !response.status().is_success() {
-        return Err(Error::network(format!(
-            "{what}：{url} → HTTP {}",
-            response.status()
-        )));
-    }
-    response
-        .text()
-        .await
-        .map_err(|error| Error::network(format!("{what}：读取响应失败：{error}")))
 }
 
 /// Stream one small file to `dest` and check it against `sha1` when given.

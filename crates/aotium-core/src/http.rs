@@ -17,6 +17,9 @@ use crate::error::{Error, Result};
 /// How often a streaming download reports its progress.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
+/// A metadata request is small; a worker must not hang on it.
+const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Adoptium's API sits behind Cloudflare and answers 403 to clients that look
 /// like a script, so the agent is not optional. Modrinth also requires a
 /// uniquely-identifying agent and asks that it name the project.
@@ -103,8 +106,63 @@ pub fn download_to_file(
             last = Instant::now();
         }
     }
+    // One last sample, so a bar reaches its end even when the transfer finished
+    // inside the reporting interval.
+    let elapsed = started.elapsed().as_secs_f64().max(0.001);
+    progress(done, total.max(done), done as f64 / elapsed);
     file.flush()
         .map_err(|error| Error::io("无法写入下载结果", error))
+}
+
+/// GET `url` and return its body as text (async).
+///
+/// A loader profile, a mapping index and Maven metadata are all "fetch a small
+/// text document and parse it". Three modules carried their own copy of this
+/// request — and of the wording for its two failures — so it lives here once.
+pub async fn get_text_async(client: &reqwest::Client, url: &str, what: &str) -> Result<String> {
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| Error::network(format!("{what}：无法访问 {url}：{error}")))?;
+    if !response.status().is_success() {
+        return Err(Error::network(format!(
+            "{what}：{url} → HTTP {}",
+            response.status()
+        )));
+    }
+    response
+        .text()
+        .await
+        .map_err(|error| Error::network(format!("{what}：读取响应失败：{error}")))
+}
+
+/// The blocking flavour, for workers that already run on their own thread.
+///
+/// `on_status` receives the log line a failed status deserves; the JDK and
+/// Arthas cards put it in their own log pane instead of a shared one.
+pub fn get_text_blocking(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    what: &str,
+    on_status: impl FnOnce(String),
+) -> Result<String> {
+    let outcome = client
+        .get(url)
+        .timeout(METADATA_TIMEOUT)
+        .send()
+        .and_then(|response| {
+            let status = response.status();
+            response.text().map(|text| (status, text))
+        });
+    match outcome {
+        Ok((status, text)) if status.is_success() => Ok(text),
+        Ok((status, _)) => {
+            on_status(format!("{url} → HTTP {status}"));
+            Err(Error::network(format!("{what} 返回 HTTP {status}")))
+        }
+        Err(error) => Err(Error::network(format!("无法访问 {what}：{error}"))),
+    }
 }
 
 /// Keep log lines readable: show the host and the file name, not the whole URL.

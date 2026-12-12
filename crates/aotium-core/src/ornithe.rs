@@ -29,6 +29,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::http::get_text_async;
 
 /// Ornithe's metadata host.
 pub const META: &str = "https://meta.ornithemc.net";
@@ -108,7 +109,7 @@ pub(crate) fn mark_supported(ids: &[&str]) {
 /// place, so a transient metadata error does not hide the loader.
 pub async fn refresh_supported(client: &reqwest::Client) -> Result<usize> {
     let url = format!("{META}/v3/versions/gen{GENERATION}/intermediary");
-    let text = get_text(client, &url, "Ornithe 版本列表").await?;
+    let text = get_text_async(client, &url, "Ornithe 版本列表").await?;
     let entries: Vec<Intermediary> = serde_json::from_str(&text)
         .map_err(|error| Error::invalid(format!("Ornithe 版本列表格式错误：{error}")))?;
     let ids: HashSet<String> = entries.into_iter().map(|entry| entry.version).collect();
@@ -145,7 +146,7 @@ struct LoaderMeta {
 /// what an install wants, so a stable entry wins and the highest one is picked.
 pub async fn latest_loader(client: &reqwest::Client, game: &str) -> Result<String> {
     let url = format!("{META}/v3/versions/gen{GENERATION}/fabric-loader/{game}");
-    let text = get_text(client, &url, &format!("Ornithe {game} 的加载器版本")).await?;
+    let text = get_text_async(client, &url, &format!("Ornithe {game} 的加载器版本")).await?;
     let entries: Vec<LoaderEntry> = serde_json::from_str(&text)
         .map_err(|error| Error::invalid(format!("Ornithe 加载器列表格式错误：{error}")))?;
     let pick = |stable: bool| {
@@ -173,29 +174,11 @@ fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
 
 // ---- the profile ---------------------------------------------------------
 
-async fn get_text(client: &reqwest::Client, url: &str, what: &str) -> Result<String> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| Error::network(format!("{what}：无法访问 {url}：{error}")))?;
-    if !response.status().is_success() {
-        return Err(Error::network(format!(
-            "{what}：{url} → HTTP {}",
-            response.status()
-        )));
-    }
-    response
-        .text()
-        .await
-        .map_err(|error| Error::network(format!("{what}：读取响应失败：{error}")))
-}
-
 /// The loader profile for one version, exactly as Ornithe serves it.
 async fn profile(client: &reqwest::Client, game: &str, loader: &str) -> Result<Value> {
     let url =
         format!("{META}/v3/versions/gen{GENERATION}/fabric-loader/{game}/{loader}/profile/json");
-    let text = get_text(client, &url, &format!("Ornithe {game} 的加载器配置")).await?;
+    let text = get_text_async(client, &url, &format!("Ornithe {game} 的加载器配置")).await?;
     serde_json::from_str(&text)
         .map_err(|error| Error::invalid(format!("Ornithe 加载器配置格式错误：{error}")))
 }
@@ -203,7 +186,7 @@ async fn profile(client: &reqwest::Client, game: &str, loader: &str) -> Result<V
 /// The extra libraries a launch of this version needs on top of the profile.
 async fn extra_libraries(client: &reqwest::Client, game: &str) -> Vec<Value> {
     let url = format!("{META}/v3/versions/gen{GENERATION}/libraries/{game}");
-    let Ok(text) = get_text(client, &url, "Ornithe 附加库").await else {
+    let Ok(text) = get_text_async(client, &url, "Ornithe 附加库").await else {
         return Vec::new();
     };
     serde_json::from_str::<Vec<Value>>(&text).unwrap_or_default()
@@ -215,7 +198,7 @@ async fn extra_libraries(client: &reqwest::Client, game: &str) -> Vec<Value> {
 /// the profile). Its download URLs are Mojang's, so the mirror rules apply.
 async fn vanilla(client: &reqwest::Client, game: &str) -> Result<(String, Value)> {
     let url = format!("{MANIFESTS}/gen{GENERATION}/version/manifest/{game}.json");
-    let text = get_text(client, &url, &format!("Minecraft {game} 的版本清单")).await?;
+    let text = get_text_async(client, &url, &format!("Minecraft {game} 的版本清单")).await?;
     let value: Value = serde_json::from_str(&text)
         .map_err(|error| Error::invalid(format!("Minecraft {game} 的版本清单格式错误：{error}")))?;
     Ok((text, value))
@@ -344,7 +327,7 @@ pub async fn osl(game: &str) -> Result<Option<Osl>> {
     let url = format!(
         "https://api.modrinth.com/v2/project/{OSL_PROJECT}/version?game_versions=%5B%22{game}%22%5D&loaders=%5B%22{LOADER_ID}%22%5D"
     );
-    let text = get_text(&client, &url, "Ornithe 标准库").await?;
+    let text = get_text_async(&client, &url, "Ornithe 标准库").await?;
     let versions: Vec<ModrinthVersion> = serde_json::from_str(&text)
         .map_err(|error| Error::invalid(format!("Modrinth 响应格式错误：{error}")))?;
     let Some(version) = versions

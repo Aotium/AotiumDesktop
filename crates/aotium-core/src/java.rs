@@ -27,14 +27,15 @@
 //! thread and reports over a channel, exactly like the game download worker.
 
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::error::{Error, Result};
 use crate::fsutil::{mark_executable, sha256_file};
 use crate::http::shorten;
-use std::time::{Duration, Instant};
+use crate::http::{download_to_file, get_text_blocking};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -249,7 +250,9 @@ pub fn ensure_feature(runtimes: &Path, proxy: &str) -> Result<Installed> {
     let client = blocking_client()?;
     let (sender, _receiver) = mpsc::channel();
     let url = api_ea_url(FEATURE, platform());
-    let text = blocking_fetch(&client, &url, &sender)?;
+    let text = get_text_blocking(&client, &url, "Adoptium API", |line| {
+        let _ = sender.send(Event::Log(line));
+    })?;
     let runtime = parse_ea_assets(&text, FEATURE)?;
     let urls = candidates(&runtime, proxy);
     install(&client, runtimes, &runtime, &urls, &sender)?;
@@ -272,7 +275,9 @@ pub fn spawn_list() -> Receiver<Event> {
     spawn(move |sender| {
         let client = blocking_client()?;
         let url = api_ea_url(FEATURE, platform());
-        let text = blocking_fetch(&client, &url, &sender)?;
+        let text = get_text_blocking(&client, &url, "Adoptium API", |line| {
+            let _ = sender.send(Event::Log(line));
+        })?;
         let runtime = parse_ea_assets(&text, FEATURE)?;
         let _ = sender.send(Event::Listed(vec![runtime]));
         Ok(())
@@ -334,7 +339,9 @@ fn install(
     let mut hash_error: Option<String> = None;
     for url in urls {
         let _ = sender.send(Event::Log(format!("下载 {}", shorten(url))));
-        match fetch_to(client, url, &archive, runtime.size, sender) {
+        match download_to_file(client, url, &archive, runtime.size, |done, total, speed| {
+            let _ = sender.send(Event::Progress { done, total, speed });
+        }) {
             Ok(()) => {
                 if let Err(error) = verify(&archive, &runtime.sha256) {
                     let _ = sender.send(Event::Log(format!("{error}，换一个来源重试")));
@@ -424,58 +431,6 @@ pub fn is_install_dir_name(name: &str) -> bool {
     major_of(name) == Some(FEATURE) && name.contains('+')
 }
 
-/// Stream `url` into `path`, reporting progress as it goes.
-fn fetch_to(
-    client: &reqwest::blocking::Client,
-    url: &str,
-    path: &Path,
-    expected_size: u64,
-    sender: &Sender<Event>,
-) -> Result<()> {
-    let response = client
-        .get(url)
-        .send()
-        .map_err(|error| Error::network(format!("请求失败：{error}")))?;
-    if !response.status().is_success() {
-        return Err(Error::network(format!("HTTP {}", response.status())));
-    }
-    let total = response.content_length().unwrap_or(expected_size);
-    let mut file = File::create(path)
-        .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))?;
-    let mut done = 0u64;
-    let started = Instant::now();
-    let mut since = Instant::now();
-    let mut chunk = vec![0u8; 64 * 1024];
-    let mut reader = response;
-    loop {
-        let read = reader
-            .read(&mut chunk)
-            .map_err(|error| Error::network(format!("读取响应失败：{error}")))?;
-        if read == 0 {
-            break;
-        }
-        file.write_all(&chunk[..read])
-            .map_err(|error| Error::io("写入失败", error))?;
-        done += read as u64;
-        if since.elapsed() >= Duration::from_millis(200) {
-            let elapsed = started.elapsed().as_secs_f64().max(0.001);
-            let _ = sender.send(Event::Progress {
-                done,
-                total,
-                speed: done as f64 / elapsed,
-            });
-            since = Instant::now();
-        }
-    }
-    let _ = sender.send(Event::Progress {
-        done,
-        total,
-        speed: done as f64 / started.elapsed().as_secs_f64().max(0.001),
-    });
-    file.flush().map_err(|error| Error::io("写入失败", error))?;
-    Ok(())
-}
-
 /// Lowercase hex SHA-256 of a file.
 /// Check a downloaded archive against the hash the API published.
 pub fn verify(path: &Path, expected: &str) -> Result<()> {
@@ -548,30 +503,6 @@ fn single_entry(dir: &Path) -> io::Result<PathBuf> {
             io::ErrorKind::InvalidData,
             format!("期望一个顶层目录，实际 {n} 个"),
         )),
-    }
-}
-
-/// Make `bin/java` runnable. Tar keeps modes, zip on a Windows archive does not.
-fn blocking_fetch(
-    client: &reqwest::blocking::Client,
-    url: &str,
-    sender: &Sender<Event>,
-) -> Result<String> {
-    let outcome = client
-        .get(url)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .and_then(|response| {
-            let status = response.status();
-            response.text().map(|text| (status, text))
-        });
-    match outcome {
-        Ok((status, text)) if status.is_success() => Ok(text),
-        Ok((status, _)) => {
-            let _ = sender.send(Event::Log(format!("{url} → HTTP {status}")));
-            Err(Error::network(format!("Adoptium API 返回 HTTP {status}")))
-        }
-        Err(error) => Err(Error::network(format!("无法访问 Adoptium API：{error}"))),
     }
 }
 

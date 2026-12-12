@@ -412,30 +412,6 @@ fn probe_version(core: &Path) -> Option<String> {
     })
 }
 
-/// Fetch one candidate's JSON text with a short metadata timeout.
-fn fetch_manifest(
-    client: &reqwest::blocking::Client,
-    url: &str,
-    sender: &Sender<LatestEvent>,
-) -> Result<String> {
-    let outcome = client
-        .get(url)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .and_then(|response| {
-            let status = response.status();
-            response.text().map(|text| (status, text))
-        });
-    match outcome {
-        Ok((status, text)) if status.is_success() => Ok(text),
-        Ok((status, _)) => {
-            let _ = sender.send(LatestEvent::Log(format!("{url} → HTTP {status}")));
-            Err(Error::network(format!("Arthas 发布信息返回 HTTP {status}")))
-        }
-        Err(error) => Err(Error::network(format!("无法访问 Arthas 发布信息：{error}"))),
-    }
-}
-
 /// Pull the archive out of a `release.json` document.
 pub fn parse_release(text: &str) -> Result<Release> {
     let manifest: ReleaseManifest = serde_json::from_str(text)
@@ -517,7 +493,10 @@ pub fn spawn_latest(proxy: String) -> Receiver<LatestEvent> {
                     shorten(&url)
                 )));
                 let fetched =
-                    fetch_manifest(&client, &url, &sender).and_then(|text| parse_release(&text));
+                    crate::http::get_text_blocking(&client, &url, "Arthas 发布信息", |line| {
+                        let _ = sender.send(LatestEvent::Log(line));
+                    })
+                    .and_then(|text| parse_release(&text));
                 match fetched {
                     Ok(release) => {
                         let _ = sender.send(LatestEvent::Latest(release));

@@ -23,7 +23,8 @@
 
 use serde::Deserialize;
 
-use crate::error::{Error, Result};
+use crate::error::Result;
+use crate::http::get_text_async;
 
 /// The mod id, also the prefix of the file that goes into `mods/`.
 pub const MOD_ID: &str = "fabric-api";
@@ -97,7 +98,7 @@ pub async fn resolve(mc_version: &str) -> Result<Option<Api>> {
 }
 
 async fn maven_api(client: &reqwest::Client, mc_version: &str) -> Result<Option<Api>> {
-    let metadata = get_text(client, MAVEN_METADATA).await?;
+    let metadata = get_text_async(client, MAVEN_METADATA, "Fabric API").await?;
     let versions = maven_versions(&metadata);
     let Some(version) = pick_version(&versions, mc_version) else {
         return Ok(None);
@@ -109,7 +110,7 @@ async fn maven_api(client: &reqwest::Client, mc_version: &str) -> Result<Option<
     if size < BUNDLED_MIN_BYTES {
         return Ok(None);
     }
-    let sha1 = get_text(client, &format!("{url}.sha1"))
+    let sha1 = get_text_async(client, &format!("{url}.sha1"), "Fabric API")
         .await
         .ok()
         .and_then(|text| normalize_sha1(&text));
@@ -125,26 +126,8 @@ async fn maven_api(client: &reqwest::Client, mc_version: &str) -> Result<Option<
 async fn modrinth_api(client: &reqwest::Client, mc_version: &str) -> Result<Option<Api>> {
     let url =
         format!("{MODRINTH}?game_versions=%5B%22{mc_version}%22%5D&loaders=%5B%22fabric%22%5D");
-    let body = get_text(client, &url).await?;
+    let body = get_text_async(client, &url, "Fabric API").await?;
     Ok(modrinth_best(&body))
-}
-
-async fn get_text(client: &reqwest::Client, url: &str) -> Result<String> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| Error::network(format!("请求 {url} 失败：{error}")))?;
-    if !response.status().is_success() {
-        return Err(Error::network(format!(
-            "{url} 返回 HTTP {}",
-            response.status()
-        )));
-    }
-    response
-        .text()
-        .await
-        .map_err(|error| Error::network(format!("读取 {url} 的响应失败：{error}")))
 }
 
 /// Size of an artifact without transferring it.
