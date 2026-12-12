@@ -270,11 +270,6 @@ impl Launcher {
                         expanded,
                         ..
                     } => {
-                        let label = if expanded {
-                            format!("▾ {key}")
-                        } else {
-                            format!("▸ {key}")
-                        };
                         let focused = focus::register_scrolled_row(
                             cx,
                             move |this, cx| {
@@ -309,19 +304,23 @@ impl Launcher {
                                         this.refresh(cx);
                                     },
                                 ))
-                                .child(
-                                    div()
-                                        .w(px(layout::STATUS_DOT))
-                                        .h(px(layout::STATUS_DOT))
-                                        .rounded(px(radius::PILL))
-                                        .bg(rgb(colors.border_strong)),
-                                )
+                                // The caret is the row: a group is the only
+                                // expandable thing in the tree, so it doubles
+                                // as the bullet the flat rows draw as a dot.
+                                .child(crate::icons::icon(
+                                    if expanded {
+                                        crate::icons::Icon::ChevronDown
+                                    } else {
+                                        crate::icons::Icon::ChevronRight
+                                    },
+                                    colors.text_secondary,
+                                ))
                                 .child(
                                     div()
                                         .flex_1()
                                         .text_size(px(font::BODY))
                                         .text_color(rgb(colors.text_secondary))
-                                        .child(label),
+                                        .child(key),
                                 ),
                         );
                     }

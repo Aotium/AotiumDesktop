@@ -10,10 +10,11 @@ lookup, no `assets/` tree at startup.
 - Pinned commit: `c9ecc2da61afde85dbe539025e3d931c6152ad75` (tag `2.4.2`)
 - Designer: Gerrit Halfmann (halfmage)
 - License: MIT — the full text is in `LICENSE`.
-- Taken, unchanged: `svg/blocks.svg`, `svg/colors-swatch.svg`,
-  `svg/download.svg`, `svg/home.svg`, `svg/inbox.svg`, `svg/memory-stick.svg`,
-  `svg/music.svg`, `svg/package.svg`, `svg/pause.svg`, `svg/play.svg`,
-  `svg/settings-2.svg`, `svg/trash.svg`, `svg/user.svg`, `svg/volume-2.svg`.
+- Taken, unchanged: `svg/blocks.svg`, `svg/chevron-down.svg`,
+  `svg/chevron-right.svg`, `svg/colors-swatch.svg`, `svg/download.svg`,
+  `svg/home.svg`, `svg/inbox.svg`, `svg/memory-stick.svg`, `svg/music.svg`,
+  `svg/package.svg`, `svg/pause.svg`, `svg/play.svg`, `svg/settings-2.svg`,
+  `svg/trash.svg`, `svg/user.svg`, `svg/volume-2.svg`.
 - Changes: none. The artwork, the file names and the `<path>` data are
   upstream's, byte for byte.
 - Only the **free** set was taken. pixelarticons also sells a Pro set; nothing

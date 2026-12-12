@@ -280,12 +280,10 @@ impl Launcher {
                         .text_color(rgb(colors.text_primary))
                         .child(current),
                 )
-                .child(
-                    div()
-                        .text_size(px(font::CAPTION))
-                        .text_color(rgb(colors.text_secondary))
-                        .child("▾"),
-                ),
+                .child(crate::icons::icon(
+                    crate::icons::Icon::ChevronDown,
+                    colors.text_secondary,
+                )),
         );
         if self.mods_instance_menu {
             let mut popup = div()

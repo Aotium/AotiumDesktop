@@ -32,6 +32,9 @@ pub(crate) enum Icon {
     Play,
     Pause,
     Volume,
+    /// Expand / collapse: the version tree's groups and the instance picker.
+    ChevronDown,
+    ChevronRight,
     /// Nothing to show: the home version list when it is empty.
     Inbox,
     /// The settings sections: appearance (accent swatches), memory, the
@@ -44,7 +47,7 @@ pub(crate) enum Icon {
 impl Icon {
     /// Every icon, for the test that guards the grid they are drawn on.
     #[cfg(test)]
-    const ALL: [Icon; 14] = [
+    const ALL: [Icon; 16] = [
         Icon::Home,
         Icon::User,
         Icon::Download,
@@ -55,6 +58,8 @@ impl Icon {
         Icon::Play,
         Icon::Pause,
         Icon::Volume,
+        Icon::ChevronDown,
+        Icon::ChevronRight,
         Icon::Inbox,
         Icon::Swatch,
         Icon::Memory,
@@ -77,6 +82,8 @@ impl Icon {
             Icon::Play => include_bytes!("../../../assets/icons/play.svg"),
             Icon::Pause => include_bytes!("../../../assets/icons/pause.svg"),
             Icon::Volume => include_bytes!("../../../assets/icons/volume-2.svg"),
+            Icon::ChevronDown => include_bytes!("../../../assets/icons/chevron-down.svg"),
+            Icon::ChevronRight => include_bytes!("../../../assets/icons/chevron-right.svg"),
             Icon::Inbox => include_bytes!("../../../assets/icons/inbox.svg"),
             Icon::Swatch => include_bytes!("../../../assets/icons/colors-swatch.svg"),
             Icon::Memory => include_bytes!("../../../assets/icons/memory-stick.svg"),
