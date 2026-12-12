@@ -101,7 +101,11 @@ impl Render for Launcher {
             .h_flex()
             .flex_1()
             .min_h(px(0.0))
-            .p(px(space::MD))
+            // No left inset: the sidebar starts at the window edge, so its row
+            // highlight has no strip of canvas beside it.
+            .pt(px(space::MD))
+            .pr(px(space::MD))
+            .pb(px(space::MD))
             .gap(px(space::MD));
         // Linux uses client-side decorations and the FramePlugin below to drop
         // component's shadow wrapper. Other platforms keep the normal root,
@@ -283,12 +287,18 @@ impl Render for Launcher {
                     // hand-positioned insets (those belong to `layout`, which has
                     // no spacing steps).
                     .child(deferred(
+                        // Same insets as the flow (none on the left), and a row
+                        // so the floating sidebar keeps its content width
+                        // instead of stretching across the layer.
                         div()
                             .absolute()
                             .top_0()
                             .left_0()
                             .size_full()
-                            .p(px(space::MD))
+                            .h_flex()
+                            .pt(px(space::MD))
+                            .pr(px(space::MD))
+                            .pb(px(space::MD))
                             .child(sidebar.h_full()),
                     )),
                 (None, _) => workspace.child(content),

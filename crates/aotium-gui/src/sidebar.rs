@@ -195,14 +195,14 @@ impl Launcher {
             nav = nav.child(page.row(page == active, compact, colors, cx));
         }
 
-        div()
+        let mut sidebar = div()
             .id("sidebar")
             .v_flex()
-            .w(px(if compact {
-                layout::SIDEBAR_COMPACT
-            } else {
-                layout::SIDEBAR
-            }))
+            // Expanded, the width is whatever the longest row needs: the strip
+            // is as narrow as its text allows, and the rows' own padding is the
+            // only margin the highlight gets. `flex_shrink_0` keeps that width
+            // when the window is narrow — the page gives way instead.
+            .flex_shrink_0()
             // Opaque: in overlay mode the expanded sidebar must hide the page
             // underneath, and canvas is what it would have sat on anyway.
             .bg(rgb(colors.canvas))
@@ -229,9 +229,10 @@ impl Launcher {
             // window height. Offline identities have no skin, so the gap stays
             // empty for them.
             .child({
+                // No explicit width: the column already stretches its children,
+                // and a percentage here would make the sidebar depend on itself.
                 let mut slot = div()
                     .flex_1()
-                    .w_full()
                     .min_h(px(0.0))
                     .v_flex()
                     .justify_end()
@@ -269,6 +270,11 @@ impl Launcher {
             })
             // Settings closes the sidebar: like a preference pane, it belongs
             // below the pages, not among them.
-            .child(Page::Settings.row(active == Page::Settings, compact, colors, cx))
+            .child(Page::Settings.row(active == Page::Settings, compact, colors, cx));
+        if compact {
+            // The icon strip: one icon wide, with nothing to measure.
+            sidebar = sidebar.w(px(layout::SIDEBAR_COMPACT));
+        }
+        sidebar
     }
 }
