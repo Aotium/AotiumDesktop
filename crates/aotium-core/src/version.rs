@@ -8,8 +8,10 @@
 //!
 //! [`McVersion`] parses the release-style prefix (`1.21.11`, `26.4-snapshot-7`,
 //! `1.21.9-pre9` → major/minor/patch) and orders it. Snapshots, alphas and
-//! betas (`25w46a`, `b1.8.1`) do not parse: every caller already treats "not a
-//! release-style id" as the oldest case.
+//! betas (`25w46a`, `b1.8.1`) do not parse, and most callers treat "not a
+//! release-style id" as the oldest case. [`fabric_supports`] is the exception:
+//! Fabric's window starts inside the weekly snapshots, so it reads that shape
+//! too, and refuses everything else.
 
 /// What kind of release a version is.
 ///
@@ -136,6 +138,52 @@ fn parse_dotted(version: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some((major, minor, patch))
 }
 
+/// Whether Fabric Loader exists for this game version.
+///
+/// Fabric starts at 1.14. Neither the manifest's `type` nor mdt's loader check
+/// can answer that on its own:
+///
+/// - `snapshot` covers `13w01a` and `25w46a` alike;
+/// - `old_alpha` / `old_beta` cover ids such as `b1.8.1` and `rd-113211` that
+///   are not release-style at all, and mdt treats every id it cannot parse as a
+///   modern one (its weekly-snapshot allowance), so those were offered Fabric.
+///
+/// So the id decides, by its two shapes:
+///
+/// - release-style `major.minor[.patch]`, at least 1.14;
+/// - weekly snapshot `YYwWWx`, at least `18w43b` — the first snapshot Fabric
+///   lists (it has `18w43b` and `18w43c`; `18w43a` is not supported).
+///
+/// Anything else is refused. A naming scheme this build does not know is no
+/// basis for an install, and an offer that must fail is worse than no offer.
+pub fn fabric_supports(id: &str) -> bool {
+    if let Some(version) = McVersion::parse(id) {
+        return version >= McVersion::new(1, 14, 0);
+    }
+    weekly_snapshot(id).is_some_and(|snapshot| snapshot >= (18, 43, b'b'))
+}
+
+/// `18w43b` → `(18, 43, b'b')`; `None` for anything that is not `YYwWW` plus a
+/// revision letter.
+///
+/// The letter has to be part of the comparison: Fabric lists `18w43b` but the
+/// earlier `18w43a` does not run.
+fn weekly_snapshot(id: &str) -> Option<(u32, u32, u8)> {
+    let (year, rest) = id.split_once('w')?;
+    if year.len() != 2 || !year.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let week = rest.get(..2)?;
+    if !week.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let revision = *rest.as_bytes().get(2)?;
+    if !revision.is_ascii_lowercase() {
+        return None;
+    }
+    Some((year.parse().ok()?, week.parse().ok()?, revision))
+}
+
 impl std::fmt::Display for McVersion {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
@@ -196,6 +244,49 @@ mod tests {
         assert!(!is_outdated("system", "1.37.0"));
         assert!(!is_outdated("1.37.0.1", "1.37.0"));
         assert!(!is_outdated("", "1.37.0"));
+    }
+
+    #[test]
+    fn fabric_starts_at_1_14_and_ends_before_it_for_every_old_shape() {
+        for id in [
+            "1.14",
+            "1.14.1",
+            "1.20.1",
+            "26.1",
+            "1.14-pre1",
+            "1.21.9-pre9",
+        ] {
+            assert!(fabric_supports(id), "{id}");
+        }
+        for id in [
+            // Release-style, before Fabric existed.
+            "1.13.2",
+            "1.12.2",
+            "1.8.9",
+            "1.7.10",
+            // Betas and alphas: unparseable, which mdt read as "modern".
+            "b1.8.1",
+            "b1.7.3",
+            "a1.2.6",
+            "rd-113211",
+            "c0.30_01c",
+            "inf-20100618",
+            // Snapshots before 1.14, including the first 1.14 one Fabric does
+            // not run.
+            "13w01a",
+            "17w50a",
+            "18w30a",
+            "18w43a",
+            "",
+            "unknown",
+        ] {
+            assert!(!fabric_supports(id), "{id}");
+        }
+        // 18w43b is Fabric's first supported snapshot; weekly ids after it
+        // belong to the 1.14 window or later.
+        for id in ["18w43b", "18w43c", "18w44a", "19w03a", "25w46a", "26w14a"] {
+            assert!(fabric_supports(id), "{id}");
+        }
     }
 
     #[test]

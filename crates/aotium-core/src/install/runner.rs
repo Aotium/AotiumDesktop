@@ -50,6 +50,15 @@ pub(super) fn spawn_install_with(
                     Some(resolved)
                 }
                 Loader::Fabric => {
+                    // The picker never offers Fabric before 1.14, but a pack
+                    // install names its own `minecraft` and loader and does not
+                    // go through it. Refuse here rather than build an instance
+                    // whose loader cannot exist.
+                    if !crate::version::fabric_supports(&version) {
+                        return Err(Error::missing(format!(
+                            "Fabric 不支持 {version}（从 1.14 开始），请改选「无」或换一个版本"
+                        )));
+                    }
                     let mdt_loader = loader.to_mdt().expect("checked above");
                     let resolved = match &options.loader_version {
                         Some(version) => {

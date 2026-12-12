@@ -553,6 +553,10 @@ impl App {
         let Some(version) = self.download.picked_version().map(|v| v.id.clone()) else {
             return;
         };
+        // Rebuild the loader rows for the version actually under the cursor.
+        // The picker already does this on every selection, but a stale frame
+        // must not install with a loader that is no longer offered for it.
+        self.download.refresh_loaders();
         self.download.blocked = None;
         let loader = self.download.picked_loader();
         self.install_running = true;

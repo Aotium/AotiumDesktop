@@ -122,11 +122,15 @@ impl Loader {
     /// ([`crate::ornithe::refresh_supported`]): before that list has been
     /// fetched the loader is not offered, so an install can never start on a
     /// release whose Calamus mapping would 404.
+    ///
+    /// Fabric's answer is [`crate::version::fabric_supports`], not mdt's
+    /// `compatible_with`: mdt treats every id it cannot parse as modern, which
+    /// would offer Fabric for `b1.8.1`, `rd-113211` and the 1.13 snapshots.
     pub fn compatible(self, mc_version: &str) -> bool {
         match self {
             Loader::None => true,
             Loader::Ornithe => crate::ornithe::supported(mc_version),
-            Loader::Fabric => ModLoader::Fabric.compatible_with(mc_version),
+            Loader::Fabric => crate::version::fabric_supports(mc_version),
         }
     }
 }
@@ -515,6 +519,11 @@ mod tests {
         assert!(Loader::None.compatible("1.8.9"));
         assert!(Loader::Fabric.compatible("1.14"));
         assert!(!Loader::Fabric.compatible("1.12.2"));
+        // Not release-style, and not modern either.
+        assert!(!Loader::Fabric.compatible("b1.8.1"));
+        assert!(!Loader::Fabric.compatible("rd-113211"));
+        assert!(!Loader::Fabric.compatible("13w01a"));
+        assert!(Loader::Fabric.compatible("18w43b"));
         assert_eq!(Loader::Ornithe.label(), "Ornithe");
         assert_eq!(Loader::Ornithe.display_label(), "Ornithe & OSL");
     }

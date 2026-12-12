@@ -263,6 +263,73 @@ fn the_version_list_arrives_and_loaders_are_filtered_per_version() {
     assert_eq!(app.download.loaders, vec![Loader::None]);
 }
 
+/// Versions from before Fabric existed must not offer it, whether their id is
+/// release-style (`1.8.9`), a beta/alpha (`b1.8.1`, `rd-113211`) or an old
+/// snapshot (`13w01a`). The last three are not parseable as `major.minor`, and
+/// mdt's own loader check read every such id as a modern version.
+#[test]
+fn old_betas_and_old_snapshots_never_offer_fabric() {
+    let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    tiny_remapper_ready(&mut app);
+    aria2_ready(&mut app);
+    java_ready(&mut app);
+    app.open_download();
+    app.handle_install_event(InstallEvent::Versions(vec![
+        remote("b1.8.1", "old_beta"),
+        remote("rd-113211", "old_alpha"),
+        remote("13w01a", "snapshot"),
+        remote("1.8.9", "release"),
+        remote("18w43a", "snapshot"),
+        remote("18w43b", "snapshot"),
+        remote("25w46a", "snapshot"),
+        remote("1.20.1", "release"),
+    ]));
+
+    for (id, expected) in [
+        ("b1.8.1", false),
+        ("rd-113211", false),
+        ("13w01a", false),
+        ("1.8.9", false),
+        ("18w43a", false),
+        ("18w43b", true),
+        ("25w46a", true),
+        ("1.20.1", true),
+    ] {
+        let picked = app
+            .download
+            .versions()
+            .position(|version| version.id == id)
+            .expect("in the list");
+        app.download.picked = picked;
+        app.download.refresh_loaders();
+        assert_eq!(
+            app.download.loaders.contains(&Loader::Fabric),
+            expected,
+            "Fabric for {id}"
+        );
+    }
+}
+
+/// A frame drawn before the loader filter ran is still a frame; the install
+/// button must not carry its stale Fabric selection into a beta.
+#[test]
+fn a_stale_selection_cannot_install_fabric_on_a_beta() {
+    let mut app = App::new("/mc", "/acc", vec![], vec![]);
+    tiny_remapper_ready(&mut app);
+    aria2_ready(&mut app);
+    java_ready(&mut app);
+    app.open_download();
+    app.handle_install_event(InstallEvent::Versions(vec![remote("b1.8.1", "old_beta")]));
+    // What the frame held before the filter ran for this version.
+    app.download.loaders = vec![Loader::None, Loader::Fabric];
+    app.download.loader_pick = 1;
+    app.start_install();
+    assert_eq!(
+        install_effect(&app),
+        Some(("b1.8.1".to_string(), Loader::None))
+    );
+}
+
 /// An old version offers exactly two rows: vanilla, and Ornithe with the
 /// Standard Libraries. Fabric never appears there, because Fabric has no
 /// intermediary for it.
