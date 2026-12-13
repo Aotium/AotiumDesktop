@@ -277,7 +277,9 @@ impl Render for Launcher {
                 (Some(sidebar), true) => workspace
                     .child(
                         div()
-                            .w(px(layout::SIDEBAR_COMPACT))
+                            // The collapsed rail: its content width plus the
+                            // divider drawn outside it.
+                            .w(px(layout::SIDEBAR_COMPACT + stroke::THIN))
                             .h_full()
                             .flex_shrink_0(),
                     )

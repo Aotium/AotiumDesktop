@@ -89,13 +89,13 @@ impl Page {
         cx: &mut Context<Launcher>,
     ) -> impl IntoElement {
         let focused = crate::focus::register_row(cx, move |this, cx| this.navigate(self, cx));
-        // The icon keeps the collapsed strip's column in both modes. The strip
-        // is `SIDEBAR_COMPACT` wide with its 1 px divider drawn inside it, so
-        // the column is that width minus the divider — exactly the strip's
-        // content box. The icon is centred in it, which is where the strip puts
-        // it too, so expanding the labels never moves it.
+        // The icon keeps the collapsed strip's column in both modes: the strip's
+        // content box is `SIDEBAR_COMPACT` wide (the divider is drawn outside
+        // that width), so the column is the same. The icon is centred in it,
+        // which is where the strip puts it too, so expanding the labels never
+        // moves it.
         let icon_column = div()
-            .w(px(layout::SIDEBAR_COMPACT - stroke::THIN))
+            .w(px(layout::SIDEBAR_COMPACT))
             .h(px(layout::ICON))
             .flex_shrink_0()
             .h_flex()
@@ -284,8 +284,10 @@ impl Launcher {
             // below the pages, not among them.
             .child(Page::Settings.row(active == Page::Settings, compact, colors, cx));
         if compact {
-            // The icon strip: one icon wide, with nothing to measure.
-            sidebar = sidebar.w(px(layout::SIDEBAR_COMPACT));
+            // The icon strip. `SIDEBAR_COMPACT` is its content width, so the
+            // 1 px divider sits outside it; inside, 48 px divides into 12 px
+            // either side of the 24 px icon, with no half pixel left over.
+            sidebar = sidebar.w(px(layout::SIDEBAR_COMPACT + stroke::THIN));
         }
         sidebar
     }
