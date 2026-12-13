@@ -8,20 +8,25 @@ impl Launcher {
         let colors = theme::colors(cx);
         // One row per account file: sessions first, offline accounts among them
         // (the list is sorted by player name, not by kind).
-        let current = self.state.account.file().map(|path| path.to_path_buf());
+        let current = self
+            .state
+            .library
+            .account
+            .file()
+            .map(|path| path.to_path_buf());
         let mut list = div()
             .id("accounts")
             .v_flex()
             .p(px(space::XS))
             .size_full()
             .min_h(px(0.0))
-            .track_scroll(&self.accounts_scroll)
+            .track_scroll(&self.views.accounts.scroll)
             .overflow_y_scroll();
-        if self.state.accounts.is_empty() {
+        if self.state.library.accounts.is_empty() {
             list = list.child(empty_mark(colors));
         }
-        for (index, account) in self.state.accounts.iter().enumerate() {
-            let selected = index == self.state.accounts_ui.selected;
+        for (index, account) in self.state.library.accounts.iter().enumerate() {
+            let selected = index == self.state.pages.accounts_ui.selected;
             let active = current.as_deref() == Some(account.file.as_path());
             let name = account.name();
             // `application` is `Offline` for an account file with no session.
@@ -29,12 +34,12 @@ impl Launcher {
             let focused = focus::register_scrolled_row(
                 cx,
                 move |this, cx| {
-                    this.state.accounts_ui.selected = index;
-                    this.state.accounts_ui.confirm_delete = false;
+                    this.state.pages.accounts_ui.selected = index;
+                    this.state.pages.accounts_ui.confirm_delete = false;
                     this.state.activate_selected_account();
                     this.refresh(cx);
                 },
-                self.accounts_scroll.clone(),
+                self.views.accounts.scroll.clone(),
                 index,
             );
             list = list.child(
@@ -63,8 +68,8 @@ impl Launcher {
                     .hover(move |style| style.bg(rgb(colors.hover)))
                     .on_click(cx.listener(
                         move |this: &mut Launcher, event: &ClickEvent, _window, cx| {
-                            this.state.accounts_ui.selected = index;
-                            this.state.accounts_ui.confirm_delete = false;
+                            this.state.pages.accounts_ui.selected = index;
+                            this.state.pages.accounts_ui.confirm_delete = false;
                             // Double click switches to the account, like the 切换 button.
                             if event.click_count() > 1 {
                                 this.state.activate_selected_account();
@@ -103,7 +108,7 @@ impl Launcher {
             );
         }
 
-        let confirm = if self.state.accounts_ui.confirm_delete {
+        let confirm = if self.state.pages.accounts_ui.confirm_delete {
             "再点一次确认删除"
         } else {
             "双击切换，移除点两次"
@@ -117,7 +122,7 @@ impl Launcher {
             .child(screen_title(colors, "账户"))
             .child(panel(
                 colors,
-                &format!("会话 ({})", self.state.accounts.len()),
+                &format!("会话 ({})", self.state.library.accounts.len()),
                 list,
                 true,
             ))

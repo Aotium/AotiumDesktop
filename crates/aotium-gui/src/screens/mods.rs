@@ -14,14 +14,18 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        if self.state.mods.tab == ModrinthTab::Modpacks {
+        if self.state.pages.mods.tab == ModrinthTab::Modpacks {
             return self.modpacks_tab(window, cx).into_any_element();
         }
         let colors = theme::colors(cx);
         let search = self.ensure_mods_search(window, cx);
-        let mods = self.state.mods.clone();
-        self.ensure_mod_icons(&mods.list.hits, cx);
-        let status = self.state.status.clone();
+        let mods = self.state.pages.mods.clone();
+        let Launcher { shell, views, .. } = self;
+        views
+            .mods
+            .icons
+            .ensure(&shell.blocking_client, &mods.list.hits, cx);
+        let status = self.state.feed.status.clone();
 
         if !mods.has_fabric_target() {
             let reason = mods
@@ -89,7 +93,7 @@ impl Launcher {
             .size_full()
             .min_h(px(0.0))
             .p(px(space::XS))
-            .track_scroll(&self.mods_scroll)
+            .track_scroll(&self.views.mods.scroll)
             .overflow_y_scroll();
         if mods.list.searching {
             results = results.child(
@@ -120,7 +124,7 @@ impl Launcher {
                     this.state.select_mods_hit(index);
                     this.refresh(cx);
                 },
-                self.mods_scroll.clone(),
+                self.views.mods.scroll.clone(),
                 index,
             );
             // Modrinth icons are PNG/JPEG URLs. GPUI's image element fetches the
@@ -130,8 +134,7 @@ impl Launcher {
             let icon = hit
                 .icon_url
                 .as_ref()
-                .and_then(|url| self.mod_icons.get(url))
-                .and_then(|icon| icon.clone());
+                .and_then(|url| self.views.mods.icons.get(url));
             results = results.child(hit_row(
                 colors,
                 "mod",
@@ -159,7 +162,7 @@ impl Launcher {
                 .min_h(px(0.0))
                 .p(px(space::MD))
                 .child(toolbar)
-                .child(results_shell(&self.mods_scroll, results)),
+                .child(results_shell(&self.views.mods.scroll, results)),
             true,
         );
 
@@ -218,8 +221,8 @@ impl Launcher {
                         LogPane::Mods,
                         "mods-log",
                         "活动",
-                        &self.state.log,
-                        &mut self.mods_log,
+                        &self.state.feed.log,
+                        &mut self.views.mods.log,
                     )))
                     .child(div().w(px(layout::DETAILS)).h_full().child(panel(
                         colors,
@@ -260,7 +263,7 @@ impl Launcher {
                 .cursor_pointer()
                 .hover(move |style| style.bg(rgb(colors.hover)))
                 .on_click(cx.listener(|this: &mut Launcher, _event, _window, cx| {
-                    this.mods_instance_menu = !this.mods_instance_menu;
+                    this.views.mods.instance_menu = !this.views.mods.instance_menu;
                     cx.notify();
                 }))
                 .child(
@@ -285,7 +288,7 @@ impl Launcher {
                     colors.text_secondary,
                 )),
         );
-        if self.mods_instance_menu {
+        if self.views.mods.instance_menu {
             let mut popup = div()
                 .absolute()
                 .top(px(40.0))
@@ -333,7 +336,7 @@ impl Launcher {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                                this.mods_instance_menu = false;
+                                this.views.mods.instance_menu = false;
                                 this.state.select_mod_instance(index);
                                 this.refresh(cx);
                             }),
@@ -359,7 +362,7 @@ impl Launcher {
             .min_h(px(0.0))
             .gap(px(space::XXS))
             .px(px(space::XS))
-            .track_scroll(&self.mods_detail_scroll)
+            .track_scroll(&self.views.mods.detail_scroll)
             .overflow_y_scroll();
 
         let Some(hit) = mods.selected_hit() else {
@@ -411,7 +414,7 @@ impl Launcher {
                         this.state.select_mod_version(index);
                         this.refresh(cx);
                     },
-                    self.mods_detail_scroll.clone(),
+                    self.views.mods.detail_scroll.clone(),
                     // The title, description and metadata come before the rows.
                     3 + index,
                 );
@@ -441,7 +444,7 @@ impl Launcher {
         };
         let scroll = div().relative().flex_1().min_h(px(0.0)).child(body).child(
             div().absolute().inset_0().child(
-                Scrollbar::vertical(&self.mods_detail_scroll)
+                Scrollbar::vertical(&self.views.mods.detail_scroll)
                     .mode(ScrollbarMode::Always)
                     .viewport_from_layout(),
             ),
@@ -491,7 +494,7 @@ impl Launcher {
             .min_h(px(0.0))
             .gap(px(space::XXS))
             .p(px(space::XS))
-            .track_scroll(&self.mods_installed_scroll)
+            .track_scroll(&self.views.mods.installed_scroll)
             .overflow_y_scroll();
         if mods.installed.is_empty() {
             body = body.child(
@@ -512,7 +515,7 @@ impl Launcher {
                         this.refresh(cx);
                     }
                 },
-                self.mods_installed_scroll.clone(),
+                self.views.mods.installed_scroll.clone(),
                 index,
             );
             body = body.child(
@@ -564,45 +567,11 @@ impl Launcher {
         }
         div().relative().size_full().child(body).child(
             div().absolute().inset_0().child(
-                Scrollbar::vertical(&self.mods_installed_scroll)
+                Scrollbar::vertical(&self.views.mods.installed_scroll)
                     .mode(ScrollbarMode::Always)
                     .viewport_from_layout(),
             ),
         )
-    }
-
-    /// Fetch the visible rows' Modrinth icons through the launcher's own HTTP
-    /// client and decode them into GPUI images.
-    ///
-    /// GPUI's default application has no HTTP client (its `img(url)` loader
-    /// would fail every remote image), while this launcher already has one with
-    /// the project user agent. Fetching here also lets the row keep its letter
-    /// tile while the request is in flight instead of showing a blank box.
-    pub(super) fn ensure_mod_icons(
-        &mut self,
-        hits: &[aotium_core::modrinth::SearchHit],
-        cx: &mut Context<Self>,
-    ) {
-        for url in hits.iter().filter_map(|hit| hit.icon_url.clone()) {
-            if self.mod_icons.contains_key(&url) || !self.mod_icons_loading.insert(url.clone()) {
-                continue;
-            }
-            let client = self.icon_client.clone();
-            let (sender, receiver) = futures::channel::oneshot::channel();
-            let thread_url = url.clone();
-            std::thread::spawn(move || {
-                let _ = sender.send(fetch_mod_icon(&client, &thread_url));
-            });
-            cx.spawn(async move |this, cx| {
-                let image = receiver.await.ok().flatten();
-                let _ = this.update(cx, |this, cx| {
-                    this.mod_icons_loading.remove(&url);
-                    this.mod_icons.insert(url, image);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
     }
 
     fn ensure_mods_search(
@@ -610,15 +579,12 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        if let Some(state) = &self.mods_search {
-            return state.clone();
-        }
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder("搜索模组，如 sodium"));
-        let initial = self.state.mods.list.query.clone();
-        state.update(cx, |state, cx| state.set_value(initial, window, cx));
-        self.mods_search_sub = Some(cx.subscribe(
-            &state,
-            |this: &mut Launcher, state, event: &InputEvent, cx| {
+        let initial = self.state.pages.mods.list.query.clone();
+        let fresh = self.views.mods.search.is_new();
+        let state = self.views.mods.search.get_or_create(
+            cx,
+            |cx| InputState::new(window, cx).placeholder("搜索模组，如 sodium"),
+            |this: &mut Launcher, state: Entity<InputState>, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {
                         let text = state.read(cx).value().to_string();
@@ -628,8 +594,10 @@ impl Launcher {
                 }
                 this.refresh(cx);
             },
-        ));
-        self.mods_search = Some(state.clone());
+        );
+        if fresh {
+            state.update(cx, |state, cx| state.set_value(initial, window, cx));
+        }
         state
     }
 }
@@ -639,7 +607,7 @@ impl Launcher {
 /// The bytes are deliberately kept in a decoded `Image` rather than handed to
 /// `img(url)`: the application runs with GPUI's default (null) HTTP client, so
 /// a URI source cannot load anything on its own.
-fn fetch_mod_icon(client: &reqwest::blocking::Client, url: &str) -> Option<Arc<Image>> {
+pub(crate) fn fetch_mod_icon(client: &reqwest::blocking::Client, url: &str) -> Option<Arc<Image>> {
     let response = client.get(url).send().ok()?;
     if !response.status().is_success() {
         return None;
@@ -686,7 +654,7 @@ pub(super) fn modrinth_tabs(
         mods.tab,
         cx,
         |this, cx, tab| {
-            this.mods_instance_menu = false;
+            this.views.mods.instance_menu = false;
             this.state.set_modrinth_tab(tab);
             this.refresh(cx);
         },

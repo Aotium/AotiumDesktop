@@ -9,7 +9,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        match self.state.download.stage {
+        match self.state.pages.download.stage {
             DownloadStage::Unavailable => self.download_unavailable(cx).into_any_element(),
             DownloadStage::Picking | DownloadStage::LoadingVersions => {
                 self.download_picker(window, cx).into_any_element()
@@ -26,8 +26,8 @@ impl Launcher {
     /// fix.
     fn download_unavailable(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let status = self.state.status.clone();
-        let blocked = self.state.download.blocked.clone();
+        let status = self.state.feed.status.clone();
+        let blocked = self.state.pages.download.blocked.clone();
         let on = blocked.as_ref().map(|blocked| blocked.on);
         let reason = blocked.map_or_else(|| "还没装 aria2c".to_string(), |blocked| blocked.reason);
         let mut actions = div().h_flex().gap(px(space::SM));
@@ -46,7 +46,7 @@ impl Launcher {
                 this.state.start_tiny_remapper_install();
                 this.navigate(crate::sidebar::Page::Runtimes, cx);
             }));
-        } else if self.state.aria2.build.is_some() {
+        } else if self.state.pages.aria2.build.is_some() {
             actions = actions.child(primary_button(
                 "安装 aria2",
                 cx,
@@ -103,7 +103,7 @@ impl Launcher {
                 (VersionFilter::Snapshot, VersionFilter::Snapshot.label()),
                 (VersionFilter::Old, VersionFilter::Old.label()),
             ],
-            self.state.download.filter,
+            self.state.pages.download.filter,
             cx,
             |this, cx, filter| {
                 this.state.set_download_filter(filter);
@@ -129,7 +129,7 @@ impl Launcher {
                 ),
             )
             .child(self.filter_bar(cx));
-        let download = &self.state.download;
+        let download = &self.state.pages.download;
         // Rows are fixed-height so the list can keep a full-height scrollbar
         // while only building the page around the current viewport.
         const ROW_HEIGHT: f32 = layout::ROW_HEIGHT;
@@ -141,7 +141,7 @@ impl Launcher {
             .size_full()
             .min_h(px(0.0))
             .p(px(space::XS))
-            .track_scroll(&self.download_scroll)
+            .track_scroll(&self.views.download.scroll)
             .overflow_y_scroll();
 
         if show_loading {
@@ -168,18 +168,21 @@ impl Launcher {
             let mut first = if total_rows == 0 {
                 0
             } else {
-                ((-self.download_scroll.offset().y).as_f32().max(0.0) / ROW_HEIGHT).floor() as usize
+                ((-self.views.download.scroll.offset().y).as_f32().max(0.0) / ROW_HEIGHT).floor()
+                    as usize
             }
             .min(total_rows.saturating_sub(1));
             // A changed keyboard/click selection scrolls into view; wheel and
             // scrollbar drag leave the cursor alone and only move the viewport.
-            if cursor != self.download_cursor_seen {
-                self.download_cursor_seen = cursor;
+            if cursor != self.views.download.cursor_seen {
+                self.views.download.cursor_seen = cursor;
                 if total_rows > 0 && (cursor < first || cursor >= first + VISIBLE_ROWS) {
                     let target = cursor
                         .saturating_sub(VISIBLE_ROWS / 2)
                         .min(total_rows.saturating_sub(VISIBLE_ROWS));
-                    self.download_scroll
+                    self.views
+                        .download
+                        .scroll
                         .set_offset(point(px(0.), px(-(target as f32 * ROW_HEIGHT))));
                     first = target;
                 }
@@ -204,11 +207,11 @@ impl Launcher {
                         let focused = focus::register_scrolled_row(
                             cx,
                             move |this, cx| {
-                                this.state.download.picked = index;
-                                this.state.download.refresh_loaders();
+                                this.state.pages.download.picked = index;
+                                this.state.pages.download.refresh_loaders();
                                 this.refresh(cx);
                             },
-                            self.download_scroll.clone(),
+                            self.views.download.scroll.clone(),
                             row_index,
                         );
                         versions = versions.child(
@@ -239,8 +242,8 @@ impl Launcher {
                                 .hover(move |style| style.bg(rgb(colors.hover)))
                                 .on_click(cx.listener(
                                     move |this: &mut Launcher, _event, _window, cx| {
-                                        this.state.download.picked = index;
-                                        this.state.download.refresh_loaders();
+                                        this.state.pages.download.picked = index;
+                                        this.state.pages.download.refresh_loaders();
                                         this.refresh(cx);
                                     },
                                 ))
@@ -273,11 +276,11 @@ impl Launcher {
                         let focused = focus::register_scrolled_row(
                             cx,
                             move |this, cx| {
-                                this.state.download.picked = first;
+                                this.state.pages.download.picked = first;
                                 this.state.toggle_row(drawn);
                                 this.refresh(cx);
                             },
-                            self.download_scroll.clone(),
+                            self.views.download.scroll.clone(),
                             row_index,
                         );
                         versions = versions.child(
@@ -299,7 +302,7 @@ impl Launcher {
                                 .bg(rgb(if focused { colors.hover } else { colors.canvas }))
                                 .on_click(cx.listener(
                                     move |this: &mut Launcher, _event, _window, cx| {
-                                        this.state.download.picked = first;
+                                        this.state.pages.download.picked = first;
                                         this.state.toggle_row(drawn);
                                         this.refresh(cx);
                                     },
@@ -344,7 +347,7 @@ impl Launcher {
             .child(versions)
             .child(
                 div().absolute().inset_0().child(
-                    Scrollbar::vertical(&self.download_scroll)
+                    Scrollbar::vertical(&self.views.download.scroll)
                         .mode(ScrollbarMode::Always)
                         .viewport_from_layout(),
                 ),
@@ -355,7 +358,7 @@ impl Launcher {
             let picked = index == download.loader_pick;
             let label = loader.display_label();
             let focused = focus::register_row(cx, move |this, cx| {
-                this.state.download.loader_pick = index;
+                this.state.pages.download.loader_pick = index;
                 this.refresh(cx);
             });
             loaders = loaders.child(
@@ -384,7 +387,7 @@ impl Launcher {
                     .hover(move |style| style.bg(rgb(colors.hover)))
                     .on_click(
                         cx.listener(move |this: &mut Launcher, _event, _window, cx| {
-                            this.state.download.loader_pick = index;
+                            this.state.pages.download.loader_pick = index;
                             this.refresh(cx);
                         }),
                     )
@@ -422,6 +425,7 @@ impl Launcher {
 
         let picked = self
             .state
+            .pages
             .download
             .picked_version()
             .map(|version| version.id.clone())
@@ -442,7 +446,7 @@ impl Launcher {
                     .gap(px(space::MD))
                     .child(panel(
                         colors,
-                        &format!("版本 ({})", self.state.download.matched()),
+                        &format!("版本 ({})", self.state.pages.download.matched()),
                         div()
                             .v_flex()
                             .size_full()
@@ -487,8 +491,8 @@ impl Launcher {
             LogPane::Install,
             "install-log",
             "活动",
-            &self.state.log,
-            &mut self.install_log,
+            &self.state.feed.log,
+            &mut self.views.download.log,
         )
     }
 
@@ -496,7 +500,7 @@ impl Launcher {
     /// only carries the outcome — elapsed time, total size, average speed.
     fn download_progress(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let download = &self.state.download;
+        let download = &self.state.pages.download;
         let repairing = download.repairing.is_some();
         let mut body = div()
             .id("install-result")
@@ -571,7 +575,7 @@ impl Launcher {
             ))
             .child(self.activity_log(colors, cx))
             .child(panel_fit(colors, "结果", body))
-            .child(footer_bar(colors, &self.state.status).child(button(
+            .child(footer_bar(colors, &self.state.feed.status).child(button(
                 "返回",
                 cx,
                 |this: &mut Launcher, cx| {
@@ -584,13 +588,10 @@ impl Launcher {
 
     /// The download search box, created once.
     fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some(state) = &self.search {
-            return state.clone();
-        }
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder("搜索版本，如 1.21"));
-        self.search_sub = Some(cx.subscribe(
-            &state,
-            |this: &mut Launcher, state, event: &InputEvent, cx| {
+        self.views.download.search.get_or_create(
+            cx,
+            |cx| InputState::new(window, cx).placeholder("搜索版本，如 1.21"),
+            |this: &mut Launcher, state: Entity<InputState>, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {
                         let text = state.read(cx).value().to_string();
@@ -600,8 +601,6 @@ impl Launcher {
                 }
                 this.refresh(cx);
             },
-        ));
-        self.search = Some(state.clone());
-        state
+        )
     }
 }

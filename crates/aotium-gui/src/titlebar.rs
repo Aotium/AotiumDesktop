@@ -243,7 +243,7 @@ pub(super) fn titlebar_menu_popup(
                 colors,
                 cx,
                 |this, cx| {
-                    this.titlebar_menu = None;
+                    this.chrome.titlebar_menu = None;
                     this.state.request_copy_launch_command();
                     this.refresh(cx);
                 },
@@ -254,7 +254,7 @@ pub(super) fn titlebar_menu_popup(
                 colors,
                 cx,
                 |this, cx| {
-                    this.titlebar_menu = None;
+                    this.chrome.titlebar_menu = None;
                     this.export_script(cx);
                 },
             )),

@@ -20,10 +20,14 @@ impl Launcher {
     ) -> impl IntoElement {
         let colors = theme::colors(cx);
         let search = self.ensure_modpacks_search(window, cx);
-        let mods = self.state.mods.clone();
-        let packs = self.state.modpacks.clone();
-        self.ensure_mod_icons(&packs.list.hits, cx);
-        let status = self.state.status.clone();
+        let mods = self.state.pages.mods.clone();
+        let packs = self.state.pages.modpacks.clone();
+        let Launcher { shell, views, .. } = self;
+        views
+            .mods
+            .icons
+            .ensure(&shell.blocking_client, &packs.list.hits, cx);
+        let status = self.state.feed.status.clone();
 
         let toolbar = div()
             .h_flex()
@@ -41,7 +45,7 @@ impl Launcher {
             .size_full()
             .min_h(px(0.0))
             .p(px(space::XS))
-            .track_scroll(&self.modpacks_scroll)
+            .track_scroll(&self.views.modpacks.scroll)
             .overflow_y_scroll();
         if packs.list.searching {
             results = results.child(
@@ -78,15 +82,14 @@ impl Launcher {
             let icon = hit
                 .icon_url
                 .as_ref()
-                .and_then(|url| self.mod_icons.get(url))
-                .and_then(|icon| icon.clone());
+                .and_then(|url| self.views.mods.icons.get(url));
             let focused = focus::register_scrolled_row(
                 cx,
                 move |this, cx| {
                     this.state.select_modpack_hit(index);
                     this.refresh(cx);
                 },
-                self.modpacks_scroll.clone(),
+                self.views.modpacks.scroll.clone(),
                 index,
             );
             results = results.child(hit_row(
@@ -116,7 +119,7 @@ impl Launcher {
                 .min_h(px(0.0))
                 .p(px(space::MD))
                 .child(toolbar)
-                .child(results_shell(&self.modpacks_scroll, results)),
+                .child(results_shell(&self.views.modpacks.scroll, results)),
             true,
         );
 
@@ -183,7 +186,7 @@ impl Launcher {
             .min_h(px(0.0))
             .gap(px(space::XS))
             .px(px(space::XS))
-            .track_scroll(&self.modpacks_detail_scroll)
+            .track_scroll(&self.views.modpacks.detail_scroll)
             .overflow_y_scroll();
 
         body = body.child(detail_header(
@@ -225,7 +228,7 @@ impl Launcher {
                     this.state.select_modpack_version(index);
                     this.refresh(cx);
                 },
-                self.modpacks_detail_scroll.clone(),
+                self.views.modpacks.detail_scroll.clone(),
                 // Title, description and metadata come before the rows.
                 3 + index,
             );
@@ -281,15 +284,12 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        if let Some(state) = &self.modpacks_search {
-            return state.clone();
-        }
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder("搜索整合包"));
-        let initial = self.state.modpacks.list.query.clone();
-        state.update(cx, |state, cx| state.set_value(initial, window, cx));
-        self.modpacks_search_sub = Some(cx.subscribe(
-            &state,
-            |this: &mut Launcher, state, event: &InputEvent, cx| {
+        let initial = self.state.pages.modpacks.list.query.clone();
+        let fresh = self.views.modpacks.search.is_new();
+        let state = self.views.modpacks.search.get_or_create(
+            cx,
+            |cx| InputState::new(window, cx).placeholder("搜索整合包"),
+            |this: &mut Launcher, state: Entity<InputState>, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {
                         let text = state.read(cx).value().to_string();
@@ -299,8 +299,10 @@ impl Launcher {
                 }
                 this.refresh(cx);
             },
-        ));
-        self.modpacks_search = Some(state.clone());
+        );
+        if fresh {
+            state.update(cx, |state, cx| state.set_value(initial, window, cx));
+        }
         state
     }
 }

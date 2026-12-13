@@ -13,10 +13,11 @@ impl Launcher {
     pub(crate) fn blocked_screen(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         let data_root = self
-            .settings_path
+            .settings
+            .path
             .parent()
             .map(|root| root.display().to_string())
-            .unwrap_or_else(|| self.settings_path.display().to_string());
+            .unwrap_or_else(|| self.settings.path.display().to_string());
         div()
             .v_flex()
             .size_full()
@@ -80,24 +81,19 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        if let Some(input) = &self.rename_input {
-            return input.clone();
-        }
-        let input = cx.new(|cx| InputState::new(window, cx));
-        self.rename_sub = Some(cx.subscribe(
-            &input,
-            |this: &mut Launcher, _input, event: &InputEvent, cx| {
+        self.views.rename.input.get_or_create(
+            cx,
+            |cx| InputState::new(window, cx),
+            |this, _input, event: &InputEvent, cx| {
                 // Enter is handled by the root key listener, before the focus
                 // queue can see the same key and launch the highlighted row.
                 // Clicking another row or leaving the window commits, like the
                 // desktop's own inline rename.
-                if matches!(event, InputEvent::Blur) && this.rename_dir.is_some() {
+                if matches!(event, InputEvent::Blur) && this.views.rename.dir.is_some() {
                     this.commit_rename(cx);
                 }
             },
-        ));
-        self.rename_input = Some(input.clone());
-        input
+        )
     }
 
     /// Replace `dir`'s label with a text field holding its current name.
@@ -114,18 +110,20 @@ impl Launcher {
             // string stays one Escape away.
             state.select_all(window, cx);
         });
-        self.rename_dir = Some(dir);
-        self.rename_focus_input = true;
+        self.views.rename.dir = Some(dir);
+        self.views.rename.focus_input = true;
     }
 
     /// Apply the field's text, or keep editing when the name is rejected.
     pub(crate) fn commit_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.rename_dir.clone() else {
+        let Some(dir) = self.views.rename.dir.clone() else {
             return;
         };
         let name = self
-            .rename_input
-            .as_ref()
+            .views
+            .rename
+            .input
+            .get()
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_default();
         if self.state.rename_version(&dir, &name) {
@@ -133,24 +131,24 @@ impl Launcher {
             // the folder, so the running marker has to move too.
             let new_name = name.trim();
             if new_name != dir {
-                for game in &mut self.running_games {
+                for game in &mut self.chrome.running_games {
                     if game.dir == dir {
                         game.dir = new_name.to_string();
                     }
                 }
             }
-            self.rename_dir = None;
-            self.rename_focus_back = true;
+            self.views.rename.dir = None;
+            self.views.rename.focus_back = true;
         } else {
-            self.rename_focus_input = true;
+            self.views.rename.focus_input = true;
         }
         self.refresh(cx);
     }
 
     /// Drop the editor and leave the folder alone.
     pub(crate) fn cancel_rename(&mut self, cx: &mut Context<Self>) {
-        if self.rename_dir.take().is_some() {
-            self.rename_focus_back = true;
+        if self.views.rename.dir.take().is_some() {
+            self.views.rename.focus_back = true;
             self.refresh(cx);
         }
     }
@@ -176,13 +174,13 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_accent))
-                    .child(self.state.account.label()),
+                    .child(self.state.library.account.label()),
             )
     }
 
     fn version_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let title = format!("版本 ({})", self.state.all_versions.len());
+        let title = format!("版本 ({})", self.state.library.all_versions.len());
         let weak = cx.entity().downgrade();
         let mut list = div()
             .id("version-list")
@@ -193,7 +191,7 @@ impl Launcher {
             // hits this list, not the panel behind it.
             .size_full()
             .min_h(px(0.0))
-            .track_scroll(&self.home_scroll)
+            .track_scroll(&self.views.home.scroll)
             .overflow_y_scroll();
         // A backdrop sibling, not a parent, of the rows: right-clicking empty
         // space gets only refresh, while a row's own menu can add uninstall.
@@ -210,41 +208,43 @@ impl Launcher {
                 }),
         );
 
-        if self.state.all_versions.is_empty() {
+        if self.state.library.all_versions.is_empty() {
             // An empty list says it with the glyph, not a sentence: the blank
             // area's own right-click menu already offers download and refresh.
             list = list.child(empty_mark(colors));
         } else {
             // A large `.minecraft` can hold thousands of versions; only render a
             // page around the selection instead of building every row per frame.
-            let total = self.state.all_versions.len();
-            let cursor = self.state.selected.min(total.saturating_sub(1));
+            let total = self.state.library.all_versions.len();
+            let cursor = self.state.library.selected.min(total.saturating_sub(1));
             let start = cursor.saturating_sub(60);
             let end = (start + 120).min(total);
             for (index, version) in self
                 .state
+                .library
                 .all_versions
                 .iter()
                 .enumerate()
                 .skip(start)
                 .take(end - start)
             {
-                let selected = index == self.state.selected;
+                let selected = index == self.state.library.selected;
                 let broken = !version.has_jar && version.inherits.is_none();
                 let running = self
+                    .chrome
                     .running_games
                     .iter()
                     .any(|game| game.dir == version.dir);
                 let dir = version.dir.clone();
-                let editing = self.rename_dir.as_deref() == Some(dir.as_str());
+                let editing = self.views.rename.dir.as_deref() == Some(dir.as_str());
                 let focused = focus::register_scrolled_row(
                     cx,
                     move |this, cx| {
-                        this.state.selected = index;
+                        this.state.library.selected = index;
                         this.state.request_launch();
                         this.refresh(cx);
                     },
-                    self.home_scroll.clone(),
+                    self.views.home.scroll.clone(),
                     // The absolute right-click backdrop is the first child.
                     1 + index - start,
                 );
@@ -285,7 +285,7 @@ impl Launcher {
                     );
 
                 if editing {
-                    if let Some(input) = self.rename_input.clone() {
+                    if let Some(input) = self.views.rename.input.get() {
                         row = row.child(
                             div().flex_1().min_w(px(0.0)).child(
                                 Input::new(&input)
@@ -325,7 +325,7 @@ impl Launcher {
                         .hover(move |style| style.bg(rgb(colors.hover)))
                         .on_click(cx.listener(
                             move |this: &mut Launcher, event: &ClickEvent, _window, cx| {
-                                this.state.selected = index;
+                                this.state.library.selected = index;
                                 // Two clicks on one row launch; one click only selects.
                                 if event.click_count() > 1 {
                                     this.state.request_launch();
@@ -405,8 +405,8 @@ impl Launcher {
             LogPane::Home,
             "log",
             "日志",
-            &self.state.log,
-            &mut self.log,
+            &self.state.feed.log,
+            &mut self.views.home.log,
         )
     }
 
@@ -446,14 +446,14 @@ impl Launcher {
             // paths, which need the room far more than the detail column does.
             .child(
                 // Folded, the strip drops to the height of its own heading.
-                if self.log.collapsed() {
+                if self.views.home.log.collapsed() {
                     div().child(self.log_panel(colors, cx))
                 } else {
                     div().h(px(150.0)).child(self.log_panel(colors, cx))
                 },
             )
             .child({
-                let footer = footer_bar(colors, &self.state.status)
+                let footer = footer_bar(colors, &self.state.feed.status)
                     // Training is voluntary: it costs a game start and a cache
                     // the size of the client, and has to be redone after a Java
                     // upgrade, so it never happens behind the player's back.
@@ -472,7 +472,7 @@ impl Launcher {
                 // Folded, the log heading's rule is the only line above the
                 // footer, and it sits the same 8 px under the text it did before
                 // folding. Drawing the footer's border too would make it two.
-                if self.log.collapsed() {
+                if self.views.home.log.collapsed() {
                     footer.border_t(px(0.0))
                 } else {
                     footer
@@ -486,7 +486,7 @@ impl Launcher {
         let colors = theme::colors(cx);
         // Only over the list the confirmation is about; switching screens drops
         // the question instead of leaving it floating on top of unrelated ones.
-        if self.state.screen != Screen::Main {
+        if self.state.nav.screen != Screen::Main {
             return None;
         }
         let (dir, dependents, size) = self.state.uninstall_plan()?;

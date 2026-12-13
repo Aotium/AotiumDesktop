@@ -53,12 +53,13 @@ fn window_item(
 fn select_row(this: &mut Launcher, dir: &str, action: &str) -> bool {
     match this
         .state
+        .library
         .all_versions
         .iter()
         .position(|version| version.dir == dir)
     {
         Some(index) => {
-            this.state.selected = index;
+            this.state.library.selected = index;
             true
         }
         None => {

@@ -25,7 +25,7 @@ impl Launcher {
         // installed and current → a greyed-out update; installed and behind →
         // an update.
         let java_card = {
-            let java = &self.state.java;
+            let java = &self.state.pages.java;
             let runtime = java.selected_runtime().cloned();
             let installed = java.is_installed(crate::java::FEATURE);
             let update = java.update_count() > 0;
@@ -79,7 +79,7 @@ impl Launcher {
         // aria2c: same shape, but the pinned build is per platform, so the
         // installed version rides in the title row and the build in a caption.
         let aria2_card = {
-            let aria2 = &self.state.aria2;
+            let aria2 = &self.state.pages.aria2;
             let installed = aria2.dep.installed.clone();
             let build = aria2.build;
             let busy = aria2.dep.downloading;
@@ -127,7 +127,7 @@ impl Launcher {
         // The remapping tool: one universal jar from Fabric's Maven, so there is
         // no platform to pick and no build to miss.
         let tiny_remapper_card = {
-            let tr = &self.state.tiny_remapper;
+            let tr = &self.state.pages.tiny_remapper;
             let installed = tr.dep.installed.clone();
             let busy = tr.dep.downloading;
             let update = tr.update_available();
@@ -171,7 +171,7 @@ impl Launcher {
         // manifest has arrived there is nothing to install whose hash could be
         // checked, so the same button asks for it first.
         let arthas_card = {
-            let ar = &self.state.arthas;
+            let ar = &self.state.pages.arthas;
             let installed = ar.dep.installed.clone();
             let busy = ar.dep.downloading;
             let fetching = ar.fetching;
@@ -243,7 +243,7 @@ impl Launcher {
                 })
         };
 
-        let status = self.state.status.clone();
+        let status = self.state.feed.status.clone();
         div()
             .v_flex()
             .flex_1()

@@ -13,9 +13,9 @@ impl Launcher {
         let mut body = div().v_flex().gap(px(space::MD)).p(px(space::LG));
         let hint: String;
 
-        match self.state.login.step.clone() {
+        match self.state.pages.login.step.clone() {
             LoginStep::Choose => {
-                let chosen = self.state.login.choice;
+                let chosen = self.state.pages.login.choice;
                 for (index, title, subtitle) in [
                     (0usize, "官方启动器", "官方启动器身份登录"),
                     (1, "自定义 app id", "手填或选一个 app id"),
@@ -27,7 +27,7 @@ impl Launcher {
                         chosen == index,
                         cx,
                         move |this: &mut Launcher, cx| {
-                            this.state.login.choice = index;
+                            this.state.pages.login.choice = index;
                             this.state.confirm_login_choice();
                             this.refresh(cx);
                         },
@@ -47,9 +47,9 @@ impl Launcher {
                 let input = self.ensure_app_id(window, cx);
                 // The overlay is rebuilt on every open while the entity keeps
                 // its text, so the field is pulled back to the state machine.
-                self.sync_login_input(&input, &self.state.login.app_id.clone(), window, cx);
+                self.sync_login_input(&input, &self.state.pages.login.app_id.clone(), window, cx);
                 let mut list = div().v_flex().gap(px(space::XS));
-                if let Some(error) = &self.state.login.app_ids_error {
+                if let Some(error) = &self.state.pages.login.app_ids_error {
                     list = list.child(
                         div()
                             .p(px(space::MD))
@@ -58,11 +58,19 @@ impl Launcher {
                             .child(error.clone()),
                     );
                 }
-                for (index, entry) in self.state.login.app_ids.clone().into_iter().enumerate() {
+                for (index, entry) in self
+                    .state
+                    .pages
+                    .login
+                    .app_ids
+                    .clone()
+                    .into_iter()
+                    .enumerate()
+                {
                     list = list.child(choice_row(
                         entry.label().to_string(),
                         entry.client_id().to_string(),
-                        index == self.state.login.app_id_choice,
+                        index == self.state.pages.login.app_id_choice,
                         cx,
                         move |this: &mut Launcher, cx| {
                             this.state.start_saved_app_id(index);
@@ -108,8 +116,13 @@ impl Launcher {
             }
             LoginStep::OfflineName => {
                 let input = self.ensure_offline_name(window, cx);
-                self.sync_login_input(&input, &self.state.login.offline_name.clone(), window, cx);
-                let allow_any = self.state.login.offline_any;
+                self.sync_login_input(
+                    &input,
+                    &self.state.pages.login.offline_name.clone(),
+                    window,
+                    cx,
+                );
+                let allow_any = self.state.pages.login.offline_any;
                 body = body
                     .child(
                         div()
@@ -132,7 +145,7 @@ impl Launcher {
                             this.refresh(cx);
                         },
                     ));
-                if let Some(error) = &self.state.login.offline_error {
+                if let Some(error) = &self.state.pages.login.offline_error {
                     body = body.child(
                         div()
                             .text_size(px(font::BODY))
@@ -280,13 +293,10 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        if let Some(state) = &self.offline_input {
-            return state.clone();
-        }
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder("用户名，如 Steve"));
-        self.offline_sub = Some(cx.subscribe(
-            &state,
-            |this: &mut Launcher, state, event: &InputEvent, cx| {
+        self.views.login.offline.get_or_create(
+            cx,
+            |cx| InputState::new(window, cx).placeholder("用户名，如 Steve"),
+            |this: &mut Launcher, state: Entity<InputState>, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {
                         let text = state.read(cx).value().to_string();
@@ -296,20 +306,15 @@ impl Launcher {
                 }
                 this.refresh(cx);
             },
-        ));
-        self.offline_input = Some(state.clone());
-        state
+        )
     }
 
     /// The custom-client-id field on the login screen, created once.
     fn ensure_app_id(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some(state) = &self.app_id_input {
-            return state.clone();
-        }
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder("Azure app id"));
-        self.app_id_sub = Some(cx.subscribe(
-            &state,
-            |this: &mut Launcher, state, event: &InputEvent, cx| {
+        self.views.login.app_id.get_or_create(
+            cx,
+            |cx| InputState::new(window, cx).placeholder("Azure app id"),
+            |this: &mut Launcher, state: Entity<InputState>, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {
                         let text = state.read(cx).value().to_string();
@@ -319,8 +324,6 @@ impl Launcher {
                 }
                 this.refresh(cx);
             },
-        ));
-        self.app_id_input = Some(state.clone());
-        state
+        )
     }
 }

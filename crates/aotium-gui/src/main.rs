@@ -60,6 +60,7 @@ mod sidebar;
 mod skin;
 mod tasks;
 mod titlebar;
+mod views;
 mod widgets;
 
 pub(crate) use gpui_kit::prelude::StatefulInteractiveElement;
@@ -72,14 +73,22 @@ pub(crate) use loading::LoadingKey;
 /// `unknown` when the build found neither a named commit nor a `git` checkout.
 const COMMIT: &str = env!("AOTIUM_BUILD_COMMIT");
 
-struct Launcher {
-    state: State,
+/// The parts of the launcher that live as long as the process, not the screen.
+///
+/// Workers, the instance lock and the log file are set up once and then only
+/// read; keeping them together means a screen handler never has to know how a
+/// worker is started.
+struct Shell {
+    /// The async client every request goes through, with the project user agent.
     client: reqwest::Client,
+    /// The blocking client for work that runs on a plain thread (Modrinth icons,
+    /// the skin texture): GPUI's executor is not a Tokio runtime.
+    blocking_client: reqwest::blocking::Client,
     /// Held for the life of the window: two instances sharing `data/` would race
     /// on the log, the cache and the version tree. Never read — the lock lives on
     /// the open handle, and dropping the field would release it.
     _instance: Option<instance::InstanceLock>,
-    /// True when another launcher owns the data directory: nothing here may
+    /// True when another launcher owns the data directory: nothing else may
     /// write to it, so only quitting works.
     blocked: bool,
     /// Every background worker's channel, drained in one place.
@@ -88,130 +97,56 @@ struct Launcher {
     loading: loading::LoadingGates,
     /// One pending presentation wakeup, so timers do not pile up.
     loading_wake: Option<Instant>,
-    /// The home screen's log pane (scroll handle, follow state).
-    log: LogView,
-    /// The home and account lists' scroll handles, owned here so keyboard focus
-    /// can scroll the highlighted row into view.
-    home_scroll: ScrollHandle,
-    accounts_scroll: ScrollHandle,
-    music_versions_scroll: ScrollHandle,
-    music_tracks_scroll: ScrollHandle,
-    /// The download screen's scrollbar.
-    download_scroll: ScrollHandle,
-    /// Modrinth's results, detail and installed lists.
-    mods_scroll: ScrollHandle,
-    mods_detail_scroll: ScrollHandle,
-    mods_installed_scroll: ScrollHandle,
-    mods_log: LogView,
-    /// Modrinth modpacks: search results and version picker.
-    modpacks_scroll: ScrollHandle,
-    modpacks_detail_scroll: ScrollHandle,
-    /// Whether the mod page's install-destination dropdown is open.
-    mods_instance_menu: bool,
-    /// Decoded Modrinth icons, keyed by CDN URL. `None` means the fetch failed;
-    /// the row then keeps its letter tile instead of retrying every frame.
-    mod_icons: HashMap<String, Option<Arc<Image>>>,
-    /// URLs whose icon is currently being fetched.
-    mod_icons_loading: std::collections::HashSet<String>,
-    /// Blocking client for icon fetches: GPUI's executor is not a Tokio
-    /// runtime, so reqwest's async client cannot be awaited there.
-    icon_client: reqwest::blocking::Client,
-    /// The install screen's activity pane.
-    install_log: LogView,
-    /// The player's skin in the sidebar; empty for an offline account.
-    skin_preview: skin::SkinPreview,
-    /// Whether the pointer is over the sidebar, for the hover-expanded mode.
-    sidebar_hovered: bool,
-    /// Last frame's [`Launcher::modal_open`], so the hover state can be reset
-    /// once a dialog closes.
-    modal_was_open: bool,
-    /// The download cursor last seen, so keyboard movement can scroll it into
-    /// view without fighting the user's own wheel/drag scrolling.
-    download_cursor_seen: usize,
     /// `data/日志/aotium.log`; `None` once a write failed, so a full disk does
     /// not fail again on every frame.
     log_file: Option<logfile::LogFile>,
-    /// Who receives navigation keys. Tab returns focus here so text fields
-    /// cannot swallow the next key; typing still goes to a clicked field.
-    focus_handle: FocusHandle,
-    /// Focusing in `open_window`'s callback is too early: the div does not exist
-    /// yet and the first draw drops the focus again, so it is retried once the
-    /// view has rendered.
-    focus_scheduled: bool,
-    /// Text fields, created on first use because `InputState::new` needs a window.
-    search: Option<Entity<InputState>>,
-    search_sub: Option<Subscription>,
-    /// The Modrinth search box, created on first use like the download one.
-    mods_search: Option<Entity<InputState>>,
-    mods_search_sub: Option<Subscription>,
-    /// The modpack search box.
-    modpacks_search: Option<Entity<InputState>>,
-    modpacks_search_sub: Option<Subscription>,
-    app_id_input: Option<Entity<InputState>>,
-    app_id_sub: Option<Subscription>,
-    offline_input: Option<Entity<InputState>>,
-    offline_sub: Option<Subscription>,
-    /// The inline instance-name editor. Created on first rename, like the other
-    /// fields, and reused for every row; `rename_dir` says which row owns it.
-    rename_input: Option<Entity<InputState>>,
-    rename_sub: Option<Subscription>,
-    /// The version directory being renamed in place, if any.
-    rename_dir: Option<String>,
-    /// Focus requests for the rename editor: while it opens, the field takes
-    /// the keyboard; after it closes, the window root gets it back so Tab and
-    /// Enter navigation keep working.
-    rename_focus_input: bool,
-    rename_focus_back: bool,
-    /// The GitHub proxy field on the settings page. Kept separate from
-    /// `state.settings` so typing only reaches 配置.toml after "保存".
-    github_proxy_input: Option<Entity<InputState>>,
-    /// The accent hex field on the settings page; presets and Apply write the
-    /// canonical value back into it.
-    accent_input: Option<Entity<InputState>>,
-    /// A rejected accent input, shown under the swatches until the next apply.
-    accent_note: Option<String>,
-    /// The audio worker's command side. Its reports live in [`Tasks`], and the
-    /// worker is started on the first sound: a launcher that never plays
-    /// anything must not open an audio device.
-    music_audio: Option<Sender<audio::Command>>,
-    /// The music transport's two sliders. Both are created on first use, like the
-    /// text fields, because a slider needs a window.
-    music_progress: Option<Entity<SliderState>>,
-    music_progress_sub: Option<Subscription>,
-    music_volume: Option<Entity<SliderState>>,
-    music_volume_sub: Option<Subscription>,
-    /// The settings page's heap slider, created on first use for the same reason.
-    memory_slider: Option<Entity<SliderState>>,
-    memory_slider_sub: Option<Subscription>,
-    /// True while the pointer drags the progress bar, so the clock does not fight
-    /// the drag by writing the position back into the slider.
-    music_seeking: bool,
-    /// The last value written into the progress slider, to skip redundant writes
-    /// (each one asks for another frame).
-    music_progress_seen: f32,
-    /// `data/配置.toml`; edits to the persisted fields are written back here.
-    settings_path: std::path::PathBuf,
-    /// `data/缓存`, the directory the settings page's cache button clears.
-    cache_dir: std::path::PathBuf,
-    /// `data/`, the folder 文件 → 打开数据目录 shows.
-    data_root: std::path::PathBuf,
-    /// `data/依赖/java`, the managed JDK used to attach Arthas.
+}
+
+/// The directories this window uses, read straight from [`Paths`].
+///
+/// The state machine keeps its own copy in `state.env`; both come from the same
+/// [`Paths`], so they cannot drift the way hand-passed arguments did.
+struct GuiPaths {
+    /// `data/`.
+    root: std::path::PathBuf,
+    /// `data/缓存`.
+    cache: std::path::PathBuf,
+    /// `data/依赖/java`.
     runtimes: std::path::PathBuf,
-    /// `data/依赖`, where the Arthas release is installed.
+    /// `data/依赖`.
     dependencies: std::path::PathBuf,
-    /// Games this window started, in start order; the debug menu attaches
-    /// to the newest one that is still running.
-    running_games: Vec<debug::GameRun>,
-    /// The open title bar menu, if one is down.
-    titlebar_menu: Option<TitlebarMenu>,
-    /// The Help → About dialog is on screen.
-    about_open: bool,
-    /// The settings last written to disk, so a repaint that changes nothing does
-    /// not rewrite the file.
-    settings_saved: aotium_core::settings::Settings,
-    /// The screen the keyboard focus queue was last built for. A change clears
-    /// the highlighted element instead of carrying an index into a new screen.
-    focus_screen: Screen,
+}
+
+/// `data/配置.toml` and the value last written to it.
+///
+/// Keeping the last written value next to the path it was written to is what
+/// lets a repaint that changes nothing skip the write.
+struct SettingsFile {
+    path: std::path::PathBuf,
+    saved: aotium_core::settings::Settings,
+}
+
+/// The whole window: state machine, environment, and the handles that draw it.
+///
+/// Seven fields, one per reason the launcher changes. Per-screen handles live in
+/// [`views::Views`]; anything that only exists while a window does belongs
+/// there, not here.
+struct Launcher {
+    /// The state machine. Everything a user can do, and everything a worker
+    /// reports, goes through this; this crate only draws it.
+    state: State,
+    /// Process-lifetime infrastructure.
+    shell: Shell,
+    /// Where files live. Read from the same [`Paths`] the state machine used.
+    paths: GuiPaths,
+    /// The settings file and its last written value.
+    settings: SettingsFile,
+    /// Scroll handles, text fields, sliders and caches, grouped per screen.
+    views: views::Views,
+    /// Window chrome: sidebar, title bar, dialogs, running games.
+    chrome: views::Chrome,
+    /// Keyboard focus.
+    focus: views::FocusState,
 }
 
 impl Launcher {
@@ -246,31 +181,34 @@ impl Launcher {
                 None
             }
         };
-        let root = data.game();
-        let mut state = State::new(
-            root.clone(),
-            data.accounts(),
-            discover::scan(&root),
+        // One `Paths`, one `Env`: the state machine and this window read their
+        // directories from the same place instead of being handed copies.
+        let mut env = aotium_core::app::Env::from_paths(&data);
+        // Only a cache inside our own tree is ours to prune: an `MDT_HOME`
+        // pointing elsewhere may be shared with another launcher.
+        env.cache = cache.filter(|cache| cache.starts_with(data.root()));
+        let mut state = State::with_env(
+            env,
+            discover::scan(data.game().as_path()),
             accounts::list(&data.accounts()),
         );
-        state.set_runtimes(data.runtimes());
         state.set_dependencies(data.dependencies());
-        state.launch_options.fastmenu_agent =
+        state.config.launch_options.fastmenu_agent =
             Some(data.root().join("缓存").join("fastmenu-agent.jar"));
         let settings_path = aotium_core::settings::Settings::path(data.root());
         let cache_dir = data.cache();
         let (settings, error) = aotium_core::settings::load(&settings_path);
         // The state machine starts from the built-in launch defaults; the file
         // is what the user keeps their heap and window size in, so apply it here.
-        state.launch_options.memory_mb = settings.memory_mb;
-        state.launch_options.width = settings.window_width;
-        state.launch_options.height = settings.window_height;
+        state.config.launch_options.memory_mb = settings.memory_mb;
+        state.config.launch_options.width = settings.window_width;
+        state.config.launch_options.height = settings.window_height;
         let theme = settings.theme;
         let accent = settings.accent.clone();
         // The picker opens on the kind filter last used; the list itself is
         // fetched later, and `apply_filter` honours this value when it arrives.
-        state.download.filter = settings.download_filter;
-        state.settings = settings;
+        state.pages.download.filter = settings.download_filter;
+        state.config.settings = settings;
         // Apply the persisted scheme before the first frame, then bring back the
         // account the user last switched to.
         theme::set(theme, &accent, cx);
@@ -280,13 +218,6 @@ impl Launcher {
         }
         if let Some(error) = error {
             state.log(format!("配置失败：{error}"));
-        }
-        if let Some(cache) = cache {
-            // Only a cache inside our own tree is ours to prune: an `MDT_HOME`
-            // pointing elsewhere may be shared with another launcher.
-            if cache.starts_with(data.root()) {
-                state.cache = Some(cache);
-            }
         }
         let log_file = match logfile::LogFile::open(&data.log_file()) {
             Ok(file) => Some(file),
@@ -311,82 +242,35 @@ impl Launcher {
             }
         };
         if blocked {
-            state.status = "这个数据目录已被占用".to_string();
+            state.feed.status = "这个数据目录已被占用".to_string();
         }
-        let settings_saved = state.settings.clone();
-        let focus_screen = state.screen;
-        let data_root = data.root().to_path_buf();
-        let runtimes = data.runtimes();
-        let dependencies = data.dependencies();
+        let settings_saved = state.config.settings.clone();
+        let focus_screen = state.nav.screen;
         Self {
             state,
-            client,
-            _instance: instance,
-            blocked,
-            tasks: tasks::Tasks::new(),
-            loading: loading::LoadingGates::new(),
-            loading_wake: None,
-            log: LogView::default(),
-            home_scroll: ScrollHandle::default(),
-            accounts_scroll: ScrollHandle::default(),
-            music_versions_scroll: ScrollHandle::default(),
-            music_tracks_scroll: ScrollHandle::default(),
-            download_scroll: ScrollHandle::default(),
-            mods_scroll: ScrollHandle::default(),
-            mods_detail_scroll: ScrollHandle::default(),
-            mods_installed_scroll: ScrollHandle::default(),
-            mods_log: LogView::default(),
-            modpacks_scroll: ScrollHandle::default(),
-            modpacks_detail_scroll: ScrollHandle::default(),
-            mods_instance_menu: false,
-            mod_icons: HashMap::new(),
-            mod_icons_loading: std::collections::HashSet::new(),
-            icon_client,
-            install_log: LogView::default(),
-            skin_preview: skin::SkinPreview::default(),
-            sidebar_hovered: false,
-            modal_was_open: false,
-            download_cursor_seen: 0,
-            log_file,
-            focus_handle,
-            focus_scheduled: false,
-            search: None,
-            search_sub: None,
-            mods_search: None,
-            mods_search_sub: None,
-            modpacks_search: None,
-            modpacks_search_sub: None,
-            app_id_input: None,
-            app_id_sub: None,
-            offline_input: None,
-            offline_sub: None,
-            rename_input: None,
-            rename_sub: None,
-            rename_dir: None,
-            rename_focus_input: false,
-            rename_focus_back: false,
-            github_proxy_input: None,
-            accent_input: None,
-            accent_note: None,
-            music_audio: None,
-            music_progress: None,
-            music_progress_sub: None,
-            music_volume: None,
-            music_volume_sub: None,
-            music_seeking: false,
-            music_progress_seen: 0.0,
-            memory_slider: None,
-            memory_slider_sub: None,
-            settings_path,
-            cache_dir,
-            data_root,
-            runtimes,
-            dependencies,
-            running_games: Vec::new(),
-            titlebar_menu: None,
-            about_open: false,
-            settings_saved,
-            focus_screen,
+            shell: Shell {
+                client,
+                blocking_client: icon_client,
+                _instance: instance,
+                blocked,
+                tasks: tasks::Tasks::new(),
+                loading: loading::LoadingGates::new(),
+                loading_wake: None,
+                log_file,
+            },
+            paths: GuiPaths {
+                root: data.root().to_path_buf(),
+                cache: cache_dir,
+                runtimes: data.runtimes(),
+                dependencies: data.dependencies(),
+            },
+            settings: SettingsFile {
+                path: settings_path,
+                saved: settings_saved,
+            },
+            views: views::Views::default(),
+            chrome: views::Chrome::default(),
+            focus: views::FocusState::new(focus_handle, focus_screen),
         }
     }
 }
@@ -401,7 +285,7 @@ impl Launcher {
         colors: &'static color::Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let open = self.titlebar_menu == Some(menu);
+        let open = self.chrome.titlebar_menu == Some(menu);
         let mut entry = div().relative().h_full().child(
             titlebar_menu(id, label, colors, open, cx, move |this, cx| {
                 this.toggle_titlebar_menu(menu, cx)
@@ -410,8 +294,10 @@ impl Launcher {
             // neighbouring menu button switches to that menu without a click.
             .on_mouse_move(cx.listener(
                 move |this: &mut Launcher, _event, _window, cx| {
-                    if this.titlebar_menu.is_some() && this.titlebar_menu != Some(menu) {
-                        this.titlebar_menu = Some(menu);
+                    if this.chrome.titlebar_menu.is_some()
+                        && this.chrome.titlebar_menu != Some(menu)
+                    {
+                        this.chrome.titlebar_menu = Some(menu);
                         cx.notify();
                     }
                 },
@@ -427,7 +313,7 @@ impl Launcher {
 
     /// Toggle a title bar menu.
     fn toggle_titlebar_menu(&mut self, menu: TitlebarMenu, cx: &mut Context<Self>) {
-        self.titlebar_menu = (self.titlebar_menu != Some(menu)).then_some(menu);
+        self.chrome.titlebar_menu = (self.chrome.titlebar_menu != Some(menu)).then_some(menu);
         cx.notify();
     }
 
@@ -437,7 +323,7 @@ impl Launcher {
     /// sees a mnemonic it would otherwise ignore.
     fn on_mnemonic(&mut self, letter: char, cx: &mut Context<Self>) -> bool {
         // An open menu picks its own letters first: 文件 → 打开数据目录(O)…
-        match (self.titlebar_menu, letter) {
+        match (self.chrome.titlebar_menu, letter) {
             (Some(TitlebarMenu::File), 'I') => {
                 self.import_modpack(cx);
                 return true;
@@ -451,13 +337,13 @@ impl Launcher {
                 return true;
             }
             (Some(TitlebarMenu::Run), 'C') => {
-                self.titlebar_menu = None;
+                self.chrome.titlebar_menu = None;
                 self.state.request_copy_launch_command();
                 self.refresh(cx);
                 return true;
             }
             (Some(TitlebarMenu::Run), 'E') => {
-                self.titlebar_menu = None;
+                self.chrome.titlebar_menu = None;
                 self.export_script(cx);
                 return true;
             }
@@ -484,8 +370,8 @@ impl Launcher {
 
     /// Help → About, also reachable with F1.
     fn open_about(&mut self, cx: &mut Context<Self>) {
-        self.titlebar_menu = None;
-        self.about_open = true;
+        self.chrome.titlebar_menu = None;
+        self.chrome.about_open = true;
         // The dialog owns the keyboard while it is open.
         focus::reset(cx);
         self.refresh(cx);
@@ -497,11 +383,11 @@ impl Launcher {
     /// hover and stops taking clicks, and its floating layer is drawn under the
     /// scrim.
     fn modal_open(&self) -> bool {
-        self.about_open || self.state.uninstall_pending()
+        self.chrome.about_open || self.state.uninstall_pending()
     }
 
     fn close_about(&mut self, cx: &mut Context<Self>) {
-        self.about_open = false;
+        self.chrome.about_open = false;
         self.refresh(cx);
     }
 
@@ -516,7 +402,7 @@ impl Launcher {
             cx.notify();
             return;
         };
-        let directory = self.state.root.join("versions").join(&version.dir);
+        let directory = self.state.env.root.join("versions").join(&version.dir);
         let prompt = cx.prompt_for_new_path(&directory, Some(launch::SCRIPT_NAME));
         cx.spawn(async move |this, cx| {
             let answer = match prompt.await {
@@ -553,7 +439,7 @@ impl Launcher {
     /// have downloaded the pack in a browser, and the file already contains
     /// everything the installer needs.
     fn import_modpack(&mut self, cx: &mut Context<Self>) {
-        self.titlebar_menu = None;
+        self.chrome.titlebar_menu = None;
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -597,13 +483,13 @@ impl Launcher {
     /// The selected instance becomes a self-contained `.mrpack`: its mods,
     /// configs and resource packs go into `overrides/`.
     fn export_modpack(&mut self, cx: &mut Context<Self>) {
-        self.titlebar_menu = None;
+        self.chrome.titlebar_menu = None;
         let Some(version) = self.state.selected_version() else {
             self.state.log("没有选中的版本");
             cx.notify();
             return;
         };
-        let directory = self.state.root.join("versions").join(&version.dir);
+        let directory = self.state.env.root.join("versions").join(&version.dir);
         let suggested = format!("{}.mrpack", version.dir);
         let prompt = cx.prompt_for_new_path(&directory, Some(&suggested));
         cx.spawn(async move |this, cx| {
@@ -649,9 +535,9 @@ impl Launcher {
     /// The folder is the one holding 游戏/依赖/凭据, i.e. exactly what a user is
     /// looking for when they want to inspect or move the launcher's data.
     fn open_data_folder(&mut self, cx: &mut Context<Self>) {
-        self.titlebar_menu = None;
+        self.chrome.titlebar_menu = None;
         self.state
-            .request_ui(UiRequest::OpenFolder(self.data_root.clone()));
+            .request_ui(UiRequest::OpenFolder(self.paths.root.clone()));
         self.refresh(cx);
     }
 
@@ -663,7 +549,7 @@ impl Launcher {
     /// version and commit, the licence and the project link; nothing else
     /// belongs in it.
     pub(crate) fn about_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.about_open {
+        if !self.chrome.about_open {
             return None;
         }
         let colors = theme::colors(cx);
@@ -921,7 +807,7 @@ fn main() {
             move |window, cx| {
                 window.set_window_title("Aotium");
                 // Without this, keys go nowhere until something is clicked.
-                let focus = view.read(cx).focus_handle.clone();
+                let focus = view.read(cx).focus.handle.clone();
                 window.focus(&focus, cx);
                 view.clone()
             },

@@ -162,7 +162,7 @@ impl Launcher {
     pub(crate) fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         // Leaving the login overlay by switching pages cancels that flow; every
         // other page keeps its state, which is the point of a sidebar.
-        if self.state.screen == Screen::Login {
+        if self.state.nav.screen == Screen::Login {
             self.state.close_login();
         }
         match page {
@@ -179,7 +179,7 @@ impl Launcher {
 
     pub(crate) fn sidebar(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = theme::colors(cx);
-        let active = Page::of(self.state.screen);
+        let active = Page::of(self.state.nav.screen);
         // Full is icons plus names; compact is the icon-only strip; hover and
         // overlay start as the strip and grow while the pointer is over the
         // sidebar (overlay just paints on top instead of pushing the page). The
@@ -189,17 +189,17 @@ impl Launcher {
         // opening a dialog never shifts the page under it) but stops reacting,
         // and its floating layer is drawn under the scrim.
         let modal = self.modal_open();
-        if self.modal_was_open && !modal {
+        if self.chrome.modal_was_open && !modal {
             // The dialog is gone. The pointer may have left the sidebar while it
             // was open, which no hover event reported; the next move fixes this
             // if it is still there.
-            self.sidebar_hovered = false;
+            self.chrome.sidebar_hovered = false;
         }
-        self.modal_was_open = modal;
-        let expanded = match self.state.settings.sidebar_mode {
+        self.chrome.modal_was_open = modal;
+        let expanded = match self.state.config.settings.sidebar_mode {
             SidebarMode::Full => true,
             SidebarMode::Compact => false,
-            SidebarMode::Hover | SidebarMode::Overlay => self.sidebar_hovered,
+            SidebarMode::Hover | SidebarMode::Overlay => self.chrome.sidebar_hovered,
         };
         let compact = !expanded;
         let mut nav = div().v_flex();
@@ -229,8 +229,8 @@ impl Launcher {
                     if this.modal_open() {
                         return;
                     }
-                    if this.sidebar_hovered != *hovered {
-                        this.sidebar_hovered = *hovered;
+                    if this.chrome.sidebar_hovered != *hovered {
+                        this.chrome.sidebar_hovered = *hovered;
                         cx.notify();
                     }
                 }),
@@ -254,7 +254,7 @@ impl Launcher {
                 // The preview never exists in the compact strip: the renderer
                 // is stopped for it as well, so there is nothing to draw here.
                 if !compact {
-                    if let Some(texture) = self.skin_preview.texture() {
+                    if let Some(texture) = self.chrome.skin.texture() {
                         // The gap's height depends on the window, so the picture
                         // fills it and keeps its aspect instead of forcing a
                         // size that would push the Settings row down.

@@ -29,34 +29,34 @@ pub(super) fn about_link(
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        focus::begin(cx, self.state.screen != self.focus_screen);
-        self.focus_screen = self.state.screen;
-        if !self.focus_scheduled {
-            self.focus_scheduled = true;
+        focus::begin(cx, self.state.nav.screen != self.focus.screen);
+        self.focus.screen = self.state.nav.screen;
+        if !self.focus.scheduled {
+            self.focus.scheduled = true;
             cx.on_next_frame(window, |this, window, cx| {
-                window.focus(&this.focus_handle, cx);
+                window.focus(&this.focus.handle, cx);
             });
         }
         // The editor lives on the main page; navigating away while it is open
         // drops it instead of leaving Enter wired to a hidden row.
-        if self.state.screen != Screen::Main && self.rename_dir.take().is_some() {
-            self.rename_focus_back = true;
+        if self.state.nav.screen != Screen::Main && self.views.rename.dir.take().is_some() {
+            self.views.rename.focus_back = true;
         }
         // The inline rename editor gets the keyboard once it has been rendered,
         // and hands it back to the root when it closes.
-        if std::mem::take(&mut self.rename_focus_input) {
-            if let Some(input) = self.rename_input.clone() {
+        if std::mem::take(&mut self.views.rename.focus_input) {
+            if let Some(input) = self.views.rename.input.get() {
                 cx.on_next_frame(window, move |this, window, cx| {
-                    if this.rename_dir.is_some() {
+                    if this.views.rename.dir.is_some() {
                         let focus = input.read(cx).focus_handle(cx);
                         window.focus(&focus, cx);
                     }
                 });
             }
         }
-        if std::mem::take(&mut self.rename_focus_back) {
+        if std::mem::take(&mut self.views.rename.focus_back) {
             cx.on_next_frame(window, |this, window, cx| {
-                window.focus(&this.focus_handle, cx);
+                window.focus(&this.focus.handle, cx);
             });
         }
         // The player's skin belongs to the account, so it is refreshed here
@@ -68,13 +68,13 @@ impl Render for Launcher {
         // so its rows come first in the Tab order.
         // Read before `sidebar()` borrows the launcher mutably.
         let overlay_sidebar =
-            self.state.settings.sidebar_mode == aotium_core::settings::SidebarMode::Overlay;
-        let sidebar =
-            (!self.blocked && self.state.screen != Screen::Login).then(|| self.sidebar(cx));
-        let body = if self.blocked {
+            self.state.config.settings.sidebar_mode == aotium_core::settings::SidebarMode::Overlay;
+        let sidebar = (!self.shell.blocked && self.state.nav.screen != Screen::Login)
+            .then(|| self.sidebar(cx));
+        let body = if self.shell.blocked {
             self.blocked_screen(cx).into_any_element()
         } else {
-            match self.state.screen {
+            match self.state.nav.screen {
                 Screen::Main => self.main_screen(cx).into_any_element(),
                 Screen::Accounts => self.accounts_screen(cx).into_any_element(),
                 Screen::Login => self.login_screen(window, cx).into_any_element(),
@@ -124,7 +124,7 @@ impl Render for Launcher {
             .text_size(px(font::BODY))
             .line_height(relative(font::LINE_HEIGHT))
             .text_color(rgb(colors.text_primary))
-            .track_focus(&self.focus_handle)
+            .track_focus(&self.focus.handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.on_key(event, window, cx);
             }))
@@ -133,8 +133,8 @@ impl Render for Launcher {
                 cx.listener(|this, _, _, cx| {
                     // A click anywhere closes an open title bar menu. Rows act on
                     // the mouse-down themselves, so they run before this does.
-                    let _ = this.titlebar_menu.take();
-                    this.mods_instance_menu = false;
+                    let _ = this.chrome.titlebar_menu.take();
+                    this.views.mods.instance_menu = false;
                     // A mouse click leaves keyboard mode; the pointer stays visible.
                     focus::clear(cx);
                 }),
@@ -150,8 +150,8 @@ impl Render for Launcher {
             // would otherwise stay expanded over the page while the pointer is
             // somewhere else entirely.
             .on_mouse_exit(cx.listener(|this, _event: &MouseExitEvent, _window, cx| {
-                if this.sidebar_hovered {
-                    this.sidebar_hovered = false;
+                if this.chrome.sidebar_hovered {
+                    this.chrome.sidebar_hovered = false;
                     cx.notify();
                 }
             }));

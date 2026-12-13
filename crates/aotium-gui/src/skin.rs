@@ -149,25 +149,26 @@ impl Launcher {
         // on starts from the cache again, so nothing is refetched. The hover
         // mode keeps the renderer, because expanding the sidebar shows the
         // model and it should be there instantly.
-        if !self.state.settings.show_player_model
-            || self.state.settings.sidebar_mode == aotium_core::settings::SidebarMode::Compact
+        if !self.state.config.settings.show_player_model
+            || self.state.config.settings.sidebar_mode
+                == aotium_core::settings::SidebarMode::Compact
         {
-            if self.skin_preview.jobs.is_some() || self.skin_preview.texture.is_some() {
-                self.skin_preview = SkinPreview::default();
+            if self.chrome.skin.jobs.is_some() || self.chrome.skin.texture.is_some() {
+                self.chrome.skin = SkinPreview::default();
             }
             return;
         }
-        let Some(file) = signed_in_file(&self.state.account) else {
-            self.skin_preview = SkinPreview::default();
+        let Some(file) = signed_in_file(&self.state.library.account) else {
+            self.chrome.skin = SkinPreview::default();
             return;
         };
 
-        if self.skin_preview.account.as_ref() != Some(&file) {
+        if self.chrome.skin.account.as_ref() != Some(&file) {
             let Ok(Some(uuid)) = accounts::player_uuid(&file) else {
-                self.skin_preview = SkinPreview::default();
+                self.chrome.skin = SkinPreview::default();
                 return;
             };
-            let dir = self.cache_dir.join("皮肤");
+            let dir = self.paths.cache.join("皮肤");
             let cache = dir.join(format!("{uuid}.png"));
             let cape_cache = dir.join(format!("{uuid}-披风.png"));
 
@@ -181,7 +182,7 @@ impl Launcher {
                 .spawn(move || render_worker(job_rx, events))
                 .ok();
 
-            self.skin_preview = SkinPreview {
+            self.chrome.skin = SkinPreview {
                 account: Some(file.clone()),
                 uuid: Some(uuid),
                 cache: Some(cache),
@@ -200,10 +201,10 @@ impl Launcher {
 
         // A finished token refresh re-checks the textures, in case the player
         // changed their skin or cape since the cache was written.
-        if self.skin_preview.refresh.as_ref() == Some(&file) {
-            self.skin_preview.refresh = None;
-            if !self.skin_preview.fetching {
-                self.skin_preview.fetching = true;
+        if self.chrome.skin.refresh.as_ref() == Some(&file) {
+            self.chrome.skin.refresh = None;
+            if !self.chrome.skin.fetching {
+                self.chrome.skin.fetching = true;
                 self.spawn_fetch(false);
             }
         }
@@ -219,20 +220,20 @@ impl Launcher {
         cx.spawn(async move |this, cx| {
             while let Some(event) = events.next().await {
                 let _ = this.update(cx, |this, cx| {
-                    if this.skin_preview.account.as_ref() != Some(&file) {
+                    if this.chrome.skin.account.as_ref() != Some(&file) {
                         return;
                     }
                     match event {
                         SkinEvent::Rendered { image, yaw } => {
-                            this.skin_preview.awaiting_frame = false;
-                            this.skin_preview.rendered_yaw = Some(yaw);
-                            this.skin_preview.texture = Some(image);
+                            this.chrome.skin.awaiting_frame = false;
+                            this.chrome.skin.rendered_yaw = Some(yaw);
+                            this.chrome.skin.texture = Some(image);
                             // The pointer may have moved on while this frame was
                             // being drawn; follow it now.
                             this.request_skin_frame();
                             cx.notify();
                         }
-                        SkinEvent::FetchDone => this.skin_preview.fetching = false,
+                        SkinEvent::FetchDone => this.chrome.skin.fetching = false,
                         SkinEvent::Failed(error) => {
                             this.state.log(format!("皮肤预览：{error}"));
                             cx.notify();
@@ -246,19 +247,19 @@ impl Launcher {
 
     /// Read the caches (when asked) and refresh them from Mojang.
     fn spawn_fetch(&mut self, use_cache: bool) {
-        let Some(jobs) = self.skin_preview.jobs.clone() else {
-            self.skin_preview.fetching = false;
+        let Some(jobs) = self.chrome.skin.jobs.clone() else {
+            self.chrome.skin.fetching = false;
             return;
         };
         let (Some(uuid), Some(cache), Some(cape_cache)) = (
-            self.skin_preview.uuid.clone(),
-            self.skin_preview.cache.clone(),
-            self.skin_preview.cape_cache.clone(),
+            self.chrome.skin.uuid.clone(),
+            self.chrome.skin.cache.clone(),
+            self.chrome.skin.cape_cache.clone(),
         ) else {
-            self.skin_preview.fetching = false;
+            self.chrome.skin.fetching = false;
             return;
         };
-        let client = self.icon_client.clone();
+        let client = self.shell.blocking_client.clone();
         std::thread::spawn(move || {
             fetch_worker(jobs, client, uuid, cache, cape_cache, use_cache);
         });
@@ -266,8 +267,8 @@ impl Launcher {
 
     /// Arm a rotation: the press happened on the preview itself.
     pub(crate) fn begin_skin_drag(&mut self, x: f32) {
-        if self.skin_preview.texture.is_some() {
-            self.skin_preview.dragging = Some(x);
+        if self.chrome.skin.texture.is_some() {
+            self.chrome.skin.dragging = Some(x);
         }
     }
 
@@ -279,19 +280,19 @@ impl Launcher {
     /// matching mouse-up.
     pub(crate) fn drag_skin(&mut self, x: f32, pressed: Option<MouseButton>) {
         if pressed != Some(MouseButton::Left) {
-            self.skin_preview.dragging = None;
+            self.chrome.skin.dragging = None;
             return;
         }
-        let Some(last) = self.skin_preview.dragging else {
+        let Some(last) = self.chrome.skin.dragging else {
             // Not a drag that started on the preview: leave the model alone.
             return;
         };
-        self.skin_preview.dragging = Some(x);
+        self.chrome.skin.dragging = Some(x);
         let dx = x - last;
         if dx.abs() < 0.5 {
             return;
         }
-        self.skin_preview.yaw = turned(self.skin_preview.yaw, dx);
+        self.chrome.skin.yaw = turned(self.chrome.skin.yaw, dx);
         self.request_skin_frame();
     }
 
@@ -299,7 +300,7 @@ impl Launcher {
     /// is already on its way. One frame in flight keeps a fast drag from queuing
     /// work the user never sees.
     fn request_skin_frame(&mut self) {
-        let preview = &mut self.skin_preview;
+        let preview = &mut self.chrome.skin;
         if preview.awaiting_frame || preview.rendered_yaw == Some(preview.yaw) {
             return;
         }

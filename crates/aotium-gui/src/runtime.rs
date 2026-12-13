@@ -39,7 +39,7 @@ impl Launcher {
         // The inline rename field owns Enter and Escape while it is open. Done
         // before focus navigation so Enter confirms the name instead of
         // activating the highlighted row behind the editor.
-        if self.rename_dir.is_some() {
+        if self.views.rename.dir.is_some() {
             match code {
                 Key::Enter => {
                     self.commit_rename(cx);
@@ -54,7 +54,7 @@ impl Launcher {
         }
         match code {
             Key::Tab | Key::BackTab => {
-                window.focus(&self.focus_handle, cx);
+                window.focus(&self.focus.handle, cx);
                 if focus::move_next(cx, code == Key::BackTab) {
                     cx.notify();
                 }
@@ -66,10 +66,10 @@ impl Launcher {
             }
             Key::Escape => {
                 // A dialog takes precedence over the title bar menu.
-                if self.about_open {
+                if self.chrome.about_open {
                     self.close_about(cx);
                     cx.notify();
-                } else if self.titlebar_menu.take().is_some() {
+                } else if self.chrome.titlebar_menu.take().is_some() {
                     cx.notify();
                 }
             }
@@ -89,7 +89,7 @@ impl Launcher {
     /// a report (an AOT training run after an install, a retried refresh) start
     /// without waiting for the next key press.
     pub(crate) fn step(&mut self, cx: &mut Context<Self>) {
-        if self.blocked {
+        if self.shell.blocked {
             // Do not even drain the queues: every effect writes to a data
             // directory someone else is using.
             self.state.take_effects();
@@ -112,7 +112,7 @@ impl Launcher {
                     std::thread::spawn(move || {
                         let _ = sender.send((copy_to_clipboard(&text), warning));
                     });
-                    self.tasks.watch(
+                    self.shell.tasks.watch(
                         TaskKind::Clipboard,
                         receiver,
                         deliver_clipboard,
@@ -139,85 +139,99 @@ impl Launcher {
             changed = true;
             match effect {
                 Effect::RefreshSession(file) => {
-                    if self.tasks.running(TaskKind::Session) {
+                    if self.shell.tasks.running(TaskKind::Session) {
                         // One refresh at a time. The request stays queued and is
                         // picked up by the `step` the running worker's bridge
                         // calls when its channel closes.
                         self.state.request(Effect::RefreshSession(file));
                     } else {
                         let rx = session::spawn_refresh(file);
-                        self.tasks
-                            .watch(TaskKind::Session, rx, deliver_session, session_done);
+                        self.shell.tasks.watch(
+                            TaskKind::Session,
+                            rx,
+                            deliver_session,
+                            session_done,
+                        );
                     }
                 }
                 Effect::Login(identity) => {
                     let rx = login::spawn(
-                        self.client.clone(),
+                        self.shell.client.clone(),
                         identity,
-                        self.state.accounts_dir.clone(),
+                        self.state.env.accounts_dir.clone(),
                     );
-                    self.tasks
+                    self.shell
+                        .tasks
                         .watch(TaskKind::Login, rx, deliver_login, login_done);
                 }
                 Effect::FetchVersions => {
                     let rx = install::spawn_versions(
-                        self.state.root.clone(),
-                        self.state.cache.clone(),
-                        self.state.source,
+                        self.state.env.root.clone(),
+                        self.state.env.cache.clone(),
+                        self.state.env.source,
                     );
                     // The picker's list and an actual install have separate
                     // kinds: opening the picker must never steal a running
                     // install's events.
-                    self.tasks
+                    self.shell
+                        .tasks
                         .watch(TaskKind::Versions, rx, deliver_install, install_done);
                 }
                 Effect::Install { version, loader } => {
                     let rx = install::spawn_install(
-                        self.state.root.clone(),
-                        self.state.dependencies.clone(),
-                        self.state.cache.clone(),
-                        self.state.source,
+                        self.state.env.root.clone(),
+                        self.state.env.dependencies.clone(),
+                        self.state.env.cache.clone(),
+                        self.state.env.source,
                         version,
                         loader,
                     );
-                    self.tasks
+                    self.shell
+                        .tasks
                         .watch(TaskKind::Install, rx, deliver_install, install_done);
                 }
                 Effect::Repair { dir } => {
                     let rx = repair::spawn(
-                        self.state.root.clone(),
-                        self.state.dependencies.clone(),
-                        self.state.cache.clone(),
-                        self.state.source,
+                        self.state.env.root.clone(),
+                        self.state.env.dependencies.clone(),
+                        self.state.env.cache.clone(),
+                        self.state.env.source,
                         dir,
                     );
-                    self.tasks
+                    self.shell
+                        .tasks
                         .watch(TaskKind::Repair, rx, deliver_repair, repair_done);
                 }
                 Effect::Launch { dir, credentials } => {
                     let rx = launch::spawn_game(
-                        self.state.root.clone(),
+                        self.state.env.root.clone(),
                         dir,
                         credentials,
-                        self.state.launch_options.clone(),
+                        self.state.config.launch_options.clone(),
                     );
-                    self.tasks
+                    self.shell
+                        .tasks
                         .watch(TaskKind::Game, rx, deliver_game, game_done);
                 }
                 Effect::FetchJavaList => {
                     let rx = java::spawn_list();
-                    self.tasks
+                    self.shell
+                        .tasks
                         .watch(TaskKind::JavaList, rx, deliver_java, java_done);
                 }
                 Effect::PrepareLaunchCommand { dir, credentials } => {
                     let rx = launch::spawn_command(
-                        self.state.root.clone(),
+                        self.state.env.root.clone(),
                         dir,
                         credentials,
-                        self.state.launch_options.clone(),
+                        self.state.config.launch_options.clone(),
                     );
-                    self.tasks
-                        .watch(TaskKind::LaunchCommand, rx, deliver_command, command_done);
+                    self.shell.tasks.watch(
+                        TaskKind::LaunchCommand,
+                        rx,
+                        deliver_command,
+                        command_done,
+                    );
                 }
                 Effect::ExportLaunchScript {
                     dir,
@@ -225,13 +239,13 @@ impl Launcher {
                     path,
                 } => {
                     let rx = launch::spawn_script(
-                        self.state.root.clone(),
+                        self.state.env.root.clone(),
                         dir,
                         credentials,
-                        self.state.launch_options.clone(),
+                        self.state.config.launch_options.clone(),
                         path,
                     );
-                    self.tasks.watch(
+                    self.shell.tasks.watch(
                         TaskKind::LaunchCommand,
                         rx,
                         deliver_script,
@@ -239,8 +253,8 @@ impl Launcher {
                     );
                 }
                 Effect::InstallTinyRemapper => {
-                    let rx = tinyremapper::spawn_install(self.state.dependencies.clone());
-                    self.tasks.watch(
+                    let rx = tinyremapper::spawn_install(self.state.env.dependencies.clone());
+                    self.shell.tasks.watch(
                         TaskKind::TinyRemapperInstall,
                         rx,
                         deliver_tiny_remapper,
@@ -249,7 +263,7 @@ impl Launcher {
                 }
                 Effect::FetchArthasLatest { proxy } => {
                     let rx = arthas::spawn_latest(proxy);
-                    self.tasks.watch(
+                    self.shell.tasks.watch(
                         TaskKind::ArthasLatest,
                         rx,
                         deliver_arthas_latest,
@@ -257,8 +271,9 @@ impl Launcher {
                     );
                 }
                 Effect::InstallArthas { proxy, release } => {
-                    let rx = arthas::spawn_install(self.state.dependencies.clone(), proxy, release);
-                    self.tasks.watch(
+                    let rx =
+                        arthas::spawn_install(self.state.env.dependencies.clone(), proxy, release);
+                    self.shell.tasks.watch(
                         TaskKind::ArthasInstall,
                         rx,
                         deliver_arthas_install,
@@ -266,28 +281,32 @@ impl Launcher {
                     );
                 }
                 Effect::InstallAria2 { build, proxy } => {
-                    let rx = aria2::spawn_install(self.state.dependencies.clone(), build, proxy);
-                    self.tasks
+                    let rx =
+                        aria2::spawn_install(self.state.env.dependencies.clone(), build, proxy);
+                    self.shell
+                        .tasks
                         .watch(TaskKind::Aria2Install, rx, deliver_aria2, aria2_done);
                 }
                 Effect::InstallJava { runtime, urls } => {
-                    let rx = java::spawn_install(self.state.runtimes.clone(), runtime, urls);
-                    self.tasks
+                    let rx = java::spawn_install(self.state.env.runtimes.clone(), runtime, urls);
+                    self.shell
+                        .tasks
                         .watch(TaskKind::JavaInstall, rx, deliver_java, java_done);
                 }
                 Effect::Sweep(installed) => {
                     // Walking the shared library tree stats thousands of files.
                     let rx = cleanup::spawn(
-                        self.state.root.clone(),
-                        self.state.cache.clone(),
+                        self.state.env.root.clone(),
+                        self.state.env.cache.clone(),
                         installed,
                     );
-                    self.tasks
+                    self.shell
+                        .tasks
                         .watch(TaskKind::Sweep, rx, deliver_sweep, sweep_done);
                 }
                 Effect::CleanLanguages(installed) => {
-                    let rx = cleanup::spawn_language_sweep(self.state.root.clone(), installed);
-                    self.tasks.watch(
+                    let rx = cleanup::spawn_language_sweep(self.state.env.root.clone(), installed);
+                    self.shell.tasks.watch(
                         TaskKind::Disk,
                         rx,
                         deliver_language_sweep,
@@ -295,18 +314,24 @@ impl Launcher {
                     );
                 }
                 Effect::ClearCache => {
-                    let rx = cleanup::spawn_cache_clear(self.cache_dir.clone());
-                    self.tasks
-                        .watch(TaskKind::Disk, rx, deliver_cache_sweep, cache_sweep_done);
+                    let rx = cleanup::spawn_cache_clear(self.paths.cache.clone());
+                    self.shell.tasks.watch(
+                        TaskKind::Disk,
+                        rx,
+                        deliver_cache_sweep,
+                        cache_sweep_done,
+                    );
                 }
                 Effect::ClearLogs => {
                     let data_root = self
-                        .settings_path
+                        .settings
+                        .path
                         .parent()
                         .map(std::path::Path::to_path_buf)
-                        .unwrap_or_else(|| self.state.root.clone());
+                        .unwrap_or_else(|| self.state.env.root.clone());
                     let rx = cleanup::spawn_log_sweep(data_root);
-                    self.tasks
+                    self.shell
+                        .tasks
                         .watch(TaskKind::Disk, rx, deliver_log_sweep, log_sweep_done);
                 }
                 Effect::SearchMods {
@@ -314,15 +339,19 @@ impl Launcher {
                     query,
                 } => {
                     let rx = modrinth::spawn_search(game_version, query);
-                    self.tasks
-                        .watch(TaskKind::ModSearch, rx, deliver_mod_search, mod_search_done);
+                    self.shell.tasks.watch(
+                        TaskKind::ModSearch,
+                        rx,
+                        deliver_mod_search,
+                        mod_search_done,
+                    );
                 }
                 Effect::FetchModVersions {
                     project_id,
                     game_version,
                 } => {
                     let rx = modrinth::spawn_versions(project_id, game_version);
-                    self.tasks.watch(
+                    self.shell.tasks.watch(
                         TaskKind::ModVersions,
                         rx,
                         deliver_mod_versions,
@@ -338,13 +367,13 @@ impl Launcher {
                     // A page switch may have reset the visible state while an
                     // install still runs; never start a second writer over the
                     // same sidecar and mods directory.
-                    if self.tasks.running(TaskKind::ModInstall) {
-                        self.state.mods.installing = false;
+                    if self.shell.tasks.running(TaskKind::ModInstall) {
+                        self.state.pages.mods.installing = false;
                         self.state.log("已有模组安装在进行，忽略新的安装请求");
                         continue;
                     }
                     let rx = modrinth::spawn_install(version_dir, game_version, *version, title);
-                    self.tasks.watch(
+                    self.shell.tasks.watch(
                         TaskKind::ModInstall,
                         rx,
                         deliver_mod_install,
@@ -356,12 +385,16 @@ impl Launcher {
                     filename,
                 } => {
                     let rx = modrinth::spawn_remove(version_dir, filename);
-                    self.tasks
-                        .watch(TaskKind::ModRemove, rx, deliver_mod_remove, mod_remove_done);
+                    self.shell.tasks.watch(
+                        TaskKind::ModRemove,
+                        rx,
+                        deliver_mod_remove,
+                        mod_remove_done,
+                    );
                 }
                 Effect::SearchModpacks { query } => {
                     let rx = aotium_core::modrinth::spawn_pack_search(query);
-                    self.tasks.watch(
+                    self.shell.tasks.watch(
                         TaskKind::PackSearch,
                         rx,
                         deliver_pack_search,
@@ -370,7 +403,7 @@ impl Launcher {
                 }
                 Effect::FetchModpackVersions { project_id } => {
                     let rx = aotium_core::modrinth::spawn_pack_versions(project_id);
-                    self.tasks.watch(
+                    self.shell.tasks.watch(
                         TaskKind::PackVersions,
                         rx,
                         deliver_pack_versions,
@@ -378,21 +411,21 @@ impl Launcher {
                     );
                 }
                 Effect::InstallModpack { version, title } => {
-                    if self.tasks.running(TaskKind::PackInstall) {
-                        self.state.modpacks.installing = false;
+                    if self.shell.tasks.running(TaskKind::PackInstall) {
+                        self.state.pages.modpacks.installing = false;
                         self.state.log("已有整合包安装在进行，忽略新的请求");
                         continue;
                     }
                     let rx = aotium_core::modpack::spawn_install_url(
-                        self.state.root.clone(),
-                        self.state.dependencies.clone(),
-                        self.state.cache.clone(),
-                        self.state.source,
-                        self.cache_dir.clone(),
+                        self.state.env.root.clone(),
+                        self.state.env.dependencies.clone(),
+                        self.state.env.cache.clone(),
+                        self.state.env.source,
+                        self.paths.cache.clone(),
                         *version,
                         title,
                     );
-                    self.tasks.watch(
+                    self.shell.tasks.watch(
                         TaskKind::PackInstall,
                         rx,
                         deliver_pack_install,
@@ -400,19 +433,19 @@ impl Launcher {
                     );
                 }
                 Effect::ImportModpack { path } => {
-                    if self.tasks.running(TaskKind::PackInstall) {
-                        self.state.modpacks.installing = false;
+                    if self.shell.tasks.running(TaskKind::PackInstall) {
+                        self.state.pages.modpacks.installing = false;
                         self.state.log("已有整合包安装在进行，忽略新的请求");
                         continue;
                     }
                     let rx = aotium_core::modpack::spawn_install_file(
-                        self.state.root.clone(),
-                        self.state.dependencies.clone(),
-                        self.state.cache.clone(),
-                        self.state.source,
+                        self.state.env.root.clone(),
+                        self.state.env.dependencies.clone(),
+                        self.state.env.cache.clone(),
+                        self.state.env.source,
                         path,
                     );
-                    self.tasks.watch(
+                    self.shell.tasks.watch(
                         TaskKind::PackInstall,
                         rx,
                         deliver_pack_install,
@@ -420,8 +453,9 @@ impl Launcher {
                     );
                 }
                 Effect::ExportModpack { dir, path } => {
-                    let rx = aotium_core::modpack::spawn_export(self.state.root.clone(), dir, path);
-                    self.tasks.watch(
+                    let rx =
+                        aotium_core::modpack::spawn_export(self.state.env.root.clone(), dir, path);
+                    self.shell.tasks.watch(
                         TaskKind::PackExport,
                         rx,
                         deliver_pack_export,
@@ -429,19 +463,21 @@ impl Launcher {
                     );
                 }
                 Effect::TrainAot { dir, credentials } => {
-                    let cancel = self.tasks.stop_flag();
+                    let cancel = self.shell.tasks.stop_flag();
                     let rx = aot::spawn(
                         aot::Training {
-                            root: self.state.root.clone(),
-                            runtimes: self.state.runtimes.clone(),
-                            options: self.state.launch_options.clone(),
-                            proxy: self.state.settings.github_proxy.clone(),
+                            root: self.state.env.root.clone(),
+                            runtimes: self.state.env.runtimes.clone(),
+                            options: self.state.config.launch_options.clone(),
+                            proxy: self.state.config.settings.github_proxy.clone(),
                             version: dir,
                             credentials,
                         },
                         cancel,
                     );
-                    self.tasks.watch(TaskKind::Aot, rx, deliver_aot, aot_done);
+                    self.shell
+                        .tasks
+                        .watch(TaskKind::Aot, rx, deliver_aot, aot_done);
                 }
             }
         }
@@ -449,14 +485,15 @@ impl Launcher {
         // The details pane wants the selected version's size; walking the tree
         // is I/O, so it happens on a worker and the state machine only caches
         // the answer.
-        if !self.tasks.running(TaskKind::Measure) {
+        if !self.shell.tasks.running(TaskKind::Measure) {
             if let Some(dir) = self.state.size_to_measure() {
                 let (sender, receiver) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
                     let size = discover::dir_size(&dir);
                     let _ = sender.send((dir, size));
                 });
-                self.tasks
+                self.shell
+                    .tasks
                     .watch(TaskKind::Measure, receiver, deliver_size, measure_done);
             }
         }
@@ -474,54 +511,59 @@ impl Launcher {
     /// first load is gated; a refresh keeps showing the cached rows.
     fn observe_loading(&mut self) -> bool {
         let now = std::time::Instant::now();
-        let java = if self.state.java.stage == aotium_core::app::JavaStage::Loading
-            && self.state.java.runtimes.is_empty()
+        let java = if self.state.pages.java.stage == aotium_core::app::JavaStage::Loading
+            && self.state.pages.java.runtimes.is_empty()
         {
             loading::Phase::Loading
-        } else if self.state.java.stage == aotium_core::app::JavaStage::Failed {
+        } else if self.state.pages.java.stage == aotium_core::app::JavaStage::Failed {
             loading::Phase::Failed
         } else {
             loading::Phase::Ready
         };
-        let versions = if self.state.download.stage
+        let versions = if self.state.pages.download.stage
             == aotium_core::app::DownloadStage::LoadingVersions
-            && self.state.download.rows.is_empty()
+            && self.state.pages.download.rows.is_empty()
         {
             loading::Phase::Loading
-        } else if self.state.download.stage == aotium_core::app::DownloadStage::Failed {
+        } else if self.state.pages.download.stage == aotium_core::app::DownloadStage::Failed {
             loading::Phase::Failed
         } else {
             loading::Phase::Ready
         };
-        let java_changed = self.loading.observe(loading::LoadingKey::Java, java, now);
-        let versions_changed = self
+        let java_changed = self
+            .shell
             .loading
-            .observe(loading::LoadingKey::Versions, versions, now);
+            .observe(loading::LoadingKey::Java, java, now);
+        let versions_changed =
+            self.shell
+                .loading
+                .observe(loading::LoadingKey::Versions, versions, now);
         java_changed || versions_changed
     }
 
     /// Keep one presentation wakeup pending for the next reveal/hold deadline.
     fn schedule_loading(&mut self, _cx: &mut Context<Self>) {
-        let Some(deadline) = self.loading.next_wake() else {
-            self.loading_wake = None;
+        let Some(deadline) = self.shell.loading.next_wake() else {
+            self.shell.loading_wake = None;
             return;
         };
         if self
+            .shell
             .loading_wake
             .is_some_and(|scheduled| scheduled <= deadline)
         {
             return;
         }
-        self.loading_wake = Some(deadline);
+        self.shell.loading_wake = Some(deadline);
         let after = deadline.saturating_duration_since(std::time::Instant::now());
-        self.tasks.schedule(after, |this, cx| {
-            this.loading_wake = None;
+        self.shell.tasks.schedule(after, |this, cx| {
+            this.shell.loading_wake = None;
             this.step(cx);
         });
     }
 
     pub(crate) fn loading_visible(&self, key: loading::LoadingKey) -> bool {
-        self.loading.visible(key)
+        self.shell.loading.visible(key)
     }
 
     /// Repaint, and run whatever the handler just queued.
@@ -542,15 +584,15 @@ impl Launcher {
     /// the disk, so this is the one place every front-end path already goes
     /// through; comparing against the last saved copy keeps a repaint cheap.
     fn persist_settings(&mut self) {
-        if self.state.settings == self.settings_saved {
+        if self.state.config.settings == self.settings.saved {
             return;
         }
-        match aotium_core::settings::save(&self.settings_path, &self.state.settings) {
-            Ok(()) => self.settings_saved = self.state.settings.clone(),
+        match aotium_core::settings::save(&self.settings.path, &self.state.config.settings) {
+            Ok(()) => self.settings.saved = self.state.config.settings.clone(),
             Err(error) => {
                 // Give up on this change instead of retrying every frame; the
                 // next edit tries again.
-                self.settings_saved = self.state.settings.clone();
+                self.settings.saved = self.state.config.settings.clone();
                 self.state.log(format!("配置写入失败：{error}"));
             }
         }
@@ -561,12 +603,12 @@ impl Launcher {
     /// The game process is deliberately not killed: a player who closes the
     /// launcher expects the game to keep running.
     pub(crate) fn shutdown(&mut self, cx: &mut Context<Self>) {
-        self.tasks.stop();
+        self.shell.tasks.stop();
         self.persist_settings();
         self.flush_log();
         // Dropping the handle closes the file; do it while the window still
         // exists so a failed final write can be logged before the process ends.
-        self.log_file = None;
+        self.shell.log_file = None;
         cx.quit();
     }
 
@@ -575,17 +617,17 @@ impl Launcher {
     /// Returns true when a write failed, which is the only state change the
     /// caller has to repaint for.
     pub(crate) fn flush_log(&mut self) -> bool {
-        if self.state.pending_log.is_empty() {
+        if self.state.feed.pending_log.is_empty() {
             return false;
         }
-        let lines = std::mem::take(&mut self.state.pending_log);
-        let Some(file) = self.log_file.as_mut() else {
+        let lines = std::mem::take(&mut self.state.feed.pending_log);
+        let Some(file) = self.shell.log_file.as_mut() else {
             return false;
         };
         match file.write_lines(&lines) {
             Ok(()) => false,
             Err(error) => {
-                self.log_file = None;
+                self.shell.log_file = None;
                 eprintln!("日志文件写入失败：{error}");
                 self.state.log(format!("日志文件写入失败：{error}"));
                 true
@@ -596,7 +638,7 @@ impl Launcher {
     /// The window is up: there is no periodic loop any more. Every wakeup is
     /// either a key event or a worker report pushed in by its bridge.
     pub(crate) fn start(&mut self, cx: &mut Context<Self>) {
-        self.tasks.start(cx);
+        self.shell.tasks.start(cx);
         self.step(cx);
     }
 }
@@ -755,14 +797,14 @@ const TOKEN_WARNING: &str = "启动命令含账户令牌，等同于密码；不
 fn deliver_command(launcher: &mut Launcher, event: launch::CommandEvent) {
     match event {
         launch::CommandEvent::Ready(command) => {
-            launcher.state.status = "启动命令已复制".to_string();
+            launcher.state.feed.status = "启动命令已复制".to_string();
             launcher.state.request_ui(UiRequest::Copy {
                 text: launch::format_command(&command),
                 warning: Some(TOKEN_WARNING.to_string()),
             });
         }
         launch::CommandEvent::Failed(reason) => {
-            launcher.state.status = "启动命令组装失败".to_string();
+            launcher.state.feed.status = "启动命令组装失败".to_string();
             launcher.state.log(format!("无法组装启动命令：{reason}"));
         }
     }
@@ -771,13 +813,13 @@ fn deliver_command(launcher: &mut Launcher, event: launch::CommandEvent) {
 fn deliver_script(launcher: &mut Launcher, event: launch::ScriptEvent) {
     match event {
         launch::ScriptEvent::Ready(path) => {
-            launcher.state.status = "启动脚本已导出".to_string();
+            launcher.state.feed.status = "启动脚本已导出".to_string();
             launcher
                 .state
                 .log(format!("已导出 {}，警告：{TOKEN_WARNING}", path.display()));
         }
         launch::ScriptEvent::Failed(reason) => {
-            launcher.state.status = "启动脚本导出失败".to_string();
+            launcher.state.feed.status = "启动脚本导出失败".to_string();
             launcher.state.log(format!("无法导出启动脚本：{reason}"));
         }
     }
@@ -812,7 +854,7 @@ fn deliver_session(launcher: &mut Launcher, event: session::SessionEvent) {
     launcher.state.handle_session_event(event);
     if ready {
         if let Some(file) = refreshed {
-            launcher.skin_preview.note_session_refresh(file);
+            launcher.chrome.skin.note_session_refresh(file);
         }
     }
 }
@@ -912,14 +954,20 @@ fn deliver_game(launcher: &mut Launcher, event: launch::GameEvent) {
         launch::GameEvent::Started { dir, pid } => {
             // A pid is unique while it lives; replacing keeps a retried launch
             // from leaving a stale entry behind.
-            launcher.running_games.retain(|game| game.pid != *pid);
-            launcher.running_games.push(debug::GameRun {
+            launcher
+                .chrome
+                .running_games
+                .retain(|game| game.pid != *pid);
+            launcher.chrome.running_games.push(debug::GameRun {
                 dir: dir.clone(),
                 pid: *pid,
             });
         }
         launch::GameEvent::Exited { pid, .. } => {
-            launcher.running_games.retain(|game| game.pid != *pid);
+            launcher
+                .chrome
+                .running_games
+                .retain(|game| game.pid != *pid);
         }
         launch::GameEvent::Note(_) | launch::GameEvent::Failed { .. } => {}
     }
@@ -959,19 +1007,20 @@ impl Launcher {
     /// A device that cannot be opened, or a worker that has gone away, is
     /// reported through the log rather than failing the click silently.
     fn send_audio(&mut self, command: audio::Command, cx: &mut Context<Self>) {
-        if self.music_audio.is_none() {
+        if self.views.music.audio.is_none() {
             let (commands, events) = audio::spawn();
-            self.tasks
+            self.shell
+                .tasks
                 .watch(TaskKind::Music, events, deliver_music, music_done);
-            self.music_audio = Some(commands);
+            self.views.music.audio = Some(commands);
         }
-        let Some(commands) = &self.music_audio else {
+        let Some(commands) = &self.views.music.audio else {
             return;
         };
         if let Err(error) = commands.send(command) {
             let message = format!("音频线程不可用：{error}");
             self.state.log(message);
-            self.music_audio = None;
+            self.views.music.audio = None;
             cx.notify();
         }
     }

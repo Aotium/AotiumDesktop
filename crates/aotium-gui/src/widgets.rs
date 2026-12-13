@@ -104,9 +104,9 @@ pub(crate) enum LogPane {
 impl Launcher {
     fn log_view_mut(&mut self, pane: LogPane) -> &mut LogView {
         match pane {
-            LogPane::Home => &mut self.log,
-            LogPane::Install => &mut self.install_log,
-            LogPane::Mods => &mut self.mods_log,
+            LogPane::Home => &mut self.views.home.log,
+            LogPane::Install => &mut self.views.download.log,
+            LogPane::Mods => &mut self.views.mods.log,
         }
     }
 

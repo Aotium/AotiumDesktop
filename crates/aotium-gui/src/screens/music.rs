@@ -20,7 +20,7 @@ impl Launcher {
     ) -> impl IntoElement {
         let colors = theme::colors(cx);
         let transport = self.music_transport(window, cx);
-        let music = &self.state.music;
+        let music = &self.state.pages.music;
 
         let mut versions = div()
             .id("music-versions")
@@ -28,7 +28,7 @@ impl Launcher {
             .p(px(space::XS))
             .size_full()
             .min_h(px(0.0))
-            .track_scroll(&self.music_versions_scroll)
+            .track_scroll(&self.views.music.versions_scroll)
             .overflow_y_scroll();
         if music.versions.is_empty() {
             versions = versions.child(empty_mark(colors));
@@ -44,7 +44,7 @@ impl Launcher {
                     this.state.select_music_version(index);
                     this.refresh(cx);
                 },
-                self.music_versions_scroll.clone(),
+                self.views.music.versions_scroll.clone(),
                 index,
             );
             versions = versions.child(
@@ -91,7 +91,7 @@ impl Launcher {
             .p(px(space::XS))
             .size_full()
             .min_h(px(0.0))
-            .track_scroll(&self.music_tracks_scroll)
+            .track_scroll(&self.views.music.tracks_scroll)
             .overflow_y_scroll();
         let library = music.library.as_ref();
         if let Some(library) = library {
@@ -111,12 +111,12 @@ impl Launcher {
                 let focused = focus::register_scrolled_row(
                     cx,
                     move |this, cx| {
-                        this.state.music.focus = MusicFocus::Tracks;
+                        this.state.pages.music.focus = MusicFocus::Tracks;
                         this.state.select_music_track(index);
                         this.state.music_play_selected();
                         this.refresh(cx);
                     },
-                    self.music_tracks_scroll.clone(),
+                    self.views.music.tracks_scroll.clone(),
                     index,
                 );
                 tracks = tracks.child(
@@ -143,7 +143,7 @@ impl Launcher {
                         .hover(move |style| style.bg(rgb(colors.hover)))
                         .on_click(cx.listener(
                             move |this: &mut Launcher, event: &ClickEvent, _window, cx| {
-                                this.state.music.focus = MusicFocus::Tracks;
+                                this.state.pages.music.focus = MusicFocus::Tracks;
                                 this.state.select_music_track(index);
                                 // One click only moves the cursor; a double click is
                                 // the same gesture the version list uses to launch.
@@ -282,22 +282,23 @@ impl Launcher {
     fn music_transport(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         let (progress, volume) = self.ensure_music_sliders(cx);
-        let kind = self.state.music.kind;
-        let playing = self.state.music.playing;
-        let position = music::clock(self.state.music.position);
+        let kind = self.state.pages.music.kind;
+        let playing = self.state.pages.music.playing;
+        let position = music::clock(self.state.pages.music.position);
         let total = self
             .state
+            .pages
             .music
             .duration
             .map(music::clock)
             .unwrap_or_else(|| "--:--".to_string());
-        let order = self.state.music.order.label();
+        let order = self.state.pages.music.order.label();
 
         // Writing the clock into the slider is what animates the bar. While the
         // pointer drags it, the drag owns the value.
-        let fraction = self.state.music.progress();
-        if !self.music_seeking && (fraction - self.music_progress_seen).abs() > 0.0005 {
-            self.music_progress_seen = fraction;
+        let fraction = self.state.pages.music.progress();
+        if !self.views.music.seeking && (fraction - self.views.music.progress_seen).abs() > 0.0005 {
+            self.views.music.progress_seen = fraction;
             progress.update(cx, |state, cx| {
                 state.set_value(fraction, window, cx);
             });
@@ -462,51 +463,42 @@ impl Launcher {
         &mut self,
         cx: &mut Context<Self>,
     ) -> (Entity<SliderState>, Entity<SliderState>) {
-        if self.music_progress.is_none() {
-            let state = cx.new(|_| SliderState::new().min(0.0).max(1.0).step(0.001));
-            self.music_progress_sub = Some(cx.subscribe(
-                &state,
-                |this: &mut Launcher, _state, event: &SliderEvent, cx| match event {
-                    SliderEvent::Change(value) => {
-                        // The drag is the authority until it is released.
-                        this.music_seeking = true;
-                        this.state.music_seek(single(*value));
-                        this.refresh(cx);
-                    }
-                    SliderEvent::Release(value) => {
-                        this.state.music_seek(single(*value));
-                        this.music_seeking = false;
-                        this.music_progress_seen = this.state.music.progress();
-                        this.refresh(cx);
-                    }
-                },
-            ));
-            self.music_progress = Some(state);
-        }
-        if self.music_volume.is_none() {
-            let start = self.state.music.volume;
-            let state = cx.new(|_| {
+        let progress = self.views.music.progress.get_or_create(
+            cx,
+            |_| SliderState::new().min(0.0).max(1.0).step(0.001),
+            |this: &mut Launcher, _state, event: &SliderEvent, cx| match event {
+                SliderEvent::Change(value) => {
+                    // The drag is the authority until it is released.
+                    this.views.music.seeking = true;
+                    this.state.music_seek(single(*value));
+                    this.refresh(cx);
+                }
+                SliderEvent::Release(value) => {
+                    this.state.music_seek(single(*value));
+                    this.views.music.seeking = false;
+                    this.views.music.progress_seen = this.state.pages.music.progress();
+                    this.refresh(cx);
+                }
+            },
+        );
+        let start = self.state.pages.music.volume;
+        let volume = self.views.music.volume.get_or_create(
+            cx,
+            |_| {
                 SliderState::new()
                     .min(0.0)
                     .max(1.0)
                     .step(0.01)
                     .default_value(start)
-            });
-            self.music_volume_sub = Some(cx.subscribe(
-                &state,
-                |this: &mut Launcher, _state, event: &SliderEvent, cx| {
-                    let value = match event {
-                        SliderEvent::Change(value) | SliderEvent::Release(value) => *value,
-                    };
-                    this.state.music_set_volume(single(value));
-                    this.refresh(cx);
-                },
-            ));
-            self.music_volume = Some(state);
-        }
-        (
-            self.music_progress.clone().expect("just created"),
-            self.music_volume.clone().expect("just created"),
-        )
+            },
+            |this: &mut Launcher, _state, event: &SliderEvent, cx| {
+                let value = match event {
+                    SliderEvent::Change(value) | SliderEvent::Release(value) => *value,
+                };
+                this.state.music_set_volume(single(value));
+                this.refresh(cx);
+            },
+        );
+        (progress, volume)
     }
 }
