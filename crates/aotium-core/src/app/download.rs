@@ -326,30 +326,30 @@ impl App {
 
     /// Label for the active download source.
     pub fn source_label(&self) -> &'static str {
-        self.source.label()
+        self.env.source.label()
     }
 
     /// Where the launcher's own Java runtimes live; launching looks there first.
     pub fn set_runtimes(&mut self, runtimes: PathBuf) {
-        self.runtimes = runtimes.clone();
-        self.launch_options.runtimes = Some(runtimes);
+        self.env.runtimes = runtimes.clone();
+        self.config.launch_options.runtimes = Some(runtimes);
     }
 
     /// Switch where downloads come from. Deliberately not persisted: the next
     /// start falls back to the default, so a one-off switch does
     /// not quietly become the new normal.
     pub fn set_source(&mut self, source: crate::install::Source) {
-        if self.source == source {
+        if self.env.source == source {
             return;
         }
-        self.source = source;
+        self.env.source = source;
         self.log(format!("下载源：{}", source.label()));
-        self.status = format!("下载源：{}", source.label());
+        self.feed.status = format!("下载源：{}", source.label());
     }
 
     /// Switch to the other download source.
     pub fn toggle_source(&mut self) {
-        self.set_source(self.source.next());
+        self.set_source(self.env.source.next());
     }
 
     /// Why the download page cannot be used, when a dependency is missing.
@@ -369,7 +369,7 @@ impl App {
             return None;
         }
         Some(Blocked {
-            reason: if self.aria2.build.is_some() {
+            reason: if self.pages.aria2.build.is_some() {
                 format!("还没装 aria2c {}", crate::aria2::VERSION)
             } else {
                 "还没装 aria2c（无此平台构建）".to_string()
@@ -383,7 +383,7 @@ impl App {
     /// A JRE of the same feature version does not count. The download brought the
     /// JDK for its tools, and every launch path now insists on one.
     pub fn java_blocked(&self) -> Option<Blocked> {
-        if crate::java::installed_runtimes(&self.runtimes)
+        if crate::java::installed_runtimes(&self.env.runtimes)
             .iter()
             .any(|runtime| runtime.jdk)
         {
@@ -418,9 +418,9 @@ impl App {
     pub fn open_download(&mut self) {
         // An install owns the progress screen and its worker slot. Reopening
         // must not hide it behind a fresh picker.
-        if self.install_running {
-            self.screen = Screen::Download;
-            self.status = "下载任务进行中，请等待完成".to_string();
+        if self.machine.install_running {
+            self.nav.screen = Screen::Download;
+            self.feed.status = "下载任务进行中，请等待完成".to_string();
             return;
         }
         // Nothing can be installed without the JDK that runs it or the tool
@@ -428,30 +428,30 @@ impl App {
         // click lands on the page whose cards install them — this is the one
         // page with something to do about it.
         if let Some(blocked) = self.java_blocked().or_else(|| self.tiny_remapper_blocked()) {
-            self.download.blocked = Some(blocked.clone());
-            self.download.stage = DownloadStage::Unavailable;
+            self.pages.download.blocked = Some(blocked.clone());
+            self.pages.download.stage = DownloadStage::Unavailable;
             self.log(blocked.reason.clone());
             self.open_java();
-            self.status = blocked.reason;
+            self.feed.status = blocked.reason;
             return;
         }
-        self.screen = Screen::Download;
+        self.nav.screen = Screen::Download;
         // Every install — and every repair — is one `aria2c` run, so the list
         // without the engine is a picker whose 安装 button cannot work. The page
         // says that instead of offering versions, the same way the Modrinth page
         // refuses an instance that is not Fabric.
         if let Some(blocked) = self.download_blocked() {
-            self.download.blocked = Some(blocked.clone());
-            self.download.stage = DownloadStage::Unavailable;
-            self.status = blocked.reason;
+            self.pages.download.blocked = Some(blocked.clone());
+            self.pages.download.stage = DownloadStage::Unavailable;
+            self.feed.status = blocked.reason;
             return;
         }
-        self.download.blocked = None;
+        self.pages.download.blocked = None;
         // A page blocked earlier keeps its stage; now that the dependency is
         // here it has to return to the list it already holds, or the picker stays
         // hidden behind a stale "Unavailable".
-        if self.download.stage == DownloadStage::Unavailable {
-            self.download.stage = if self.download.all.is_empty() {
+        if self.pages.download.stage == DownloadStage::Unavailable {
+            self.pages.download.stage = if self.pages.download.all.is_empty() {
                 DownloadStage::LoadingVersions
             } else {
                 DownloadStage::Picking
@@ -459,54 +459,54 @@ impl App {
         }
         // Never loaded, or the last fetch failed: the list is what the page is
         // for, so ask for it. A request still in flight is left alone.
-        if self.download.all.is_empty() && !self.download.fetching {
-            self.download.stage = DownloadStage::LoadingVersions;
-            self.download.fetching = true;
+        if self.pages.download.all.is_empty() && !self.pages.download.fetching {
+            self.pages.download.stage = DownloadStage::LoadingVersions;
+            self.pages.download.fetching = true;
             self.request(Effect::FetchVersions);
-            self.status = "下载：正在获取版本列表".to_string();
+            self.feed.status = "下载：正在获取版本列表".to_string();
             self.log("打开下载界面");
         }
     }
 
     pub fn close_download(&mut self) {
-        self.screen = Screen::Main;
+        self.nav.screen = Screen::Main;
         // A finished run leaves its result page behind; closing it goes back to
         // the picker. A run still in progress keeps its stage, so coming back
         // shows where it is.
         if matches!(
-            self.download.stage,
+            self.pages.download.stage,
             DownloadStage::Done | DownloadStage::Failed
         ) {
-            self.download.stage = DownloadStage::Picking;
-            self.download.installed = None;
-            self.download.summary = None;
-            self.download.started = None;
-            self.download.error = None;
-            self.download.repairing = None;
-            self.download.repair = None;
+            self.pages.download.stage = DownloadStage::Picking;
+            self.pages.download.installed = None;
+            self.pages.download.summary = None;
+            self.pages.download.started = None;
+            self.pages.download.error = None;
+            self.pages.download.repairing = None;
+            self.pages.download.repair = None;
         }
     }
 
     /// A text field changed the search box; re-filter in place.
     pub fn set_download_query(&mut self, query: &str) {
-        if self.download.query == query {
+        if self.pages.download.query == query {
             return;
         }
-        self.download.query = query.to_string();
-        self.download.apply_filter();
+        self.pages.download.query = query.to_string();
+        self.pages.download.apply_filter();
     }
 
     /// Pick a kind filter directly, for a front-end with a row of buttons.
     pub fn set_download_filter(&mut self, filter: VersionFilter) {
-        if self.download.filter == filter {
+        if self.pages.download.filter == filter {
             return;
         }
-        self.download.filter = filter;
+        self.pages.download.filter = filter;
         // Remember the choice in `配置.toml`: the next start opens on the same
         // kind the user left the picker on.
-        self.settings.download_filter = filter;
-        self.download.apply_filter();
-        self.status = format!("下载：{} 版本", filter.label());
+        self.config.settings.download_filter = filter;
+        self.pages.download.apply_filter();
+        self.feed.status = format!("下载：{} 版本", filter.label());
     }
 
     /// Open or close the group drawn at `drawn`.
@@ -521,54 +521,62 @@ impl App {
             first,
             expanded,
             ..
-        }) = self.download.rows.get(drawn).map(|row| row.kind.clone())
+        }) = self
+            .pages
+            .download
+            .rows
+            .get(drawn)
+            .map(|row| row.kind.clone())
         else {
             return;
         };
         let open = expand.unwrap_or(!expanded);
-        self.download.expanded.retain(|open_key| open_key != &key);
+        self.pages
+            .download
+            .expanded
+            .retain(|open_key| open_key != &key);
         if open {
-            self.download.expanded.push(key);
+            self.pages.download.expanded.push(key);
         }
-        self.download.picked = first;
-        self.download.rebuild_rows();
-        self.download.refresh_loaders();
+        self.pages.download.picked = first;
+        self.pages.download.rebuild_rows();
+        self.pages.download.refresh_loaders();
     }
 
     pub fn start_install(&mut self) {
-        if self.install_running {
-            self.status = "已有安装正在进行".to_string();
+        if self.machine.install_running {
+            self.feed.status = "已有安装正在进行".to_string();
             return;
         }
         // The picker cannot be reached without the engine, but a front-end (or a
         // stale window) can still press the button on a page that no longer has
         // a working download path.
         if let Some(blocked) = self.download_blocked() {
-            self.download.blocked = Some(blocked.clone());
-            self.download.stage = DownloadStage::Unavailable;
-            self.status = blocked.reason.clone();
+            self.pages.download.blocked = Some(blocked.clone());
+            self.pages.download.stage = DownloadStage::Unavailable;
+            self.feed.status = blocked.reason.clone();
             self.log(blocked.reason);
             return;
         }
-        let Some(version) = self.download.picked_version().map(|v| v.id.clone()) else {
+        let Some(version) = self.pages.download.picked_version().map(|v| v.id.clone()) else {
             return;
         };
         // Rebuild the loader rows for the version actually under the cursor.
         // The picker already does this on every selection, but a stale frame
         // must not install with a loader that is no longer offered for it.
-        self.download.refresh_loaders();
-        self.download.blocked = None;
-        let loader = self.download.picked_loader();
-        self.install_running = true;
-        self.download.stage = DownloadStage::Installing;
-        self.download.installed = None;
-        self.download.summary = None;
-        self.download.repairing = None;
-        self.download.repair = None;
-        self.download.started = Some(Instant::now());
-        self.download.error = None;
-        self.screen = Screen::Download;
-        self.status = format!("安装 {version}，{}", loader.display_label());
+        self.pages.download.refresh_loaders();
+        self.pages.download.blocked = None;
+        let loader = self.pages.download.picked_loader();
+        self.machine.install_running = true;
+        self.pages.download.stage = DownloadStage::Installing;
+        self.pages.download.installed = None;
+        self.pages.download.summary = None;
+        self.pages.download.repairing = None;
+        self.pages.download.repair = None;
+        self.pages.download.started = Some(Instant::now());
+        self.pages.download.error = None;
+        self.nav.screen = Screen::Download;
+        self.feed.status = format!("安装 {version}，{}", loader.display_label());
         self.log(format!("开始安装 {version}（{}）", loader.display_label()));
         self.request(Effect::Install { version, loader });
     }
@@ -579,26 +587,31 @@ impl App {
     /// aria2 and report per-file lines into the same log. `install_running`
     /// guards the slot they share, so a repair cannot start beside an install.
     pub fn start_repair(&mut self, dir: String) {
-        if self.install_running {
-            self.status = "已有下载任务正在进行".to_string();
-            self.log(self.status.clone());
+        if self.machine.install_running {
+            self.feed.status = "已有下载任务正在进行".to_string();
+            self.log(self.feed.status.clone());
             return;
         }
-        if !self.all_versions.iter().any(|version| version.dir == dir) {
-            self.status = format!("版本 {dir} 已不在列表中，无法修复");
-            self.log(self.status.clone());
+        if !self
+            .library
+            .all_versions
+            .iter()
+            .any(|version| version.dir == dir)
+        {
+            self.feed.status = format!("版本 {dir} 已不在列表中，无法修复");
+            self.log(self.feed.status.clone());
             return;
         }
-        self.install_running = true;
-        self.download.stage = DownloadStage::Installing;
-        self.download.installed = None;
-        self.download.summary = None;
-        self.download.repairing = Some(dir.clone());
-        self.download.repair = None;
-        self.download.started = Some(Instant::now());
-        self.download.error = None;
-        self.screen = Screen::Download;
-        self.status = format!("正在检查 {dir} 的文件完整性…");
+        self.machine.install_running = true;
+        self.pages.download.stage = DownloadStage::Installing;
+        self.pages.download.installed = None;
+        self.pages.download.summary = None;
+        self.pages.download.repairing = Some(dir.clone());
+        self.pages.download.repair = None;
+        self.pages.download.started = Some(Instant::now());
+        self.pages.download.error = None;
+        self.nav.screen = Screen::Download;
+        self.feed.status = format!("正在检查 {dir} 的文件完整性…");
         self.log(format!("开始检查并修复 {dir}"));
         self.request(Effect::Repair { dir });
     }
@@ -613,8 +626,9 @@ impl App {
                 checked,
                 seconds,
             } => {
-                self.install_running = false;
+                self.machine.install_running = false;
                 let elapsed = self
+                    .pages
                     .download
                     .started
                     .take()
@@ -627,20 +641,20 @@ impl App {
                     repaired,
                     elapsed,
                 };
-                self.download.repair = Some(summary.clone());
-                self.download.stage = DownloadStage::Done;
-                self.download.error = None;
+                self.pages.download.repair = Some(summary.clone());
+                self.pages.download.stage = DownloadStage::Done;
+                self.pages.download.error = None;
                 self.reload();
-                self.status = format!("修复完成：{version}，{}", summary.text());
-                self.log(self.status.clone());
+                self.feed.status = format!("修复完成：{version}，{}", summary.text());
+                self.log(self.feed.status.clone());
             }
             crate::repair::Event::Failed(message) => {
-                self.install_running = false;
-                self.download.started = None;
-                self.download.repair = None;
-                self.download.stage = DownloadStage::Failed;
-                self.download.error = Some(message.clone());
-                self.status = "修复失败".to_string();
+                self.machine.install_running = false;
+                self.pages.download.started = None;
+                self.pages.download.repair = None;
+                self.pages.download.stage = DownloadStage::Failed;
+                self.pages.download.error = Some(message.clone());
+                self.feed.status = "修复失败".to_string();
                 self.log(format!("修复失败：{message}"));
             }
         }
@@ -650,19 +664,19 @@ impl App {
     pub fn handle_install_event(&mut self, event: InstallEvent) {
         match event {
             InstallEvent::Versions(versions) => {
-                self.download.fetching = false;
+                self.pages.download.fetching = false;
                 // A previous list failure is superseded by this answer.
-                self.download.error = None;
+                self.pages.download.error = None;
                 // A stale list request must not flip a running install back to
                 // the picker or reset its progress.
-                if self.install_running {
+                if self.machine.install_running {
                     return;
                 }
                 self.log(format!("版本列表：{} 个", versions.len()));
-                self.download.all = versions;
-                self.download.stage = DownloadStage::Picking;
-                self.download.apply_filter();
-                self.status = "下载：选择版本与 Loader".to_string();
+                self.pages.download.all = versions;
+                self.pages.download.stage = DownloadStage::Picking;
+                self.pages.download.apply_filter();
+                self.feed.status = "下载：选择版本与 Loader".to_string();
             }
             InstallEvent::Log(line) => {
                 // Only the text: `start_install` already moved the stage, and the
@@ -676,17 +690,18 @@ impl App {
                 loader,
                 bytes,
             } => {
-                self.install_running = false;
+                self.machine.install_running = false;
                 let elapsed = self
+                    .pages
                     .download
                     .started
                     .take()
                     .map_or(Duration::ZERO, |started| started.elapsed());
                 let summary = InstallSummary { elapsed, bytes };
                 let text = summary.text();
-                self.download.installed = Some((version.clone(), loader.clone()));
-                self.download.summary = Some(summary);
-                self.download.stage = DownloadStage::Done;
+                self.pages.download.installed = Some((version.clone(), loader.clone()));
+                self.pages.download.summary = Some(summary);
+                self.pages.download.stage = DownloadStage::Done;
                 self.reload();
                 self.log(format!(
                     "清单已生成：{version}{}，{text}",
@@ -694,16 +709,16 @@ impl App {
                         .as_ref()
                         .map_or_else(String::new, |loader| format!(" + {loader}"))
                 ));
-                self.status = format!("清单已生成：{version}，{text}");
+                self.feed.status = format!("清单已生成：{version}，{text}");
             }
             InstallEvent::Failed(message) => {
-                self.download.fetching = false;
-                self.install_running = false;
-                self.download.started = None;
-                self.download.summary = None;
-                self.download.stage = DownloadStage::Failed;
-                self.download.error = Some(message.clone());
-                self.status = "下载失败".to_string();
+                self.pages.download.fetching = false;
+                self.machine.install_running = false;
+                self.pages.download.started = None;
+                self.pages.download.summary = None;
+                self.pages.download.stage = DownloadStage::Failed;
+                self.pages.download.error = Some(message.clone());
+                self.feed.status = "下载失败".to_string();
                 self.log(format!("下载失败：{message}"));
             }
         }

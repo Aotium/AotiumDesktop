@@ -54,7 +54,7 @@ fn mod_version(id: &str, kind: &str, date: &str) -> crate::modrinth::Version {
 fn fabric_app(root: &Path) -> App {
     write_fabric(root, "1.20.1+fabric", "1.20.1");
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
-    app.selected = 0;
+    app.library.selected = 0;
     app
 }
 
@@ -66,9 +66,16 @@ fn modrinth_rejects_a_vanilla_instance() {
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
     app.open_mods();
 
-    assert_eq!(app.screen, Screen::Mods);
-    assert!(!app.mods.has_fabric_target());
-    assert!(app.mods.list.error.as_deref().unwrap().contains("Fabric"));
+    assert_eq!(app.nav.screen, Screen::Mods);
+    assert!(!app.pages.mods.has_fabric_target());
+    assert!(app
+        .pages
+        .mods
+        .list
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("Fabric"));
     assert!(!app
         .effects()
         .iter()
@@ -82,9 +89,9 @@ fn opening_modrinth_uses_the_selected_instances_game_version() {
     let mut app = fabric_app(root);
     app.open_mods();
 
-    assert_eq!(app.screen, Screen::Mods);
-    assert_eq!(app.mods.dir.as_deref(), Some("1.20.1+fabric"));
-    assert_eq!(app.mods.game_version, "1.20.1");
+    assert_eq!(app.nav.screen, Screen::Mods);
+    assert_eq!(app.pages.mods.dir.as_deref(), Some("1.20.1+fabric"));
+    assert_eq!(app.pages.mods.game_version, "1.20.1");
     assert!(app.effects().iter().any(|effect| matches!(
         effect,
         Effect::SearchMods { game_version, .. } if game_version == "1.20.1"
@@ -104,7 +111,7 @@ fn a_search_result_is_selected_and_its_versions_are_requested() {
         hits: vec![search_hit()],
     });
 
-    assert_eq!(app.mods.list.selected, 0);
+    assert_eq!(app.pages.mods.list.selected, 0);
     assert!(app.effects().iter().any(|effect| matches!(
         effect,
         Effect::FetchModVersions { project_id, .. } if project_id == "AANobbMI"
@@ -133,7 +140,7 @@ fn the_newest_release_is_preselected_and_installable() {
     });
 
     assert_eq!(
-        app.mods.list.version_pick, 1,
+        app.pages.mods.list.version_pick, 1,
         "release wins over a newer beta"
     );
     app.install_selected_mod();
@@ -141,7 +148,7 @@ fn the_newest_release_is_preselected_and_installable() {
         effect,
         Effect::InstallMod { version, .. } if version.id == "release"
     )));
-    assert!(app.mods.installing);
+    assert!(app.pages.mods.installing);
 }
 
 #[test]
@@ -162,8 +169,8 @@ fn an_installed_event_is_reflected_in_the_installed_list() {
         },
     ));
 
-    assert_eq!(app.mods.installed.len(), 1);
-    assert_eq!(app.mods.installed[0].filename, "release.jar");
+    assert_eq!(app.pages.mods.installed.len(), 1);
+    assert_eq!(app.pages.mods.installed[0].filename, "release.jar");
 }
 
 #[test]
@@ -173,17 +180,17 @@ fn the_mod_page_lists_every_fabric_instance_and_switches_its_target() {
     write_fabric(root, "1.20.1+fabric", "1.20.1");
     write_fabric(root, "1.21.1+fabric", "1.21.1");
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
-    app.selected = 0;
+    app.library.selected = 0;
     app.open_mods();
     app.take_effects();
 
-    assert_eq!(app.mods.instances.len(), 2);
-    assert_eq!(app.mods.dir.as_deref(), Some("1.20.1+fabric"));
+    assert_eq!(app.pages.mods.instances.len(), 2);
+    assert_eq!(app.pages.mods.dir.as_deref(), Some("1.20.1+fabric"));
 
     app.select_mod_instance(1);
 
-    assert_eq!(app.mods.dir.as_deref(), Some("1.21.1+fabric"));
-    assert_eq!(app.mods.game_version, "1.21.1");
+    assert_eq!(app.pages.mods.dir.as_deref(), Some("1.21.1+fabric"));
+    assert_eq!(app.pages.mods.game_version, "1.21.1");
     assert!(app.effects().iter().any(|effect| matches!(
         effect,
         Effect::SearchMods { game_version, .. } if game_version == "1.21.1"
@@ -211,6 +218,6 @@ fn a_pack_instances_game_version_comes_from_its_metadata() {
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
     app.open_mods();
 
-    assert_eq!(app.mods.dir.as_deref(), Some(dir));
-    assert_eq!(app.mods.game_version, "1.20.1");
+    assert_eq!(app.pages.mods.dir.as_deref(), Some(dir));
+    assert_eq!(app.pages.mods.game_version, "1.20.1");
 }

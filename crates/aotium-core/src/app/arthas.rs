@@ -35,25 +35,25 @@ impl ArthasUi {
 impl App {
     /// Re-read the installed revision. One marker read, nothing else.
     pub fn refresh_arthas(&mut self) {
-        let Some(path) = crate::arthas::installed(&self.dependencies) else {
-            self.arthas.dep.installed = None;
-            self.arthas.dep.path = None;
+        let Some(path) = crate::arthas::installed(&self.env.dependencies) else {
+            self.pages.arthas.dep.installed = None;
+            self.pages.arthas.dep.path = None;
             return;
         };
-        self.arthas.dep.installed = crate::arthas::revision(&self.dependencies);
+        self.pages.arthas.dep.installed = crate::arthas::revision(&self.env.dependencies);
         // A directory that has the two jars but no readable version is still
         // usable for attach; keep the path and let the card offer a reinstall.
-        self.arthas.dep.path = Some(path);
+        self.pages.arthas.dep.path = Some(path);
     }
 
     /// Ask the loop for the newest Aotium/Arthas `release.json`.
     pub fn start_arthas_check(&mut self) {
-        if self.arthas.fetching || self.arthas.dep.downloading {
+        if self.pages.arthas.fetching || self.pages.arthas.dep.downloading {
             return;
         }
-        let proxy = self.settings.github_proxy.clone();
-        self.arthas.fetching = true;
-        self.arthas.latest_error = None;
+        let proxy = self.config.settings.github_proxy.clone();
+        self.pages.arthas.fetching = true;
+        self.pages.arthas.latest_error = None;
         self.log("Arthas：正在检查 Aotium/Arthas 最新版本");
         self.request(Effect::FetchArthasLatest { proxy });
     }
@@ -63,16 +63,16 @@ impl App {
     /// Without a manifest there is nothing whose hash could be checked, so the
     /// card starts an update check instead of guessing a URL.
     pub fn start_arthas_install(&mut self) {
-        if self.arthas.dep.downloading {
+        if self.pages.arthas.dep.downloading {
             return;
         }
-        let Some(release) = self.arthas.latest.clone() else {
+        let Some(release) = self.pages.arthas.latest.clone() else {
             self.start_arthas_check();
             return;
         };
-        let proxy = self.settings.github_proxy.clone();
-        self.arthas.dep.begin();
-        self.status = format!("Arthas {}：开始下载", release.version);
+        let proxy = self.config.settings.github_proxy.clone();
+        self.pages.arthas.dep.begin();
+        self.feed.status = format!("Arthas {}：开始下载", release.version);
         self.log(format!(
             "Arthas {}（Aotium/Arthas Releases）",
             release.version
@@ -86,9 +86,9 @@ impl App {
         match event {
             LatestEvent::Log(line) => self.log(line),
             LatestEvent::Latest(release) => {
-                self.arthas.fetching = false;
-                self.arthas.latest_error = None;
-                let installed = self.arthas.dep.installed.clone();
+                self.pages.arthas.fetching = false;
+                self.pages.arthas.latest_error = None;
+                let installed = self.pages.arthas.dep.installed.clone();
                 if let Some(installed) = installed {
                     if release.is_newer_than(&installed) {
                         self.log(format!(
@@ -101,11 +101,11 @@ impl App {
                 } else {
                     self.log(format!("Arthas：最新版本 {}", release.version));
                 }
-                self.arthas.latest = Some(release);
+                self.pages.arthas.latest = Some(release);
             }
             LatestEvent::Failed(message) => {
-                self.arthas.fetching = false;
-                self.arthas.latest_error = Some(message.clone());
+                self.pages.arthas.fetching = false;
+                self.pages.arthas.latest_error = Some(message.clone());
                 self.log(format!("Arthas 更新检测失败：{message}"));
             }
         }
@@ -117,20 +117,21 @@ impl App {
         match event {
             InstallEvent::Log(line) => self.log(line),
             InstallEvent::Progress { done, total, speed } => {
-                self.arthas.dep.progress = (done, total, speed);
-                self.status = format!("Arthas：{}", self.arthas.dep.progress_text());
+                self.pages.arthas.dep.progress = (done, total, speed);
+                self.feed.status = format!("Arthas：{}", self.pages.arthas.dep.progress_text());
             }
             InstallEvent::Installed { version, path } => {
-                self.arthas
+                self.pages
+                    .arthas
                     .dep
                     .mark_installed(version.clone(), path.clone());
-                self.arthas.dep.message = Some(format!("Arthas {version} 已安装"));
-                self.status = format!("Arthas {version} 已安装");
+                self.pages.arthas.dep.message = Some(format!("Arthas {version} 已安装"));
+                self.feed.status = format!("Arthas {version} 已安装");
                 self.log(format!("Arthas {version} → {}", path.display()));
             }
             InstallEvent::Failed(message) => {
-                self.arthas.dep.mark_failed(message.clone());
-                self.status = "Arthas 下载失败".to_string();
+                self.pages.arthas.dep.mark_failed(message.clone());
+                self.feed.status = "Arthas 下载失败".to_string();
                 self.log(format!("Arthas 下载失败：{message}"));
             }
         }

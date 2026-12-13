@@ -8,18 +8,18 @@ fn leaving_and_returning_keeps_the_download_picker_where_it_was() {
     let mut app = downloader();
     app.set_download_filter(VersionFilter::Release);
     type_search(&mut app, "1.20");
-    let picked = app.download.picked;
-    assert_eq!(app.download.filter, VersionFilter::Release);
+    let picked = app.pages.download.picked;
+    assert_eq!(app.pages.download.filter, VersionFilter::Release);
 
     app.show_main();
     app.take_effects();
     app.open_download();
 
-    assert_eq!(app.screen, Screen::Download);
-    assert_eq!(app.download.query, "1.20");
-    assert_eq!(app.download.filter, VersionFilter::Release);
-    assert_eq!(app.download.picked, picked);
-    assert_eq!(app.download.stage, DownloadStage::Picking);
+    assert_eq!(app.nav.screen, Screen::Download);
+    assert_eq!(app.pages.download.query, "1.20");
+    assert_eq!(app.pages.download.filter, VersionFilter::Release);
+    assert_eq!(app.pages.download.picked, picked);
+    assert_eq!(app.pages.download.stage, DownloadStage::Picking);
     assert!(!has_fetch_versions(&app), "the list is not requested again");
 }
 
@@ -34,11 +34,11 @@ fn leaving_and_returning_shows_a_running_install_and_its_log() {
     app.show_main();
     app.open_download();
 
-    assert_eq!(app.screen, Screen::Download);
-    assert!(app.install_running);
-    assert_eq!(app.download.stage, DownloadStage::Installing);
+    assert_eq!(app.nav.screen, Screen::Download);
+    assert!(app.machine.install_running);
+    assert_eq!(app.pages.download.stage, DownloadStage::Installing);
     assert!(
-        app.log.iter().any(|line| line.contains("a-1.0.jar")),
+        app.feed.log.iter().any(|line| line.contains("a-1.0.jar")),
         "the aria2 line survives the screen switch"
     );
 }
@@ -48,25 +48,32 @@ fn leaving_and_returning_keeps_the_music_transport_and_cursor() {
     let root = music_home();
     let mut app = music_app(root.path());
     app.open_music();
-    app.music.focus = MusicFocus::Tracks;
-    app.music.cursor = 1;
-    let title = app.music.selected_track().map(|track| track.title.clone());
+    app.pages.music.focus = MusicFocus::Tracks;
+    app.pages.music.cursor = 1;
+    let title = app
+        .pages
+        .music
+        .selected_track()
+        .map(|track| track.title.clone());
     app.music_play_pause();
-    app.music.position = std::time::Duration::from_secs(30);
+    app.pages.music.position = std::time::Duration::from_secs(30);
     app.take_effects();
 
     app.show_main();
     app.open_music();
 
-    assert_eq!(app.screen, Screen::Music);
-    assert!(app.music.playing, "the transport keeps running");
-    assert_eq!(app.music.position, std::time::Duration::from_secs(30));
-    assert_eq!(app.music.cursor, 1);
+    assert_eq!(app.nav.screen, Screen::Music);
+    assert!(app.pages.music.playing, "the transport keeps running");
+    assert_eq!(app.pages.music.position, std::time::Duration::from_secs(30));
+    assert_eq!(app.pages.music.cursor, 1);
     assert_eq!(
-        app.music.selected_track().map(|track| track.title.clone()),
+        app.pages
+            .music
+            .selected_track()
+            .map(|track| track.title.clone()),
         title
     );
-    assert!(app.music.library.is_some());
+    assert!(app.pages.music.library.is_some());
     // Reopening must not stop the queue it was playing.
     assert!(!app
         .ui_requests()
@@ -84,7 +91,7 @@ fn the_java_page_does_not_ask_adoptium_again_while_a_request_is_in_flight() {
     app.show_main();
     app.open_java();
 
-    assert_eq!(app.screen, Screen::Java);
+    assert_eq!(app.nav.screen, Screen::Java);
     assert!(!has_fetch_java_list(&app), "one request, not one per visit");
 }
 
@@ -93,14 +100,14 @@ fn a_loaded_java_list_survives_a_page_switch() {
     let mut app = app();
     app.open_java();
     app.handle_java_event(crate::java::Event::Listed(vec![java_runtime()]));
-    app.java.selected = 0;
+    app.pages.java.selected = 0;
     app.take_effects();
 
     app.show_main();
     app.open_java();
 
-    assert_eq!(app.java.stage, JavaStage::Picking);
-    assert_eq!(app.java.runtimes.len(), 1);
+    assert_eq!(app.pages.java.stage, JavaStage::Picking);
+    assert_eq!(app.pages.java.runtimes.len(), 1);
     assert!(!has_fetch_java_list(&app));
 }
 
@@ -108,13 +115,13 @@ fn a_loaded_java_list_survives_a_page_switch() {
 fn leaving_and_returning_keeps_the_account_cursor() {
     let (_tmp, mut app) = with_accounts();
     app.open_accounts();
-    app.accounts_ui.selected = 1;
-    let selected = app.accounts_ui.selected;
+    app.pages.accounts_ui.selected = 1;
+    let selected = app.pages.accounts_ui.selected;
 
     app.show_main();
     app.open_accounts();
 
-    assert_eq!(app.accounts_ui.selected, selected);
+    assert_eq!(app.pages.accounts_ui.selected, selected);
 }
 
 #[test]

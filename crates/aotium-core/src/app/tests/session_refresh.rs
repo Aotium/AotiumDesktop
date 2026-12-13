@@ -4,14 +4,14 @@ use super::*;
 
 fn signed_in_app(account_file: PathBuf) -> App {
     let mut app = App::new("/mc", "/acc", vec![version("1.20.1")], vec![]);
-    app.accounts = vec![SavedAccount {
+    app.library.accounts = vec![SavedAccount {
         file: account_file.clone(),
         player_name: "Steve".into(),
         copy: 0,
         application: "Minecraft Launcher".into(),
         offline: false,
     }];
-    app.account = Account::SignedIn {
+    app.library.account = Account::SignedIn {
         name: "Steve".into(),
         copy: 0,
         application: "Minecraft Launcher".into(),
@@ -27,9 +27,9 @@ fn a_signed_in_launch_refreshes_before_building_anything() {
     app.request_launch();
     assert_eq!(refresh_effect(&app), Some(PathBuf::from("/acc/Steve.json")));
     assert!(
-        !app.log.iter().any(|line| line.contains("准备启动")),
+        !app.feed.log.iter().any(|line| line.contains("准备启动")),
         "nothing is built before the refresh: {:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -49,7 +49,7 @@ fn a_second_enter_while_refreshing_does_not_queue_another_launch() {
         "one refresh for one launch, got {:?}",
         app.effects()
     );
-    assert!(app.status.contains("刷新"), "{}", app.status);
+    assert!(app.feed.status.contains("刷新"), "{}", app.feed.status);
 }
 
 #[test]
@@ -60,14 +60,15 @@ fn a_signed_out_launch_asks_for_a_login_instead_of_inventing_a_name() {
     // No account and no offline name: nothing may be launched as "Player".
     assert!(refresh_effect(&app).is_none());
     assert!(launch_effect(&mut app).is_none(), "no fake identity");
-    assert_eq!(app.screen, Screen::Login, "the identity list is opened");
-    assert_eq!(app.login.step, LoginStep::Choose);
+    assert_eq!(app.nav.screen, Screen::Login, "the identity list is opened");
+    assert_eq!(app.pages.login.step, LoginStep::Choose);
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("没有账户：先选一种登录方式")),
         "{:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -76,7 +77,7 @@ fn an_offline_session_launches_without_being_asked_again() {
     let tmp = tempfile::tempdir().unwrap();
     let (file, copy) = crate::accounts::save_offline(tmp.path(), "Steve").unwrap();
     let mut app = App::new("/mc", "/acc", vec![version("1.20.1")], vec![]);
-    app.account = Account::Offline {
+    app.library.account = Account::Offline {
         name: "Steve".to_string(),
         copy,
         file,
@@ -106,9 +107,12 @@ fn a_version_without_a_profile_is_refused_before_any_network_work() {
         app.effects()
     );
     assert!(
-        app.log.iter().any(|line| line.contains("安装可能中断")),
+        app.feed
+            .log
+            .iter()
+            .any(|line| line.contains("安装可能中断")),
         "the log must say what to do: {:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -127,13 +131,15 @@ fn a_refreshed_token_is_what_gets_launched() {
     });
     assert!(refresh_effect(&app).is_none());
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("准备启动 1.20.1，正版会话（Steve）")),
         "the refreshed session is what launches: {:?}",
-        app.log
+        app.feed.log
     );
     assert!(app
+        .feed
         .log
         .iter()
         .any(|line| line.contains("令牌已刷新并写回凭据")));
@@ -150,15 +156,20 @@ fn an_expired_session_falls_back_to_offline_with_a_clear_message() {
         reason: "invalid_grant".into(),
     });
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("准备启动 1.20.1，离线（Steve）")),
         "it falls back to offline with the player name: {:?}",
-        app.log
+        app.feed.log
     );
-    assert!(app.log.iter().any(|line| line.contains("登录已失效")));
+    assert!(app.feed.log.iter().any(|line| line.contains("登录已失效")));
     // The follow-up line tells the user what to do about it.
-    assert!(app.log.iter().any(|line| line.contains("到账户页重新登录")));
+    assert!(app
+        .feed
+        .log
+        .iter()
+        .any(|line| line.contains("到账户页重新登录")));
 }
 
 #[test]
@@ -190,11 +201,12 @@ fn a_failed_refresh_uses_the_token_already_on_disk() {
     });
 
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("准备启动 1.20.1，正版会话（Steve）")),
         "the token on disk is used: {:?}",
-        app.log
+        app.feed.log
     );
     assert_eq!(
         launch::Credentials::from_account_file(&file)
@@ -202,7 +214,7 @@ fn a_failed_refresh_uses_the_token_already_on_disk() {
             .access_token,
         "stored"
     );
-    assert!(app.log.iter().any(|line| line.contains("网络超时")));
+    assert!(app.feed.log.iter().any(|line| line.contains("网络超时")));
 }
 
 #[test]
@@ -234,25 +246,28 @@ fn a_failed_refresh_with_an_expired_token_starts_offline() {
 
     // The expired token must not be replayed as a signed-in session.
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("准备启动 1.20.1，离线（Steve）")),
         "{:?}",
-        app.log
+        app.feed.log
     );
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("已保存的登录令牌已过期")),
         "{:?}",
-        app.log
+        app.feed.log
     );
     assert!(
-        !app.log
+        !app.feed
+            .log
             .iter()
             .any(|line| line.contains("正版会话（Steve）")),
         "an expired token must not claim to be a real session: {:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -267,11 +282,12 @@ fn a_failed_refresh_without_a_usable_file_still_starts_offline() {
         reason: "读取失败".into(),
     });
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("准备启动 1.20.1，离线（Steve）")),
         "an unusable file falls back to offline: {:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -315,7 +331,7 @@ fn an_offline_training_run_uses_the_offline_name_and_says_so() {
     let tmp = tempfile::tempdir().unwrap();
     let (file, copy) = crate::accounts::save_offline(tmp.path(), "Steve").unwrap();
     let mut app = App::new("/mc", "/acc", vec![version("1.20.1")], vec![]);
-    app.account = Account::Offline {
+    app.library.account = Account::Offline {
         name: "Steve".to_string(),
         copy,
         file,
@@ -333,10 +349,11 @@ fn an_offline_training_run_uses_the_offline_name_and_says_so() {
     assert_eq!(credentials.username, "Steve");
     assert_eq!(credentials.user_type, "legacy");
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("无法进入正版服务器")),
         "{:?}",
-        app.log
+        app.feed.log
     );
 }

@@ -82,21 +82,23 @@ impl App {
     /// coming back replaces the search context instead of installing into the
     /// previous instance behind the player's back.
     pub fn open_mods(&mut self) {
-        if self.screen == Screen::Login {
+        if self.nav.screen == Screen::Login {
             self.close_login();
         }
-        self.screen = Screen::Mods;
-        self.mods.instances = self.fabric_instances();
+        self.nav.screen = Screen::Mods;
+        self.pages.mods.instances = self.fabric_instances();
         // Follow the home selection only when the current target is gone; the
         // page's own picker is what chooses an install destination afterwards.
-        if !self
-            .mods
-            .dir
-            .as_deref()
-            .is_some_and(|dir| self.mods.instances.iter().any(|entry| entry.dir == dir))
-        {
+        if !self.pages.mods.dir.as_deref().is_some_and(|dir| {
+            self.pages
+                .mods
+                .instances
+                .iter()
+                .any(|entry| entry.dir == dir)
+        }) {
             let home = self.selected_version().map(|version| version.dir.clone());
-            self.mods.instance_pick = self
+            self.pages.mods.instance_pick = self
+                .pages
                 .mods
                 .instances
                 .iter()
@@ -104,26 +106,28 @@ impl App {
                 .unwrap_or(0);
             self.apply_mod_instance();
         } else {
-            self.mods.instance_pick = self
+            self.pages.mods.instance_pick = self
+                .pages
                 .mods
                 .instances
                 .iter()
-                .position(|entry| Some(entry.dir.as_str()) == self.mods.dir.as_deref())
+                .position(|entry| Some(entry.dir.as_str()) == self.pages.mods.dir.as_deref())
                 .unwrap_or(0);
-            self.mods.list.error = None;
-            if let Some(dir) = self.mods.dir.clone() {
-                self.mods.installed = modrinth::installed(&self.root.join("versions").join(&dir));
+            self.pages.mods.list.error = None;
+            if let Some(dir) = self.pages.mods.dir.clone() {
+                self.pages.mods.installed =
+                    modrinth::installed(&self.env.root.join("versions").join(&dir));
             }
         }
-        if self.mods.tab == ModrinthTab::Modpacks {
-            if self.modpacks.list.hits.is_empty() && !self.modpacks.list.searching {
+        if self.pages.mods.tab == ModrinthTab::Modpacks {
+            if self.pages.modpacks.list.hits.is_empty() && !self.pages.modpacks.list.searching {
                 self.search_modpacks();
             }
-        } else if self.mods.dir.is_some() {
-            if self.mods.list.hits.is_empty() && !self.mods.list.searching {
+        } else if self.pages.mods.dir.is_some() {
+            if self.pages.mods.list.hits.is_empty() && !self.pages.mods.list.searching {
                 self.search_mods();
             } else {
-                self.status = format!("Modrinth：{} 个结果", self.mods.list.hits.len());
+                self.feed.status = format!("Modrinth：{} 个结果", self.pages.mods.list.hits.len());
             }
         }
     }
@@ -131,11 +135,12 @@ impl App {
     /// Every installed Fabric instance, sorted by directory for a stable menu.
     fn fabric_instances(&self) -> Vec<FabricInstance> {
         let mut instances = self
+            .library
             .all_versions
             .iter()
             .filter(|version| version.has_profile)
             .filter_map(|version| {
-                let profile = crate::profile::read(&self.root, &version.dir);
+                let profile = crate::profile::read(&self.env.root, &version.dir);
                 let marker = profile
                     .as_ref()
                     .and_then(|profile| profile.loader_id.as_deref());
@@ -145,7 +150,7 @@ impl App {
                         .as_deref()
                         .is_some_and(|class| class.to_ascii_lowercase().contains("fabricmc"));
                 let game_version = crate::modpack::installed_metadata(
-                    &self.root.join("versions").join(&version.dir),
+                    &self.env.root.join("versions").join(&version.dir),
                 )
                 .map(|metadata| metadata.minecraft)
                 .filter(|minecraft| !minecraft.is_empty())
@@ -162,18 +167,18 @@ impl App {
 
     /// Switch the Modrinth page between mods and modpacks.
     pub fn set_modrinth_tab(&mut self, tab: ModrinthTab) {
-        self.mods.tab = tab;
+        self.pages.mods.tab = tab;
         match tab {
             ModrinthTab::Mods => {
-                if self.mods.dir.is_some()
-                    && self.mods.list.hits.is_empty()
-                    && !self.mods.list.searching
+                if self.pages.mods.dir.is_some()
+                    && self.pages.mods.list.hits.is_empty()
+                    && !self.pages.mods.list.searching
                 {
                     self.search_mods();
                 }
             }
             ModrinthTab::Modpacks => {
-                if self.modpacks.list.hits.is_empty() && !self.modpacks.list.searching {
+                if self.pages.modpacks.list.hits.is_empty() && !self.pages.modpacks.list.searching {
                     self.search_modpacks();
                 }
             }
@@ -182,36 +187,43 @@ impl App {
 
     /// Choose the instance a mod is installed into.
     pub fn select_mod_instance(&mut self, index: usize) {
-        if index >= self.mods.instances.len() {
+        if index >= self.pages.mods.instances.len() {
             return;
         }
-        self.mods.instance_pick = index;
+        self.pages.mods.instance_pick = index;
         self.apply_mod_instance();
         self.search_mods();
     }
 
     fn apply_mod_instance(&mut self) {
-        let Some(instance) = self.mods.instances.get(self.mods.instance_pick).cloned() else {
-            self.mods.dir = None;
-            self.mods.game_version.clear();
-            self.mods.installed.clear();
-            self.mods.list.reset();
-            self.mods.list.error = Some("没有可安装的 Fabric 实例".to_string());
-            self.mods.message = None;
+        let Some(instance) = self
+            .pages
+            .mods
+            .instances
+            .get(self.pages.mods.instance_pick)
+            .cloned()
+        else {
+            self.pages.mods.dir = None;
+            self.pages.mods.game_version.clear();
+            self.pages.mods.installed.clear();
+            self.pages.mods.list.reset();
+            self.pages.mods.list.error = Some("没有可安装的 Fabric 实例".to_string());
+            self.pages.mods.message = None;
             return;
         };
-        let changed = self.mods.dir.as_deref() != Some(instance.dir.as_str())
-            || self.mods.game_version != instance.game_version;
-        self.mods.dir = Some(instance.dir.clone());
-        self.mods.game_version = instance.game_version.clone();
-        self.mods.installed = modrinth::installed(&self.root.join("versions").join(&instance.dir));
-        self.mods.list.error = None;
+        let changed = self.pages.mods.dir.as_deref() != Some(instance.dir.as_str())
+            || self.pages.mods.game_version != instance.game_version;
+        self.pages.mods.dir = Some(instance.dir.clone());
+        self.pages.mods.game_version = instance.game_version.clone();
+        self.pages.mods.installed =
+            modrinth::installed(&self.env.root.join("versions").join(&instance.dir));
+        self.pages.mods.list.error = None;
         if changed {
             // A request for the previous instance may still be in flight. It
             // will be ignored by game_version, so let this target start a fresh
             // search instead of waiting on a flag nobody will clear.
-            self.mods.list.reset();
-            self.mods.message = None;
+            self.pages.mods.list.reset();
+            self.pages.mods.message = None;
             self.log(format!(
                 "Modrinth：安装到 {}，Minecraft {}",
                 instance.dir, instance.game_version
@@ -222,85 +234,86 @@ impl App {
     /// Update the search box without touching the network; the search button
     /// calls [`App::search_mods`].
     pub fn set_mods_query(&mut self, query: &str) {
-        self.mods.list.query = query.to_string();
+        self.pages.mods.list.query = query.to_string();
     }
 
     /// Ask Modrinth for Fabric mods for this instance's game version.
     pub fn search_mods(&mut self) {
-        if self.mods.dir.is_none() || self.mods.list.searching {
+        if self.pages.mods.dir.is_none() || self.pages.mods.list.searching {
             return;
         }
-        self.mods.list.begin_search();
-        let query = self.mods.list.query.clone();
-        self.status = if query.trim().is_empty() {
+        self.pages.mods.list.begin_search();
+        let query = self.pages.mods.list.query.clone();
+        self.feed.status = if query.trim().is_empty() {
             "Modrinth：正在获取热门 Fabric 模组".to_string()
         } else {
             format!("Modrinth：正在搜索「{query}」")
         };
         self.request(Effect::SearchMods {
-            game_version: self.mods.game_version.clone(),
+            game_version: self.pages.mods.game_version.clone(),
             query,
         });
     }
 
     /// Select a search result and immediately ask for its compatible versions.
     pub fn select_mods_hit(&mut self, index: usize) {
-        let Some(project_id) = self.mods.list.select_hit(index) else {
+        let Some(project_id) = self.pages.mods.list.select_hit(index) else {
             return;
         };
         self.load_mod_versions(project_id);
     }
 
     fn load_mod_versions(&mut self, project_id: String) {
-        if self.mods.dir.is_none() || !self.mods.list.begin_versions(&project_id) {
+        if self.pages.mods.dir.is_none() || !self.pages.mods.list.begin_versions(&project_id) {
             return;
         }
-        self.status = "Modrinth：正在读取版本".to_string();
+        self.feed.status = "Modrinth：正在读取版本".to_string();
         self.request(Effect::FetchModVersions {
             project_id,
-            game_version: self.mods.game_version.clone(),
+            game_version: self.pages.mods.game_version.clone(),
         });
     }
 
     /// Choose one version from the selected project's list.
     pub fn select_mod_version(&mut self, index: usize) {
-        self.mods.list.select_version(index);
+        self.pages.mods.list.select_version(index);
     }
 
     /// Install the version under the cursor, resolving required dependencies.
     pub fn install_selected_mod(&mut self) {
-        if self.mods.installing {
-            self.status = "Modrinth：已有安装正在进行".to_string();
+        if self.pages.mods.installing {
+            self.feed.status = "Modrinth：已有安装正在进行".to_string();
             return;
         }
-        let Some(dir) = self.mods.dir.clone() else {
+        let Some(dir) = self.pages.mods.dir.clone() else {
             return;
         };
-        let Some(version) = self.mods.selected_version().cloned() else {
-            self.status = "Modrinth：先选择一个可安装版本".to_string();
+        let Some(version) = self.pages.mods.selected_version().cloned() else {
+            self.feed.status = "Modrinth：先选择一个可安装版本".to_string();
             return;
         };
         if version.primary_file().is_none() {
-            self.status = "Modrinth：这个版本没有可安装的 jar".to_string();
+            self.feed.status = "Modrinth：这个版本没有可安装的 jar".to_string();
             return;
         }
         let title = self
+            .pages
             .mods
             .selected_hit()
             .filter(|hit| hit.project_id == version.project_id)
             .map(|hit| hit.title.clone())
             .unwrap_or_else(|| version.name.clone());
-        self.mods.installing = true;
-        self.mods.list.error = None;
-        self.mods.message = Some(format!("正在安装 {title} {}…", version.version_number));
-        self.status = format!("Modrinth：安装 {title} {}", version.version_number);
+        self.pages.mods.installing = true;
+        self.pages.mods.list.error = None;
+        self.pages.mods.message = Some(format!("正在安装 {title} {}…", version.version_number));
+        self.feed.status = format!("Modrinth：安装 {title} {}", version.version_number);
         self.log(format!(
             "安装模组 {title} {}（Minecraft {}）",
-            version.version_number, self.mods.game_version
+            version.version_number, self.pages.mods.game_version
         ));
         self.request(Effect::InstallMod {
-            version_dir: self.root.join("versions").join(&dir),
-            game_version: self.mods.game_version.clone(),
+            version_dir: self.env.root.join("versions").join(&dir),
+            game_version: self.pages.mods.game_version.clone(),
             version: Box::new(version),
             title,
         });
@@ -308,14 +321,15 @@ impl App {
 
     /// Remove a jar this launcher installed. Untracked files are never touched.
     pub fn remove_mod(&mut self, filename: &str) {
-        if self.mods.installing {
-            self.status = "Modrinth：安装进行中，暂时不能移除".to_string();
+        if self.pages.mods.installing {
+            self.feed.status = "Modrinth：安装进行中，暂时不能移除".to_string();
             return;
         }
-        let Some(dir) = self.mods.dir.clone() else {
+        let Some(dir) = self.pages.mods.dir.clone() else {
             return;
         };
         if !self
+            .pages
             .mods
             .installed
             .iter()
@@ -325,7 +339,7 @@ impl App {
         }
         self.log(format!("移除模组 mods/{filename}"));
         self.request(Effect::RemoveMod {
-            version_dir: self.root.join("versions").join(&dir),
+            version_dir: self.env.root.join("versions").join(&dir),
             filename: filename.to_string(),
         });
     }
@@ -335,15 +349,16 @@ impl App {
     pub fn handle_mod_search_event(&mut self, event: modrinth::SearchEvent) {
         match event {
             modrinth::SearchEvent::Loaded { game_version, hits } => {
-                if game_version != self.mods.game_version {
+                if game_version != self.pages.mods.game_version {
                     return;
                 }
-                self.mods.list.finish_search(hits);
-                let found = self.mods.list.hits.len();
-                self.mods.message = Some(format!("找到 {found} 个 Fabric 模组"));
-                self.status = format!("Modrinth：{found} 个结果");
+                self.pages.mods.list.finish_search(hits);
+                let found = self.pages.mods.list.hits.len();
+                self.pages.mods.message = Some(format!("找到 {found} 个 Fabric 模组"));
+                self.feed.status = format!("Modrinth：{found} 个结果");
                 self.log(format!("Modrinth：{found} 个结果"));
                 if let Some(project) = self
+                    .pages
                     .mods
                     .list
                     .hits
@@ -354,9 +369,9 @@ impl App {
                 }
             }
             modrinth::SearchEvent::Failed(message) => {
-                self.mods.list.fail_search(message.clone());
-                self.mods.message = Some("搜索失败".to_string());
-                self.status = format!("Modrinth：搜索失败：{message}");
+                self.pages.mods.list.fail_search(message.clone());
+                self.pages.mods.message = Some("搜索失败".to_string());
+                self.feed.status = format!("Modrinth：搜索失败：{message}");
                 self.log(format!("Modrinth 搜索失败：{message}"));
             }
         }
@@ -369,23 +384,23 @@ impl App {
                 game_version,
                 versions,
             } => {
-                if self.mods.list.versions_for.as_deref() != Some(project_id.as_str())
-                    || game_version != self.mods.game_version
+                if self.pages.mods.list.versions_for.as_deref() != Some(project_id.as_str())
+                    || game_version != self.pages.mods.game_version
                 {
                     return;
                 }
-                self.mods.list.finish_versions(versions);
-                self.mods.message = Some(if self.mods.list.versions.is_empty() {
+                self.pages.mods.list.finish_versions(versions);
+                self.pages.mods.message = Some(if self.pages.mods.list.versions.is_empty() {
                     "没有适用于这个实例的 Fabric 版本".to_string()
                 } else {
-                    format!("{} 个可安装版本", self.mods.list.versions.len())
+                    format!("{} 个可安装版本", self.pages.mods.list.versions.len())
                 });
-                self.status = self.mods.message.clone().unwrap_or_default();
+                self.feed.status = self.pages.mods.message.clone().unwrap_or_default();
             }
             modrinth::VersionsEvent::Failed(message) => {
-                self.mods.list.fail_versions(message.clone());
-                self.mods.message = Some("读取版本失败".to_string());
-                self.status = format!("Modrinth：版本读取失败：{message}");
+                self.pages.mods.list.fail_versions(message.clone());
+                self.pages.mods.message = Some("读取版本失败".to_string());
+                self.feed.status = format!("Modrinth：版本读取失败：{message}");
                 self.log(format!("Modrinth 版本读取失败：{message}"));
             }
         }
@@ -394,11 +409,12 @@ impl App {
     pub fn handle_mod_install_event(&mut self, event: modrinth::InstallEvent) {
         match event {
             modrinth::InstallEvent::Log(line) => {
-                self.status = line.clone();
+                self.feed.status = line.clone();
                 self.log(line);
             }
             modrinth::InstallEvent::Installed(entry) => {
                 if let Some(existing) = self
+                    .pages
                     .mods
                     .installed
                     .iter_mut()
@@ -406,30 +422,31 @@ impl App {
                 {
                     *existing = entry;
                 } else {
-                    self.mods.installed.push(entry);
+                    self.pages.mods.installed.push(entry);
                 }
             }
             modrinth::InstallEvent::Finished { installed, skipped } => {
-                self.mods.installing = false;
-                self.mods.installed = self
+                self.pages.mods.installing = false;
+                self.pages.mods.installed = self
+                    .pages
                     .mods
                     .dir
                     .as_ref()
-                    .map(|dir| modrinth::installed(&self.root.join("versions").join(dir)))
+                    .map(|dir| modrinth::installed(&self.env.root.join("versions").join(dir)))
                     .unwrap_or_default();
-                self.mods.message = Some(if installed == 0 {
+                self.pages.mods.message = Some(if installed == 0 {
                     format!("没有新安装的模组（跳过 {skipped} 个）")
                 } else {
                     format!("安装完成：{installed} 个，跳过 {skipped} 个")
                 });
-                self.status = self.mods.message.clone().unwrap_or_default();
-                self.log(self.status.clone());
+                self.feed.status = self.pages.mods.message.clone().unwrap_or_default();
+                self.log(self.feed.status.clone());
             }
             modrinth::InstallEvent::Failed(message) => {
-                self.mods.installing = false;
-                self.mods.list.error = Some(message.clone());
-                self.mods.message = Some("安装失败".to_string());
-                self.status = "Modrinth：安装失败".to_string();
+                self.pages.mods.installing = false;
+                self.pages.mods.list.error = Some(message.clone());
+                self.pages.mods.message = Some("安装失败".to_string());
+                self.feed.status = "Modrinth：安装失败".to_string();
                 self.log(format!("Modrinth 安装失败：{message}"));
             }
         }
@@ -438,15 +455,16 @@ impl App {
     pub fn handle_mod_remove_event(&mut self, event: modrinth::RemoveEvent) {
         match event {
             modrinth::RemoveEvent::Removed { filename } => {
-                self.mods
+                self.pages
+                    .mods
                     .installed
                     .retain(|entry| entry.filename != filename);
-                self.status = format!("已移除 mods/{filename}");
-                self.log(self.status.clone());
+                self.feed.status = format!("已移除 mods/{filename}");
+                self.log(self.feed.status.clone());
             }
             modrinth::RemoveEvent::Failed(message) => {
-                self.mods.list.error = Some(message.clone());
-                self.status = "Modrinth：移除失败".to_string();
+                self.pages.mods.list.error = Some(message.clone());
+                self.feed.status = "Modrinth：移除失败".to_string();
                 self.log(format!("移除模组失败：{message}"));
             }
         }

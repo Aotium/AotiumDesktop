@@ -12,15 +12,15 @@ impl App {
     pub fn request_launch(&mut self) {
         // Training owns the version directory and its `latest.log`; a second
         // game started now would fight the training run over both.
-        if self.aot.training.is_some() {
-            self.status = "AOT 训练正在进行，结束前不能启动游戏".to_string();
+        if self.pages.aot.training.is_some() {
+            self.feed.status = "AOT 训练正在进行，结束前不能启动游戏".to_string();
             self.log("AOT 训练正在进行：训练和游戏共用同一个版本目录和日志，等训练结束再启动");
             return;
         }
         // A second launch request while the first refresh is still running must not
         // queue another refresh and later start a second game.
-        if self.refreshing.is_some() {
-            self.status = "正在刷新登录令牌，请稍候".to_string();
+        if self.machine.refreshing.is_some() {
+            self.feed.status = "正在刷新登录令牌，请稍候".to_string();
             return;
         }
         let Some(version) = self.selected_version().cloned() else {
@@ -33,7 +33,7 @@ impl App {
         // only after a network round-trip, and the raw "No such file" says
         // nothing about what to do.
         if !version.has_profile {
-            self.status = "版本文件不完整".to_string();
+            self.feed.status = "版本文件不完整".to_string();
             self.log(format!(
                 "启动失败：versions/{0}/{0}.json 不存在（安装可能中断），请右键卸载后重新下载",
                 version.dir
@@ -44,8 +44,8 @@ impl App {
         // A trained version launches with its cache only when every piece the
         // training run recorded is still on disk. Say which it is before the
         // token refresh, so the log explains a slow first launch either way.
-        if let Some(runtimes) = self.launch_options.runtimes.clone() {
-            let version_dir = self.root.join("versions").join(&version.dir);
+        if let Some(runtimes) = self.config.launch_options.runtimes.clone() {
+            let version_dir = self.env.root.join("versions").join(&version.dir);
             match launch::aot_status(&version_dir, &version.dir, &runtimes) {
                 Some(Ok(detail)) => self.log(format!("AOT 缓存：有效（{detail}）")),
                 Some(Err(reason)) => {
@@ -55,15 +55,15 @@ impl App {
             }
         }
 
-        match &self.account {
+        match &self.library.account {
             // By file, never by name: the same player may be signed in several
             // times and only the file says which session's tokens get refreshed.
             Account::SignedIn { file, .. } => {
                 let file = file.clone();
-                self.pending = Some(PendingLaunch::Play);
-                self.status = "刷新登录令牌…".to_string();
+                self.machine.pending = Some(PendingLaunch::Play);
+                self.feed.status = "刷新登录令牌…".to_string();
                 self.log(format!("启动前刷新 {} 的令牌", version.dir));
-                self.refreshing = Some(file.clone());
+                self.machine.refreshing = Some(file.clone());
                 self.request(Effect::RefreshSession(file));
             }
             // The offline account file has no session, so there is nothing to
@@ -92,7 +92,7 @@ impl App {
         let Some((dir, credentials)) = self.command_target() else {
             return;
         };
-        self.status = "正在组装启动命令…".to_string();
+        self.feed.status = "正在组装启动命令…".to_string();
         self.request(Effect::PrepareLaunchCommand { dir, credentials });
     }
 
@@ -110,7 +110,7 @@ impl App {
         if path.extension().is_none() {
             path.set_extension(launch::SCRIPT_EXT);
         }
-        self.status = "正在导出启动脚本…".to_string();
+        self.feed.status = "正在导出启动脚本…".to_string();
         self.request(Effect::ExportLaunchScript {
             dir,
             credentials,
@@ -124,8 +124,8 @@ impl App {
     /// disk is the one the next launch would use anyway. An expired one is
     /// refused instead — it would only get as far as the server list.
     fn command_target(&mut self) -> Option<(String, launch::Credentials)> {
-        if self.refreshing.is_some() {
-            self.status = "正在刷新登录令牌，请稍候".to_string();
+        if self.machine.refreshing.is_some() {
+            self.feed.status = "正在刷新登录令牌，请稍候".to_string();
             return None;
         }
         let Some(version) = self.selected_version().cloned() else {
@@ -139,12 +139,12 @@ impl App {
             ));
             return None;
         }
-        match &self.account {
+        match &self.library.account {
             Account::SignedIn { file, .. } => {
                 match launch::Credentials::from_account_file_if_fresh(file) {
                     Ok(credentials) => Some((version.dir, credentials)),
                     Err(error) => {
-                        self.status = "令牌不可用".to_string();
+                        self.feed.status = "令牌不可用".to_string();
                         self.log(format!(
                             "无法组装命令：{error}；先启动一次游戏或在账户页重新登录"
                         ));
@@ -170,13 +170,13 @@ impl App {
     /// worth re-checking. Read it before [`App::handle_session_event`], which
     /// consumes the field.
     pub fn refreshing_file(&self) -> Option<&Path> {
-        self.refreshing.as_deref()
+        self.machine.refreshing.as_deref()
     }
 
     /// Apply the result of the refresh worker.
     pub fn handle_session_event(&mut self, event: SessionEvent) {
-        let pending_file = self.refreshing.take();
-        let pending = self.pending.take().unwrap_or(PendingLaunch::Play);
+        let pending_file = self.machine.refreshing.take();
+        let pending = self.machine.pending.take().unwrap_or(PendingLaunch::Play);
         match event {
             SessionEvent::Ready {
                 username,
@@ -191,7 +191,7 @@ impl App {
                     self.log(format!("登录状态仍然有效（{username}）"));
                 }
                 // Re-read the account list: the refresh rotated the stored token.
-                self.accounts = accounts::list(&self.accounts_dir);
+                self.library.accounts = accounts::list(&self.env.accounts_dir);
                 let credentials = launch::Credentials {
                     username,
                     uuid,
@@ -205,7 +205,7 @@ impl App {
                 }
             }
             SessionEvent::NeedsSignIn { username, reason } => {
-                self.status = "需要重新登录".to_string();
+                self.feed.status = "需要重新登录".to_string();
                 self.log(format!("登录已失效（{reason}）"));
                 match pending {
                     PendingLaunch::TrainAot { dir } => {
@@ -285,8 +285,8 @@ impl App {
     /// [`launch::spawn_game`] on a worker. This only records what was chosen, so
     /// the front-end never freezes on it.
     pub fn start_game(&mut self, credentials: launch::Credentials) {
-        if self.aot.training.is_some() {
-            self.status = "AOT 训练正在进行，结束前不能启动游戏".to_string();
+        if self.pages.aot.training.is_some() {
+            self.feed.status = "AOT 训练正在进行，结束前不能启动游戏".to_string();
             self.log("AOT 训练正在进行，已取消这次启动");
             return;
         }
@@ -303,7 +303,7 @@ impl App {
             format!("离线（{}）", credentials.username)
         };
         self.log(format!("准备启动 {}，{session}", version.dir));
-        self.status = format!("正在准备启动 {}…", version.dir);
+        self.feed.status = format!("正在准备启动 {}…", version.dir);
         self.request(Effect::Launch {
             dir: version.dir,
             credentials,
@@ -318,17 +318,17 @@ impl App {
                 self.log(line);
             }
             GameEvent::Started { dir, pid } => {
-                self.status = format!("已启动 {dir}");
+                self.feed.status = format!("已启动 {dir}");
                 self.log(format!("游戏进程已启动（pid {pid}）"));
             }
             GameEvent::Failed { reason } => {
-                self.status = "启动失败".to_string();
+                self.feed.status = "启动失败".to_string();
                 self.log(format!("启动失败：{reason}"));
             }
             GameEvent::Exited { dir, pid, status } => match status {
                 Ok(status) => self.handle_game_exit(&dir, pid, status),
                 Err(error) => {
-                    self.status = format!("{dir} 的退出状态未知");
+                    self.feed.status = format!("{dir} 的退出状态未知");
                     self.log(format!("无法等待游戏进程：{error}"));
                 }
             },
@@ -342,20 +342,20 @@ impl App {
     pub fn handle_game_exit(&mut self, dir: &str, pid: u32, status: std::process::ExitStatus) {
         // The session wrote its own logs, options and saves; the size shown in the
         // details pane is no longer the one that was cached.
-        self.size_cache = None;
+        self.machine.size_cache = None;
         match status.code() {
             Some(0) => {
-                self.status = format!("{dir} 已退出");
+                self.feed.status = format!("{dir} 已退出");
                 self.log(format!("{dir}（pid {pid}）已退出"));
             }
             Some(code) => {
-                self.status = format!("{dir} 异常退出（{code}）");
+                self.feed.status = format!("{dir} 异常退出（{code}）");
                 self.log(format!(
                     "{dir} 异常退出（退出码 {code}），崩溃日志在 versions/{dir}/logs/latest.log"
                 ));
             }
             None => {
-                self.status = format!("{dir} 被信号终止");
+                self.feed.status = format!("{dir} 被信号终止");
                 self.log(format!(
                     "{dir} 被信号终止，崩溃日志在 versions/{dir}/logs/latest.log"
                 ));

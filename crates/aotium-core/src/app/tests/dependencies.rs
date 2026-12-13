@@ -7,11 +7,11 @@ use super::*;
 fn opening_the_page_reports_the_pinned_build_and_no_install() {
     let mut app = app();
     app.open_java();
-    assert_eq!(app.screen, Screen::Java);
+    assert_eq!(app.nav.screen, Screen::Java);
     // This machine has a pinned build, and nothing has been downloaded yet.
-    assert_eq!(app.aria2.build, crate::aria2::build());
-    assert!(app.aria2.dep.installed.is_none());
-    assert!(!app.aria2.dep.downloading);
+    assert_eq!(app.pages.aria2.build, crate::aria2::build());
+    assert!(app.pages.aria2.dep.installed.is_none());
+    assert!(!app.pages.aria2.dep.downloading);
     assert!(aria2_effect(&app).is_none());
 }
 
@@ -19,7 +19,7 @@ fn opening_the_page_reports_the_pinned_build_and_no_install() {
 fn the_card_downloads_the_pinned_build_with_the_configured_proxy() {
     let mut app = app();
     app.open_java();
-    app.settings.github_proxy = "gh-proxy.com".to_string();
+    app.config.settings.github_proxy = "gh-proxy.com".to_string();
 
     app.start_aria2_install();
     let (build, proxy) = aria2_effect(&app).expect("a download started");
@@ -28,8 +28,8 @@ fn the_card_downloads_the_pinned_build_with_the_configured_proxy() {
         crate::aria2::build().expect("a build for this platform")
     );
     assert_eq!(proxy, "gh-proxy.com");
-    assert!(app.aria2.dep.downloading);
-    assert!(app.status.contains("aria2"), "{}", app.status);
+    assert!(app.pages.aria2.dep.downloading);
+    assert!(app.feed.status.contains("aria2"), "{}", app.feed.status);
 
     // A second press while it runs must not queue a second download.
     app.start_aria2_install();
@@ -61,23 +61,23 @@ fn progress_then_installed_records_the_version() {
         total: 5 * 1024 * 1024,
         speed: 1024.0 * 1024.0,
     });
-    assert!(app.aria2.dep.progress_text().contains("MiB/s"));
-    assert!(app.status.contains("aria2"), "{}", app.status);
+    assert!(app.pages.aria2.dep.progress_text().contains("MiB/s"));
+    assert!(app.feed.status.contains("aria2"), "{}", app.feed.status);
 
     app.handle_aria2_event(crate::aria2::Event::Installed {
         version: crate::aria2::VERSION.to_string(),
         path: std::path::PathBuf::from("/data/依赖/aria2/aria2c"),
     });
-    assert!(!app.aria2.dep.downloading);
+    assert!(!app.pages.aria2.dep.downloading);
     assert_eq!(
-        app.aria2.dep.installed.as_deref(),
+        app.pages.aria2.dep.installed.as_deref(),
         Some(crate::aria2::VERSION)
     );
     assert_eq!(
-        app.aria2.dep.path.as_deref(),
+        app.pages.aria2.dep.path.as_deref(),
         Some(std::path::Path::new("/data/依赖/aria2/aria2c"))
     );
-    assert!(app.status.contains("已安装"), "{}", app.status);
+    assert!(app.feed.status.contains("已安装"), "{}", app.feed.status);
 }
 
 #[test]
@@ -86,20 +86,23 @@ fn the_update_button_lights_up_only_for_an_older_binary() {
     app.open_java();
 
     // Nothing installed: a download, not an update.
-    assert!(!app.aria2.update_available());
+    assert!(!app.pages.aria2.update_available());
 
     app.handle_aria2_event(crate::aria2::Event::Installed {
         version: crate::aria2::VERSION.to_string(),
         path: std::path::PathBuf::from("/data/依赖/aria2/aria2c"),
     });
-    assert!(!app.aria2.update_available(), "the pinned build is current");
+    assert!(
+        !app.pages.aria2.update_available(),
+        "the pinned build is current"
+    );
 
     app.handle_aria2_event(crate::aria2::Event::Installed {
         version: "1.36.0".to_string(),
         path: std::path::PathBuf::from("/data/依赖/aria2/aria2c"),
     });
     assert!(
-        app.aria2.update_available(),
+        app.pages.aria2.update_available(),
         "an older binary can be updated"
     );
 }
@@ -110,10 +113,13 @@ fn a_failed_download_re_enables_the_button_and_says_why() {
     app.open_java();
     app.start_aria2_install();
     app.handle_aria2_event(crate::aria2::Event::Failed("哈希不匹配".to_string()));
-    assert!(!app.aria2.dep.downloading, "the card must offer a retry");
-    assert_eq!(app.aria2.dep.message.as_deref(), Some("哈希不匹配"));
-    assert_eq!(app.status, "aria2 下载失败");
-    assert!(app.log.iter().any(|line| line.contains("哈希不匹配")));
+    assert!(
+        !app.pages.aria2.dep.downloading,
+        "the card must offer a retry"
+    );
+    assert_eq!(app.pages.aria2.dep.message.as_deref(), Some("哈希不匹配"));
+    assert_eq!(app.feed.status, "aria2 下载失败");
+    assert!(app.feed.log.iter().any(|line| line.contains("哈希不匹配")));
 }
 
 #[test]
@@ -122,16 +128,16 @@ fn a_dead_worker_does_not_leave_the_card_disabled() {
     app.open_java();
     app.start_aria2_install();
     app.handle_task_gone(TaskKind::Aria2Install);
-    assert!(!app.aria2.dep.downloading);
+    assert!(!app.pages.aria2.dep.downloading);
 }
 
 #[test]
 fn the_tiny_remapper_card_starts_with_nothing_installed() {
     let mut app = app();
     app.open_java();
-    assert!(app.tiny_remapper.dep.installed.is_none());
-    assert!(app.tiny_remapper.dep.path.is_none());
-    assert!(!app.tiny_remapper.dep.downloading);
+    assert!(app.pages.tiny_remapper.dep.installed.is_none());
+    assert!(app.pages.tiny_remapper.dep.path.is_none());
+    assert!(!app.pages.tiny_remapper.dep.downloading);
     assert!(!app.tiny_remapper_ready());
     assert!(!tiny_remapper_effect(&app));
 }
@@ -142,8 +148,12 @@ fn the_tiny_remapper_card_downloads_the_pinned_jar_once() {
     app.open_java();
     app.start_tiny_remapper_install();
     assert!(tiny_remapper_effect(&app));
-    assert!(app.tiny_remapper.dep.downloading);
-    assert!(app.status.contains("TinyRemapper"), "{}", app.status);
+    assert!(app.pages.tiny_remapper.dep.downloading);
+    assert!(
+        app.feed.status.contains("TinyRemapper"),
+        "{}",
+        app.feed.status
+    );
 
     // A second press while it runs must not queue a second download.
     app.start_tiny_remapper_install();
@@ -166,34 +176,43 @@ fn tiny_remapper_progress_then_installed_records_the_version() {
         total: 823 * 1024,
         speed: 100.0 * 1024.0,
     });
-    assert!(app.tiny_remapper.dep.progress_text().contains("KiB/s"));
-    assert!(app.status.contains("TinyRemapper"), "{}", app.status);
+    assert!(app
+        .pages
+        .tiny_remapper
+        .dep
+        .progress_text()
+        .contains("KiB/s"));
+    assert!(
+        app.feed.status.contains("TinyRemapper"),
+        "{}",
+        app.feed.status
+    );
 
     app.handle_tiny_remapper_event(crate::tinyremapper::Event::Installed {
         version: crate::tinyremapper::VERSION.to_string(),
         path: std::path::PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
     });
-    assert!(!app.tiny_remapper.dep.downloading);
+    assert!(!app.pages.tiny_remapper.dep.downloading);
     assert_eq!(
-        app.tiny_remapper.dep.installed.as_deref(),
+        app.pages.tiny_remapper.dep.installed.as_deref(),
         Some(crate::tinyremapper::VERSION)
     );
     assert!(app.tiny_remapper_ready());
-    assert!(app.status.contains("已安装"), "{}", app.status);
+    assert!(app.feed.status.contains("已安装"), "{}", app.feed.status);
 }
 
 #[test]
 fn the_tiny_remapper_update_lights_up_only_for_an_older_jar() {
     let mut app = app();
     app.open_java();
-    assert!(!app.tiny_remapper.update_available());
+    assert!(!app.pages.tiny_remapper.update_available());
 
     app.handle_tiny_remapper_event(crate::tinyremapper::Event::Installed {
         version: crate::tinyremapper::VERSION.to_string(),
         path: std::path::PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
     });
     assert!(
-        !app.tiny_remapper.update_available(),
+        !app.pages.tiny_remapper.update_available(),
         "the pinned jar is current"
     );
 
@@ -201,7 +220,7 @@ fn the_tiny_remapper_update_lights_up_only_for_an_older_jar() {
         version: "0.14.1".to_string(),
         path: std::path::PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
     });
-    assert!(app.tiny_remapper.update_available());
+    assert!(app.pages.tiny_remapper.update_available());
 }
 
 #[test]
@@ -211,12 +230,15 @@ fn a_failed_tiny_remapper_download_re_enables_the_button_and_says_why() {
     app.start_tiny_remapper_install();
     app.handle_tiny_remapper_event(crate::tinyremapper::Event::Failed("哈希不匹配".to_string()));
     assert!(
-        !app.tiny_remapper.dep.downloading,
+        !app.pages.tiny_remapper.dep.downloading,
         "the card must offer a retry"
     );
-    assert_eq!(app.tiny_remapper.dep.message.as_deref(), Some("哈希不匹配"));
-    assert_eq!(app.status, "TinyRemapper 下载失败");
-    assert!(app.log.iter().any(|line| line.contains("哈希不匹配")));
+    assert_eq!(
+        app.pages.tiny_remapper.dep.message.as_deref(),
+        Some("哈希不匹配")
+    );
+    assert_eq!(app.feed.status, "TinyRemapper 下载失败");
+    assert!(app.feed.log.iter().any(|line| line.contains("哈希不匹配")));
 }
 
 #[test]
@@ -225,7 +247,7 @@ fn a_dead_tiny_remapper_worker_does_not_leave_the_card_disabled() {
     app.open_java();
     app.start_tiny_remapper_install();
     app.handle_task_gone(TaskKind::TinyRemapperInstall);
-    assert!(!app.tiny_remapper.dep.downloading);
+    assert!(!app.pages.tiny_remapper.dep.downloading);
 }
 
 /// A release the update tests can hand to the card without a network request.
@@ -243,11 +265,11 @@ fn arthas_release(version: &str) -> crate::arthas::Release {
 fn the_arthas_card_starts_with_nothing_installed_and_asks_for_the_manifest() {
     let mut app = app();
     app.open_java();
-    assert!(app.arthas.dep.installed.is_none());
-    assert!(app.arthas.dep.path.is_none());
-    assert!(!app.arthas.dep.downloading);
-    assert!(!app.arthas.update_available());
-    assert!(app.arthas.fetching);
+    assert!(app.pages.arthas.dep.installed.is_none());
+    assert!(app.pages.arthas.dep.path.is_none());
+    assert!(!app.pages.arthas.dep.downloading);
+    assert!(!app.pages.arthas.update_available());
+    assert!(app.pages.arthas.fetching);
     assert!(has_fetch_arthas_latest(&app));
     assert_eq!(arthas_effect(&app), None);
 }
@@ -258,7 +280,7 @@ fn arthas_downloads_the_latest_release_through_the_configured_proxy() {
     app.open_java();
     let release = arthas_release("4.3.6-aotium.2");
     app.handle_arthas_latest_event(crate::arthas::LatestEvent::Latest(release.clone()));
-    app.settings.github_proxy = "gh-proxy.com".to_string();
+    app.config.settings.github_proxy = "gh-proxy.com".to_string();
     app.take_effects();
 
     app.start_arthas_install();
@@ -266,8 +288,12 @@ fn arthas_downloads_the_latest_release_through_the_configured_proxy() {
         arthas_effect(&app),
         Some((release.version.clone(), "gh-proxy.com".to_string()))
     );
-    assert!(app.arthas.dep.downloading);
-    assert!(app.status.contains(&release.version), "{}", app.status);
+    assert!(app.pages.arthas.dep.downloading);
+    assert!(
+        app.feed.status.contains(&release.version),
+        "{}",
+        app.feed.status
+    );
 
     // A second press while it runs must not queue a second download.
     app.start_arthas_install();
@@ -292,20 +318,20 @@ fn arthas_progress_then_installed_records_the_manifest_version() {
         total: 17 * 1024 * 1024,
         speed: 1024.0 * 1024.0,
     });
-    assert!(app.arthas.dep.progress_text().contains("MiB/s"));
-    assert!(app.status.contains("Arthas"), "{}", app.status);
+    assert!(app.pages.arthas.dep.progress_text().contains("MiB/s"));
+    assert!(app.feed.status.contains("Arthas"), "{}", app.feed.status);
 
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
         version: release.version.clone(),
         path: std::path::PathBuf::from("/data/依赖/arthas"),
     });
-    assert!(!app.arthas.dep.downloading);
+    assert!(!app.pages.arthas.dep.downloading);
     assert_eq!(
-        app.arthas.dep.installed.as_deref(),
+        app.pages.arthas.dep.installed.as_deref(),
         Some(release.version.as_str())
     );
-    assert!(!app.arthas.update_available());
-    assert!(app.status.contains("已安装"), "{}", app.status);
+    assert!(!app.pages.arthas.update_available());
+    assert!(app.feed.status.contains("已安装"), "{}", app.feed.status);
 }
 
 #[test]
@@ -318,14 +344,14 @@ fn the_arthas_update_lights_up_for_an_older_revision() {
         version: "4.3.6-aotium.1".to_string(),
         path: std::path::PathBuf::from("/data/依赖/arthas"),
     });
-    assert!(app.arthas.update_available());
+    assert!(app.pages.arthas.update_available());
 
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
         version: release.version,
         path: std::path::PathBuf::from("/data/依赖/arthas"),
     });
     assert!(
-        !app.arthas.update_available(),
+        !app.pages.arthas.update_available(),
         "the newest release is current"
     );
 }
@@ -337,13 +363,17 @@ fn an_arthas_manifest_failure_leaves_the_card_retryable_and_says_why() {
     app.handle_arthas_latest_event(crate::arthas::LatestEvent::Failed(
         "release.json 无法访问".to_string(),
     ));
-    assert!(!app.arthas.fetching);
+    assert!(!app.pages.arthas.fetching);
     assert_eq!(
-        app.arthas.latest_error.as_deref(),
+        app.pages.arthas.latest_error.as_deref(),
         Some("release.json 无法访问")
     );
-    assert!(app.arthas.latest.is_none());
-    assert!(app.log.iter().any(|line| line.contains("更新检测失败")));
+    assert!(app.pages.arthas.latest.is_none());
+    assert!(app
+        .feed
+        .log
+        .iter()
+        .any(|line| line.contains("更新检测失败")));
 
     // Pressing the card's check button asks again; it must not pretend the
     // manifest names a downloadable archive.
@@ -364,10 +394,13 @@ fn a_failed_arthas_download_re_enables_the_button_and_says_why() {
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Failed(
         "哈希不匹配".to_string(),
     ));
-    assert!(!app.arthas.dep.downloading, "the card must offer a retry");
-    assert_eq!(app.arthas.dep.message.as_deref(), Some("哈希不匹配"));
-    assert_eq!(app.status, "Arthas 下载失败");
-    assert!(app.log.iter().any(|line| line.contains("哈希不匹配")));
+    assert!(
+        !app.pages.arthas.dep.downloading,
+        "the card must offer a retry"
+    );
+    assert_eq!(app.pages.arthas.dep.message.as_deref(), Some("哈希不匹配"));
+    assert_eq!(app.feed.status, "Arthas 下载失败");
+    assert!(app.feed.log.iter().any(|line| line.contains("哈希不匹配")));
 }
 
 #[test]
@@ -379,7 +412,7 @@ fn a_dead_arthas_worker_does_not_leave_the_card_disabled() {
     )));
     app.start_arthas_install();
     app.handle_task_gone(TaskKind::ArthasInstall);
-    assert!(!app.arthas.dep.downloading);
+    assert!(!app.pages.arthas.dep.downloading);
 }
 
 #[test]
@@ -387,8 +420,8 @@ fn a_dead_arthas_check_does_not_leave_the_card_checking_forever() {
     let mut app = app();
     app.open_java();
     app.handle_task_gone(TaskKind::ArthasLatest);
-    assert!(!app.arthas.fetching);
-    assert!(app.arthas.latest_error.is_some());
+    assert!(!app.pages.arthas.fetching);
+    assert!(app.pages.arthas.latest_error.is_some());
 }
 
 #[test]
@@ -408,7 +441,7 @@ fn returning_to_dependencies_checks_the_manifest_again() {
         "a release published later must still become an update"
     );
     assert!(
-        app.arthas.latest.is_some(),
+        app.pages.arthas.latest.is_some(),
         "the known release stays visible while the new check runs"
     );
 }

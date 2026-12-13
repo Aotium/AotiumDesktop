@@ -9,8 +9,10 @@
 //! `download`, `java`, `login` and `account_manager`. The child modules are
 //! descendants of this one, so they can reach `App`'s private fields without the
 //! fields being opened to the crate.
+//!
+//! [`App`] itself is grouped rather than flat: see [`env`] for the six groups and
+//! why they are the ones they are.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use std::time::{Duration, Instant};
@@ -22,9 +24,6 @@ use crate::install::{InstallEvent, Loader, RemoteVersion, LOADERS};
 use crate::launch;
 use crate::login::{Identity, LoginEvent};
 use crate::session::SessionEvent;
-
-/// How many log lines to keep before dropping the oldest.
-const LOG_CAPACITY: usize = 500;
 
 /// `12.3 / 49.6 MiB，3.1 MiB/s`, or nothing before the first byte.
 ///
@@ -497,85 +496,35 @@ pub use self::mods::{FabricInstance, ModrinthTab, ModsUi};
 pub use self::music::{MusicFocus, MusicKind, MusicUi, PlayOrder};
 pub use self::tinyremapper::TinyRemapperUi;
 
+use self::env::Machine;
+pub use self::env::{Config, Env, Feed, Library, Nav, Pages};
+
 /// The whole application state.
+///
+/// Seven fields, one per reason the state changes. The screen-specific half
+/// lives in [`Pages`], the queues in [`Machine`], and the paths in [`Env`], so a
+/// handler can borrow its own page mutably next to the environment list it only
+/// reads. See [`crate::app::env`] for what each group owns.
 #[derive(Debug)]
 pub struct App {
-    pub root: PathBuf,
-    pub accounts_dir: PathBuf,
-    /// `data/依赖/java`: the Java runtimes this launcher downloaded, one
-    /// directory per version. Set by `main` from [`crate::paths::Paths`]; the default is
-    /// derived from `accounts_dir` so tests and `AOTIUM_DATA` runs stay self-contained.
-    pub runtimes: PathBuf,
-    /// Every version on disk, including loader bases.
-    pub all_versions: Vec<LocalVersion>,
-    pub accounts: Vec<SavedAccount>,
-    pub selected: usize,
-    pub status: String,
-    /// Rolling log pane contents, oldest first.
-    pub log: VecDeque<String>,
-    /// Lines the pane has seen but the log file has not yet. The main loop drains
-    /// it into `data/日志/aotium.log`; the state machine never touches the disk for
-    /// its own log.
-    pub pending_log: Vec<String>,
-    pub account: Account,
-    pub screen: Screen,
-    /// Where the login overlay returns to when it closes.
-    login_return: Screen,
-    pub login: LoginUi,
-    pub accounts_ui: AccountsUi,
-    pub download: DownloadUi,
-    /// Work the state machine wants the main loop to do. Drained with
-    /// [`App::take_effects`]; empty between iterations.
-    effects: Vec<Effect>,
-    /// Desktop requests, drained with [`App::take_ui_requests`].
-    ui_requests: Vec<UiRequest>,
-    /// The credential file whose refresh is in flight, kept so a failed refresh
-    /// can fall back to the token already on disk.
-    refreshing: Option<PathBuf>,
-    /// Whether that refresh is for a normal launch or an AOT training run.
-    pending: Option<PendingLaunch>,
-    /// Where files come from; shown in the picker title.
-    pub source: crate::install::Source,
-    /// Launch tuning, applied to the next launch.
-    pub launch_options: launch::Options,
-    /// The persisted defaults (`data/配置.toml`): heap, window size, theme, account,
-    /// GitHub proxy. The
-    /// main loop writes this back when it changed.
-    pub settings: crate::settings::Settings,
-    /// The Java picker's state.
-    pub java: JavaUi,
-    /// `data/依赖`: helper programs the launcher downloaded for itself.
-    pub dependencies: PathBuf,
-    /// The aria2 card on the dependency page.
-    pub aria2: Aria2Ui,
-    /// The TinyRemapper card on the dependency page.
-    pub tiny_remapper: TinyRemapperUi,
-    /// The optional Arthas card on the dependency page.
-    pub arthas: ArthasUi,
-    /// The music page's state.
-    pub music: MusicUi,
-    /// The Modrinth page's state.
-    pub mods: ModsUi,
-    /// The Modrinth modpack page's state.
-    pub modpacks: ModpacksUi,
-    /// The settings page's disk-cleaning block.
-    pub disk: DiskUi,
-    /// The AOT training run started from the main page. One at a time: the
-    /// training launches a game, and two JVMs fighting over one version
-    /// directory is not a state the rest of this code knows how to describe.
-    pub aot: AotProgress,
-    /// Version id awaiting the uninstall confirmation, cleared by anything else.
-    uninstall_confirm: Option<String>,
-    /// True from `start_install` until the worker reports Finished/Failed.
-    install_running: bool,
-    /// MDT's `MDT_HOME` when it lives inside this installation's data directory,
-    /// i.e. the download cache a sweep may prune. `None` leaves it alone.
-    pub cache: Option<PathBuf>,
-    /// Last `dir_size` answer, keyed by the version directory it was measured in.
-    size_cache: Option<(PathBuf, u64)>,
+    /// Paths and download source. Read-only after construction.
+    pub env: Env,
+    /// Preferences that get written back to `配置.toml`.
+    pub config: Config,
+    /// What the last scan found, and which row is selected.
+    pub library: Library,
+    /// The status line and the log pane.
+    pub feed: Feed,
+    /// Which screen is on top.
+    pub nav: Nav,
+    /// One field per screen.
+    pub pages: Pages,
+    /// Queued work and in-flight flags.
+    machine: Machine,
 }
 
 mod aot_training;
+mod env;
 mod launching;
 mod main_screen;
 mod uninstall;

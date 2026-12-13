@@ -35,29 +35,35 @@ impl App {
     /// manifest at startup and after the card installs a new build, so this
     /// never touches the disk twice.
     pub fn tiny_remapper_ready(&self) -> bool {
-        self.tiny_remapper.dep.path.is_some()
+        self.pages.tiny_remapper.dep.path.is_some()
     }
 
     /// Re-read the installed jar's manifest. One zip open, nothing else.
     pub fn refresh_tiny_remapper(&mut self) {
-        let Some(path) = crate::tinyremapper::installed(&self.dependencies) else {
-            self.tiny_remapper.dep.installed = None;
-            self.tiny_remapper.dep.path = None;
+        let Some(path) = crate::tinyremapper::installed(&self.env.dependencies) else {
+            self.pages.tiny_remapper.dep.installed = None;
+            self.pages.tiny_remapper.dep.path = None;
             return;
         };
-        self.tiny_remapper.dep.installed = crate::tinyremapper::probe(&path);
+        self.pages.tiny_remapper.dep.installed = crate::tinyremapper::probe(&path);
         // A file that is there but unreadable is still "not installed": the
         // remap would fail on it, so the page must offer to download it again.
-        self.tiny_remapper.dep.path = self.tiny_remapper.dep.installed.is_some().then_some(path);
+        self.pages.tiny_remapper.dep.path = self
+            .pages
+            .tiny_remapper
+            .dep
+            .installed
+            .is_some()
+            .then_some(path);
     }
 
     /// Download (or reinstall) the pinned TinyRemapper.
     pub fn start_tiny_remapper_install(&mut self) {
-        if self.tiny_remapper.dep.downloading {
+        if self.pages.tiny_remapper.dep.downloading {
             return;
         }
-        self.tiny_remapper.dep.begin();
-        self.status = format!("TinyRemapper {}：开始下载", crate::tinyremapper::VERSION);
+        self.pages.tiny_remapper.dep.begin();
+        self.feed.status = format!("TinyRemapper {}：开始下载", crate::tinyremapper::VERSION);
         self.log(format!(
             "TinyRemapper {}（Fabric Maven）",
             crate::tinyremapper::VERSION
@@ -71,20 +77,25 @@ impl App {
         match event {
             Event::Log(line) => self.log(line),
             Event::Progress { done, total, speed } => {
-                self.tiny_remapper.dep.progress = (done, total, speed);
-                self.status = format!("TinyRemapper：{}", self.tiny_remapper.dep.progress_text());
+                self.pages.tiny_remapper.dep.progress = (done, total, speed);
+                self.feed.status = format!(
+                    "TinyRemapper：{}",
+                    self.pages.tiny_remapper.dep.progress_text()
+                );
             }
             Event::Installed { version, path } => {
-                self.tiny_remapper
+                self.pages
+                    .tiny_remapper
                     .dep
                     .mark_installed(version.clone(), path.clone());
-                self.tiny_remapper.dep.message = Some(format!("TinyRemapper {version} 已安装"));
-                self.status = format!("TinyRemapper {version} 已安装");
+                self.pages.tiny_remapper.dep.message =
+                    Some(format!("TinyRemapper {version} 已安装"));
+                self.feed.status = format!("TinyRemapper {version} 已安装");
                 self.log(format!("TinyRemapper {version} → {}", path.display()));
             }
             Event::Failed(message) => {
-                self.tiny_remapper.dep.mark_failed(message.clone());
-                self.status = "TinyRemapper 下载失败".to_string();
+                self.pages.tiny_remapper.dep.mark_failed(message.clone());
+                self.feed.status = "TinyRemapper 下载失败".to_string();
                 self.log(format!("TinyRemapper 下载失败：{message}"));
             }
         }

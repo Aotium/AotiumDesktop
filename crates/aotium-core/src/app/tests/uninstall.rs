@@ -24,13 +24,16 @@ fn uninstall_asks_once_then_removes_the_directory() {
     app.request_uninstall();
     assert!(!root.join("versions/1.20.1").exists());
     assert!(root.join("versions/1.8.9").is_dir(), "neighbour survived");
-    assert_eq!(app.all_versions.len(), 1);
+    assert_eq!(app.library.all_versions.len(), 1);
     assert!(app.uninstall_plan().is_none());
-    assert!(app.status.contains("已卸载"), "{}", app.status);
+    assert!(app.feed.status.contains("已卸载"), "{}", app.feed.status);
     assert!(
-        app.log.iter().any(|line| line.contains("versions/1.20.1")),
+        app.feed
+            .log
+            .iter()
+            .any(|line| line.contains("versions/1.20.1")),
         "log must name the deleted directory: {:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -40,7 +43,7 @@ fn open_folder_targets_the_version_directory() {
     let root = tmp.path();
     write_version(root, "my-instance", r#"{"id":"1.20.1"}"#);
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
-    app.selected = 0;
+    app.library.selected = 0;
 
     app.request_open_folder();
 
@@ -49,7 +52,7 @@ fn open_folder_targets_the_version_directory() {
         app.ui_requests(),
         &[UiRequest::OpenFolder(root.join("versions/my-instance"))]
     );
-    assert!(!app.status.contains("失败"), "{}", app.status);
+    assert!(!app.feed.status.contains("失败"), "{}", app.feed.status);
 }
 
 #[test]
@@ -58,16 +61,16 @@ fn open_folder_refuses_a_directory_that_vanished() {
     let root = tmp.path();
     write_version(root, "1.20.1", r#"{"id":"1.20.1"}"#);
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
-    app.selected = 0;
+    app.library.selected = 0;
     std::fs::remove_dir_all(root.join("versions/1.20.1")).unwrap();
 
     app.request_open_folder();
 
     assert!(app.ui_requests().is_empty(), "nothing to open");
     assert!(
-        app.log.iter().any(|line| line.contains("不存在")),
+        app.feed.log.iter().any(|line| line.contains("不存在")),
         "{:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -78,9 +81,9 @@ fn uninstall_targets_the_directory_not_the_profile_id() {
     // The folder is what exists on disk; the JSON calls itself something else.
     write_version(root, "my-instance", r#"{"id":"1.20.1"}"#);
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
-    app.selected = 0;
-    assert_eq!(app.all_versions[0].id, "1.20.1");
-    assert_eq!(app.all_versions[0].dir, "my-instance");
+    app.library.selected = 0;
+    assert_eq!(app.library.all_versions[0].id, "1.20.1");
+    assert_eq!(app.library.all_versions[0].dir, "my-instance");
 
     app.request_uninstall();
     assert_eq!(
@@ -92,7 +95,7 @@ fn uninstall_targets_the_directory_not_the_profile_id() {
         !root.join("versions/my-instance").exists(),
         "the directory that was listed is the one that must go"
     );
-    assert!(app.all_versions.is_empty());
+    assert!(app.library.all_versions.is_empty());
 }
 
 #[test]
@@ -110,9 +113,9 @@ fn uninstall_takes_dependent_loader_profiles_with_the_base() {
 
     app.request_uninstall();
     assert!(
-        app.status.contains("1.20.1+Fabric0.15.11"),
+        app.feed.status.contains("1.20.1+Fabric0.15.11"),
         "the question must name the dependants: {}",
-        app.status
+        app.feed.status
     );
     app.request_uninstall();
 
@@ -121,7 +124,10 @@ fn uninstall_takes_dependent_loader_profiles_with_the_base() {
         !root.join("versions/1.20.1+Fabric0.15.11").exists(),
         "a profile without its base cannot start, so it goes too"
     );
-    assert!(app.all_versions.is_empty(), "list must not keep stale rows");
+    assert!(
+        app.library.all_versions.is_empty(),
+        "list must not keep stale rows"
+    );
 }
 
 #[test]
@@ -145,9 +151,9 @@ fn uninstalling_a_loader_profile_leaves_its_base_alone() {
         root.join("versions/1.20.1").is_dir(),
         "the vanilla base is a separate install"
     );
-    assert_eq!(app.all_versions.len(), 1);
+    assert_eq!(app.library.all_versions.len(), 1);
     assert_eq!(
-        app.all_versions.len(),
+        app.library.all_versions.len(),
         1,
         "the base is no longer hidden now that nothing inherits it"
     );
@@ -202,63 +208,65 @@ fn uninstall_reclaims_libraries_nothing_else_uses() {
         "only the removed version wanted this jar"
     );
     assert!(
-        app.status.contains("清理库/资源"),
+        app.feed.status.contains("清理库/资源"),
         "the status must report the sweep: {}",
-        app.status
+        app.feed.status
     );
 }
 
 #[test]
 fn a_dead_install_worker_fails_the_progress_screen_instead_of_hanging() {
     let mut app = app();
-    app.install_running = true;
-    app.screen = Screen::Download;
-    app.download.stage = DownloadStage::Installing;
+    app.machine.install_running = true;
+    app.nav.screen = Screen::Download;
+    app.pages.download.stage = DownloadStage::Installing;
 
     app.handle_task_gone(TaskKind::Install);
 
-    assert!(!app.install_running);
-    assert_eq!(app.download.stage, DownloadStage::Failed);
-    assert!(app.download.error.is_some());
+    assert!(!app.machine.install_running);
+    assert_eq!(app.pages.download.stage, DownloadStage::Failed);
+    assert!(app.pages.download.error.is_some());
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("安装后台任务意外结束")),
         "{:?}",
-        app.log
+        app.feed.log
     );
 }
 
 #[test]
 fn a_dead_refresh_worker_does_not_park_every_later_launch() {
     let mut app = app();
-    app.refreshing = Some(PathBuf::from("/acc/Steve.json"));
+    app.machine.refreshing = Some(PathBuf::from("/acc/Steve.json"));
 
     app.handle_task_gone(TaskKind::Session);
 
     // Without this, `request_launch` would answer "正在刷新登录令牌" forever.
-    assert!(app.refreshing.is_none());
+    assert!(app.machine.refreshing.is_none());
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("令牌刷新后台任务意外结束")),
         "{:?}",
-        app.log
+        app.feed.log
     );
 }
 
 #[test]
 fn a_dead_login_worker_leaves_the_waiting_screen() {
     let mut app = app();
-    app.screen = Screen::Login;
-    app.login.step = LoginStep::Waiting {
+    app.nav.screen = Screen::Login;
+    app.pages.login.step = LoginStep::Waiting {
         user_code: "ABCD-EFGH".to_string(),
         url: "https://microsoft.com/link".to_string(),
     };
 
     app.handle_task_gone(TaskKind::Login);
 
-    assert!(matches!(app.login.step, LoginStep::Failed(_)));
+    assert!(matches!(app.pages.login.step, LoginStep::Failed(_)));
 }
 
 #[test]
@@ -266,10 +274,14 @@ fn a_dead_music_worker_is_only_a_log_line() {
     // The audio thread is optional and starts on first use; losing it must not
     // touch status or the screen.
     let mut app = app();
-    let status = app.status.clone();
+    let status = app.feed.status.clone();
     app.handle_task_gone(TaskKind::Music);
-    assert_eq!(app.status, status);
-    assert!(app.log.iter().any(|line| line.contains("音频后台任务")));
+    assert_eq!(app.feed.status, status);
+    assert!(app
+        .feed
+        .log
+        .iter()
+        .any(|line| line.contains("音频后台任务")));
 }
 
 #[test]
@@ -279,40 +291,44 @@ fn the_sweep_result_lands_in_the_log_and_the_uninstall_status() {
     install_with_library(root, "1.20.1", "com/example/own/1.0/own-1.0.jar");
 
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
-    app.selected = 0;
+    app.library.selected = 0;
     app.request_uninstall();
     app.request_uninstall();
     assert!(sweep_effect(&app).is_some());
     assert!(
-        !app.status.contains("清理"),
+        !app.feed.status.contains("清理"),
         "the status is not blocked on the sweep: {}",
-        app.status
+        app.feed.status
     );
 
     flush_cleanup(&mut app);
-    assert!(app.status.starts_with("已卸载"), "{}", app.status);
-    assert!(app.status.contains("清理库/资源"), "{}", app.status);
+    assert!(app.feed.status.starts_with("已卸载"), "{}", app.feed.status);
     assert!(
-        app.log.iter().any(|line| line.contains("清理库/资源")),
+        app.feed.status.contains("清理库/资源"),
+        "{}",
+        app.feed.status
+    );
+    assert!(
+        app.feed.log.iter().any(|line| line.contains("清理库/资源")),
         "{:?}",
-        app.log
+        app.feed.log
     );
 }
 
 #[test]
 fn a_sweep_for_something_else_leaves_the_status_alone() {
     let mut app = app();
-    app.status = "下载：选择版本与 Loader".to_string();
+    app.feed.status = "下载：选择版本与 Loader".to_string();
     app.handle_sweep(cleanup::Sweep {
         files: 3,
         bytes: 30,
         ..cleanup::Sweep::default()
     });
-    assert_eq!(app.status, "下载：选择版本与 Loader");
+    assert_eq!(app.feed.status, "下载：选择版本与 Loader");
     assert!(
-        app.log.iter().any(|line| line.contains("清理库/资源")),
+        app.feed.log.iter().any(|line| line.contains("清理库/资源")),
         "the log still records it: {:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -343,24 +359,26 @@ fn a_size_is_only_reported_once_a_worker_measured_it() {
 fn the_exit_code_of_a_game_session_is_reported() {
     let mut app = app();
     app.handle_game_exit("1.20.1", 4242, exit_status(0));
-    assert_eq!(app.status, "1.20.1 已退出");
+    assert_eq!(app.feed.status, "1.20.1 已退出");
     // The line names the process, so two runs of one version are told apart.
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line == "1.20.1（pid 4242）已退出"),
         "{:?}",
-        app.log
+        app.feed.log
     );
 
     app.handle_game_exit("1.20.1", 4242, exit_status(3));
-    assert_eq!(app.status, "1.20.1 异常退出（3）");
+    assert_eq!(app.feed.status, "1.20.1 异常退出（3）");
     assert!(
-        app.log
+        app.feed
+            .log
             .iter()
             .any(|line| line.contains("versions/1.20.1/logs/latest.log")),
         "the crash pointer is in the log: {:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -403,7 +421,7 @@ fn a_spawned_game_is_watched_with_its_version_directory() {
     app.set_runtimes(runtimes);
     app.start_game(launch::Credentials::offline("Steve"));
 
-    assert_eq!(app.status, "正在准备启动 1.20.1…");
+    assert_eq!(app.feed.status, "正在准备启动 1.20.1…");
     let (dir, credentials) =
         launch_effect(&mut app).expect("the launch is handed to the main loop");
     assert_eq!(dir, "1.20.1");
@@ -411,20 +429,20 @@ fn a_spawned_game_is_watched_with_its_version_directory() {
     // Run exactly what the main loop runs, then feed both events back.
     let mut started = false;
     for event in launch::spawn_game(
-        app.root.clone(),
+        app.env.root.clone(),
         dir,
         credentials,
-        app.launch_options.clone(),
+        app.config.launch_options.clone(),
     ) {
         started |= matches!(event, launch::GameEvent::Started { .. });
         app.handle_game_event(event);
     }
     assert!(started, "the worker reports the process it spawned");
-    assert_eq!(app.status, "1.20.1 已退出");
+    assert_eq!(app.feed.status, "1.20.1 已退出");
     assert!(
-        app.log.iter().any(|line| line.contains("pid")),
+        app.feed.log.iter().any(|line| line.contains("pid")),
         "the pid is logged: {:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -433,7 +451,7 @@ fn uninstall_is_inert_without_versions() {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
     app.request_uninstall();
     assert!(app.uninstall_plan().is_none());
-    assert_eq!(app.status, "扫描 /mc", "status left untouched");
+    assert_eq!(app.feed.status, "扫描 /mc", "status left untouched");
 }
 
 #[test]
@@ -451,8 +469,12 @@ fn uninstall_refuses_ids_that_are_not_one_path_component() {
 
     assert!(canary.is_file(), "`..` escaped the versions directory");
     assert!(root.join("versions").is_dir());
-    assert!(app.status.contains("失败"), "{}", app.status);
-    assert_eq!(app.all_versions.len(), 1, "failed delete keeps the row");
+    assert!(app.feed.status.contains("失败"), "{}", app.feed.status);
+    assert_eq!(
+        app.library.all_versions.len(),
+        1,
+        "failed delete keeps the row"
+    );
 }
 
 #[test]
@@ -465,26 +487,26 @@ fn a_missing_directory_reports_failure_and_keeps_the_row() {
     app.request_uninstall();
     app.request_uninstall();
 
-    assert!(app.status.contains("失败"), "{}", app.status);
-    assert_eq!(app.all_versions.len(), 1);
+    assert!(app.feed.status.contains("失败"), "{}", app.feed.status);
+    assert_eq!(app.library.all_versions.len(), 1);
     assert!(app.uninstall_plan().is_none());
 }
 
 #[test]
 fn every_log_line_is_queued_for_the_log_file() {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
-    app.pending_log.clear();
+    app.feed.pending_log.clear();
     app.log("写入文件的那一行");
-    assert_eq!(app.pending_log, vec!["写入文件的那一行".to_string()]);
+    assert_eq!(app.feed.pending_log, vec!["写入文件的那一行".to_string()]);
 }
 
 #[test]
 fn log_is_capped() {
     let mut app = app();
-    for i in 0..(LOG_CAPACITY + 10) {
+    for i in 0..(Feed::CAPACITY + 10) {
         app.log(format!("line {i}"));
     }
-    assert_eq!(app.log.len(), LOG_CAPACITY);
-    assert_eq!(app.log.back().unwrap(), "line 509");
-    assert_eq!(app.log.front().unwrap(), "line 10");
+    assert_eq!(app.feed.log.len(), Feed::CAPACITY);
+    assert_eq!(app.feed.log.back().unwrap(), "line 509");
+    assert_eq!(app.feed.log.front().unwrap(), "line 10");
 }

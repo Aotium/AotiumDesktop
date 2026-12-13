@@ -136,24 +136,32 @@ impl App {
         // Re-derive the version list: versions are installed and removed while
         // the page is closed, and the list is the one thing that must not go
         // stale. Everything else below is kept.
-        self.music.versions = self
+        self.pages.music.versions = self
+            .library
             .all_versions
             .iter()
             .filter(|version| version.has_profile)
             .map(|version| version.dir.clone())
             .collect();
-        self.music.selected = previous
+        self.pages.music.selected = previous
             .as_deref()
-            .and_then(|dir| self.music.versions.iter().position(|name| name == dir))
+            .and_then(|dir| {
+                self.pages
+                    .music
+                    .versions
+                    .iter()
+                    .position(|name| name == dir)
+            })
             .unwrap_or_else(|| {
-                self.music
+                self.pages
+                    .music
                     .selected
-                    .min(self.music.versions.len().saturating_sub(1))
+                    .min(self.pages.music.versions.len().saturating_sub(1))
             });
-        self.screen = Screen::Music;
+        self.nav.screen = Screen::Music;
 
-        let moved = previous.as_deref() != self.music.selected_version();
-        let never_loaded = self.music.library.is_none() && self.music.message.is_none();
+        let moved = previous.as_deref() != self.pages.music.selected_version();
+        let never_loaded = self.pages.music.library.is_none() && self.pages.music.message.is_none();
         if moved || never_loaded {
             self.log("打开音乐界面");
             self.reload_music();
@@ -162,28 +170,28 @@ impl App {
 
     /// The version the page shows.
     fn state_version_selection(&self) -> Option<String> {
-        self.music.selected_version().map(str::to_string)
+        self.pages.music.selected_version().map(str::to_string)
     }
 
     /// Rescan the selected version with the current kind. Called on every
     /// selection change: the list must always describe what is under the cursor.
     pub fn reload_music(&mut self) {
-        self.music.cursor = 0;
-        self.music.library = None;
-        self.music.message = None;
+        self.pages.music.cursor = 0;
+        self.pages.music.library = None;
+        self.pages.music.message = None;
         // A different version or a different half of the soundtrack is a
         // different queue: nothing from the old one may keep playing.
         self.stop_transport();
-        let Some(version) = self.music.selected_version().map(str::to_string) else {
+        let Some(version) = self.pages.music.selected_version().map(str::to_string) else {
             let message = "没有已安装的版本".to_string();
-            self.status = message.clone();
-            self.music.message = Some(message);
+            self.feed.status = message.clone();
+            self.pages.music.message = Some(message);
             return;
         };
-        match crate::music::scan(&self.root, &version, self.music.kind) {
+        match crate::music::scan(&self.env.root, &version, self.pages.music.kind) {
             Ok(library) => {
                 let missing = library.missing();
-                self.status = format!(
+                self.feed.status = format!(
                     "{}，{} {} 首{}",
                     version,
                     library.kind.label(),
@@ -194,37 +202,37 @@ impl App {
                         String::new()
                     }
                 );
-                self.music.library = Some(library);
+                self.pages.music.library = Some(library);
                 self.load_track_duration();
             }
             Err(error) => {
                 let message = error.to_string();
-                self.status = message.clone();
-                self.music.message = Some(message);
+                self.feed.status = message.clone();
+                self.pages.music.message = Some(message);
             }
         }
     }
 
     /// Switch between discs and background music, then rescan.
     pub fn set_music_kind(&mut self, kind: MusicKind) {
-        if self.music.kind == kind {
+        if self.pages.music.kind == kind {
             return;
         }
-        self.music.kind = kind;
+        self.pages.music.kind = kind;
         self.reload_music();
     }
 
     /// Pick a version by index (a click, or a key that jumped).
     pub fn select_music_version(&mut self, index: usize) {
-        if self.music.versions.is_empty() {
+        if self.pages.music.versions.is_empty() {
             return;
         }
-        let index = index.min(self.music.versions.len() - 1);
-        if index == self.music.selected {
+        let index = index.min(self.pages.music.versions.len() - 1);
+        if index == self.pages.music.selected {
             return;
         }
-        self.music.selected = index;
-        self.music.focus = MusicFocus::Versions;
+        self.pages.music.selected = index;
+        self.pages.music.focus = MusicFocus::Versions;
         self.reload_music();
     }
 
@@ -233,68 +241,70 @@ impl App {
     /// Moving the cursor is picking a track: the list has no separate "current"
     /// marker, so whatever is under the cursor is what plays.
     pub fn select_music_track(&mut self, index: usize) {
-        let Some(library) = &self.music.library else {
+        let Some(library) = &self.pages.music.library else {
             return;
         };
         if index >= library.tracks.len() {
             return;
         }
         let track = &library.tracks[index];
-        self.music.cursor = index;
-        self.music.position = Duration::ZERO;
-        self.music.duration = crate::music::duration(&track.path);
-        self.status = format!("{}，{}", track.group, track.title);
+        self.pages.music.cursor = index;
+        self.pages.music.position = Duration::ZERO;
+        self.pages.music.duration = crate::music::duration(&track.path);
+        self.feed.status = format!("{}，{}", track.group, track.title);
         // Picking a track while the transport runs restarts it at the new one.
-        if self.music.playing {
+        if self.pages.music.playing {
             self.play_current();
         }
     }
 
     /// Read the length of the track under the cursor, leaving the position be.
     fn load_track_duration(&mut self) {
-        self.music.position = Duration::ZERO;
-        self.music.duration = self
+        self.pages.music.position = Duration::ZERO;
+        self.pages.music.duration = self
+            .pages
             .music
             .selected_track()
             .and_then(|track| crate::music::duration(&track.path));
     }
 
     fn stop_transport(&mut self) {
-        if self.music.playing {
+        if self.pages.music.playing {
             self.request_ui(UiRequest::Audio(crate::audio::Command::Stop));
         }
-        self.music.playing = false;
-        self.music.position = Duration::ZERO;
-        self.music.duration = None;
+        self.pages.music.playing = false;
+        self.pages.music.position = Duration::ZERO;
+        self.pages.music.duration = None;
     }
 
     /// Ask the worker to play the track under the cursor from its start.
     fn play_current(&mut self) {
-        let Some(track) = self.music.selected_track() else {
+        let Some(track) = self.pages.music.selected_track() else {
             return;
         };
         let command = crate::audio::Command::Play {
             path: track.path.clone(),
-            start: self.music.position,
+            start: self.pages.music.position,
         };
-        let volume = self.music.volume;
+        let volume = self.pages.music.volume;
         self.request_ui(UiRequest::Audio(crate::audio::Command::Volume(volume)));
         self.request_ui(UiRequest::Audio(command));
-        self.music.playing = true;
+        self.pages.music.playing = true;
     }
 
     /// The play/pause button.
     pub fn music_play_pause(&mut self) {
-        if self.music.selected_track().is_none() {
-            self.status = "先选一个已安装的版本".to_string();
+        if self.pages.music.selected_track().is_none() {
+            self.feed.status = "先选一个已安装的版本".to_string();
             return;
         }
-        if self.music.playing {
-            self.music.playing = false;
+        if self.pages.music.playing {
+            self.pages.music.playing = false;
             self.request_ui(UiRequest::Audio(crate::audio::Command::Pause));
-            self.status = format!(
+            self.feed.status = format!(
                 "已暂停，{}",
-                self.music
+                self.pages
+                    .music
                     .selected_track()
                     .map_or("", |track| track.title.as_str())
             );
@@ -303,16 +313,18 @@ impl App {
         // Pressing play at the end of a track starts it over rather than sitting
         // there with the bar full.
         if self
+            .pages
             .music
             .duration
-            .is_some_and(|duration| self.music.position >= duration)
+            .is_some_and(|duration| self.pages.music.position >= duration)
         {
-            self.music.position = Duration::ZERO;
+            self.pages.music.position = Duration::ZERO;
         }
         self.play_current();
-        self.status = format!(
+        self.feed.status = format!(
             "播放，{}",
-            self.music
+            self.pages
+                .music
                 .selected_track()
                 .map_or("", |track| track.title.as_str())
         );
@@ -320,16 +332,17 @@ impl App {
 
     /// Play the track under the cursor from the beginning.
     pub fn music_play_selected(&mut self) {
-        let cursor = self.music.cursor;
+        let cursor = self.pages.music.cursor;
         self.select_music_track(cursor);
         // `select_music_track` restarts only when the transport already runs; the
         // button path wants it started either way.
-        if !self.music.playing {
+        if !self.pages.music.playing {
             self.play_current();
         }
-        self.status = format!(
+        self.feed.status = format!(
             "播放，{}",
-            self.music
+            self.pages
+                .music
                 .selected_track()
                 .map_or("", |track| track.title.as_str())
         );
@@ -337,34 +350,35 @@ impl App {
 
     /// Jump to a point of the current track, as a fraction of its length.
     pub fn music_seek(&mut self, fraction: f32) {
-        let Some(duration) = self.music.duration else {
+        let Some(duration) = self.pages.music.duration else {
             return;
         };
         let fraction = fraction.clamp(0.0, 1.0);
-        self.music.position = duration.mul_f32(fraction);
-        if self.music.playing {
+        self.pages.music.position = duration.mul_f32(fraction);
+        if self.pages.music.playing {
             self.request_ui(UiRequest::Audio(crate::audio::Command::Seek(
-                self.music.position,
+                self.pages.music.position,
             )));
         }
     }
 
     pub fn music_set_volume(&mut self, volume: f32) {
-        self.music.volume = volume.clamp(0.0, 1.0);
+        self.pages.music.volume = volume.clamp(0.0, 1.0);
         self.request_ui(UiRequest::Audio(crate::audio::Command::Volume(
-            self.music.volume,
+            self.pages.music.volume,
         )));
     }
 
     /// The order button: 顺序 → 单曲 → 随机 → 顺序.
     pub fn music_toggle_order(&mut self) {
-        self.music.order = self.music.order.toggled();
-        self.status = format!("播放顺序：{}", self.music.order.label());
+        self.pages.music.order = self.pages.music.order.toggled();
+        self.feed.status = format!("播放顺序：{}", self.pages.music.order.label());
     }
 
     /// Recompute which track follows the current one.
     fn next_index(&mut self) -> usize {
         let count = self
+            .pages
             .music
             .library
             .as_ref()
@@ -372,23 +386,23 @@ impl App {
         if count == 0 {
             return 0;
         }
-        match self.music.order {
-            PlayOrder::One => self.music.cursor,
-            PlayOrder::Sequential => (self.music.cursor + 1) % count,
+        match self.pages.music.order {
+            PlayOrder::One => self.pages.music.cursor,
+            PlayOrder::Sequential => (self.pages.music.cursor + 1) % count,
             PlayOrder::Shuffle => {
                 // Xorshift64: enough to avoid the same track twice, and it keeps
                 // the core free of an RNG dependency.
-                let mut state = self.music.shuffle | 1;
+                let mut state = self.pages.music.shuffle | 1;
                 state ^= state << 13;
                 state ^= state >> 7;
                 state ^= state << 17;
-                self.music.shuffle = state;
+                self.pages.music.shuffle = state;
                 // `% (count - 1)` then skip over the current track: never picks
                 // what is already playing.
                 let pick = (state % (count as u64 - 1).max(1)) as usize;
                 if count == 1 {
-                    self.music.cursor
-                } else if pick < self.music.cursor {
+                    self.pages.music.cursor
+                } else if pick < self.pages.music.cursor {
                     pick
                 } else {
                     pick + 1
@@ -405,14 +419,14 @@ impl App {
             crate::audio::Event::Progress(position) => {
                 // The device's clock is the transport: what it says is where the
                 // bar and the time label go.
-                if self.music.playing && position != self.music.position {
-                    self.music.position = position;
+                if self.pages.music.playing && position != self.pages.music.position {
+                    self.pages.music.position = position;
                     return true;
                 }
                 false
             }
             crate::audio::Event::Finished => {
-                if !self.music.playing {
+                if !self.pages.music.playing {
                     return false;
                 }
                 // The queue decides what follows. The transport stays running, so
@@ -422,8 +436,8 @@ impl App {
                 true
             }
             crate::audio::Event::Failed(message) => {
-                self.music.playing = false;
-                self.status = message.clone();
+                self.pages.music.playing = false;
+                self.feed.status = message.clone();
                 self.log(message);
                 true
             }

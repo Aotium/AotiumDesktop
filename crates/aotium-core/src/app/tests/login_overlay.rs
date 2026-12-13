@@ -6,21 +6,24 @@ use super::*;
 fn official_identity_starts_on_enter_without_an_app_id() {
     let mut app = app();
     app.open_login();
-    assert_eq!(app.screen, Screen::Login);
-    assert!(app.login.identity().is_some(), "official needs no input");
+    assert_eq!(app.nav.screen, Screen::Login);
+    assert!(
+        app.pages.login.identity().is_some(),
+        "official needs no input"
+    );
 
     app.confirm_login_choice();
     assert_eq!(login_effect(&app), Some(Identity::Official));
-    assert!(matches!(app.login.step, LoginStep::Waiting { .. }));
+    assert!(matches!(app.pages.login.step, LoginStep::Waiting { .. }));
 }
 
 #[test]
 fn custom_identity_opens_an_input_and_refuses_to_start_empty() {
     let mut app = app();
     app.open_login();
-    app.login.choice = 1;
+    app.pages.login.choice = 1;
     app.confirm_login_choice();
-    assert_eq!(app.login.step, LoginStep::AppId);
+    assert_eq!(app.pages.login.step, LoginStep::AppId);
     assert!(login_effect(&app).is_none());
 
     // Confirming an empty field must not start a login (and must not fall back
@@ -28,9 +31,9 @@ fn custom_identity_opens_an_input_and_refuses_to_start_empty() {
     app.confirm_login_app_id();
     assert!(login_effect(&app).is_none(), "empty app id must not start");
     assert!(
-        app.status.contains("app id"),
+        app.feed.status.contains("app id"),
         "the status has to point at the field: {}",
-        app.status
+        app.feed.status
     );
 
     app.set_login_app_id("c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb");
@@ -48,13 +51,13 @@ fn custom_identity_opens_an_input_and_refuses_to_start_empty() {
 fn the_back_button_returns_to_the_identity_list() {
     let mut app = app();
     app.open_login();
-    app.login.choice = 1;
+    app.pages.login.choice = 1;
     app.confirm_login_choice();
-    assert_eq!(app.login.step, LoginStep::AppId);
+    assert_eq!(app.pages.login.step, LoginStep::AppId);
 
     app.back_to_login_choice();
-    assert_eq!(app.login.step, LoginStep::Choose);
-    assert_eq!(app.screen, Screen::Login);
+    assert_eq!(app.pages.login.step, LoginStep::Choose);
+    assert_eq!(app.nav.screen, Screen::Login);
     assert!(login_effect(&app).is_none());
 }
 
@@ -88,17 +91,17 @@ key = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
 "#,
     );
     app.open_login();
-    app.login.choice = 1;
+    app.pages.login.choice = 1;
     app.confirm_login_choice();
-    assert_eq!(app.login.step, LoginStep::AppId);
+    assert_eq!(app.pages.login.step, LoginStep::AppId);
     assert!(
-        app.login.app_ids_error.is_none(),
+        app.pages.login.app_ids_error.is_none(),
         "{:?}",
-        app.login.app_ids_error
+        app.pages.login.app_ids_error
     );
     // The screen shows the field and the list at once, so the file is read
     // before the first key arrives.
-    assert_eq!(app.login.app_ids.len(), 2);
+    assert_eq!(app.pages.login.app_ids.len(), 2);
     assert!(
         login_effect(&app).is_none(),
         "opening the screen must not start a login"
@@ -106,7 +109,7 @@ key = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
 
     // The first row is preselected; picking the second and confirming with an
     // empty field takes that row.
-    app.login.app_id_choice = 1;
+    app.pages.login.app_id_choice = 1;
     app.confirm_login_app_id();
     assert_eq!(
         login_effect(&app),
@@ -115,8 +118,8 @@ key = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
             app_id: "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb".to_string(),
         })
     );
-    assert!(matches!(app.login.step, LoginStep::Waiting { .. }));
-    assert!(app.status.contains("Prism"), "{}", app.status);
+    assert!(matches!(app.pages.login.step, LoginStep::Waiting { .. }));
+    assert!(app.feed.status.contains("Prism"), "{}", app.feed.status);
 }
 
 #[test]
@@ -127,19 +130,24 @@ fn a_missing_app_id_file_is_reported_and_never_signs_in() {
     let mut app = App::new("/mc", accounts, vec![version("a")], Vec::new());
 
     app.open_login();
-    app.login.choice = 1;
+    app.pages.login.choice = 1;
     app.confirm_login_choice();
-    assert_eq!(app.login.step, LoginStep::AppId);
-    let error = app.login.app_ids_error.clone().expect("an error is shown");
+    assert_eq!(app.pages.login.step, LoginStep::AppId);
+    let error = app
+        .pages
+        .login
+        .app_ids_error
+        .clone()
+        .expect("an error is shown");
     assert!(error.contains("azure_app_ids.toml"), "{error}");
 
     // Confirming an empty list says why instead of starting a login.
     app.confirm_login_app_id();
     assert!(login_effect(&app).is_none());
     assert!(
-        app.status.contains("未找到") || app.status.contains("没有可用"),
+        app.feed.status.contains("未找到") || app.feed.status.contains("没有可用"),
         "{}",
-        app.status
+        app.feed.status
     );
 }
 
@@ -147,11 +155,16 @@ fn a_missing_app_id_file_is_reported_and_never_signs_in() {
 fn a_malformed_app_id_file_is_reported() {
     let (_tmp, mut app) = saved_app("api_keys = 1\n");
     app.open_login();
-    app.login.choice = 1;
+    app.pages.login.choice = 1;
     app.confirm_login_choice();
-    let error = app.login.app_ids_error.clone().expect("an error is shown");
+    let error = app
+        .pages
+        .login
+        .app_ids_error
+        .clone()
+        .expect("an error is shown");
     assert!(error.contains("解析失败"), "{error}");
-    assert!(app.login.app_ids.is_empty());
+    assert!(app.pages.login.app_ids.is_empty());
 }
 
 #[test]
@@ -177,12 +190,16 @@ fn success_event_updates_the_header_and_the_account_list() {
     });
 
     assert_eq!(
-        app.account.label(),
+        app.library.account.label(),
         "Steve，Minecraft Launcher",
         "header reflects the new session"
     );
-    assert_eq!(app.accounts.len(), 1, "account list is refreshed from disk");
-    assert!(matches!(app.login.step, LoginStep::Done { .. }));
+    assert_eq!(
+        app.library.accounts.len(),
+        1,
+        "account list is refreshed from disk"
+    );
+    assert!(matches!(app.pages.login.step, LoginStep::Done { .. }));
 }
 
 /// The same player signed in twice, through two different identities.
@@ -208,7 +225,7 @@ fn with_two_steves() -> (tempfile::TempDir, App) {
     )
     .unwrap();
     let mut app = App::new("/mc", &dir, vec![version("1.20.1")], accounts::list(&dir));
-    app.accounts_ui.selected = 1;
+    app.pages.accounts_ui.selected = 1;
     app.activate_selected_account();
     (tmp, app)
 }
@@ -217,18 +234,23 @@ fn with_two_steves() -> (tempfile::TempDir, App) {
 fn signing_in_twice_keeps_both_sessions_and_the_new_one_wins() {
     let (tmp, mut app) = with_two_steves();
     assert_eq!(
-        app.accounts.len(),
+        app.library.accounts.len(),
         2,
         "the second login must not replace the first"
     );
-    assert_eq!(app.account.label(), "Steve (1)，HMCL");
-    assert!(app.account.file().unwrap().ends_with("Steve (1).json"));
+    assert_eq!(app.library.account.label(), "Steve (1)，HMCL");
+    assert!(app
+        .library
+        .account
+        .file()
+        .unwrap()
+        .ends_with("Steve (1).json"));
 
     // Opening the manager highlights the numbered session, not the first
     // account that happens to share the name.
     app.open_accounts();
-    assert_eq!(app.accounts_ui.selected, 1);
-    assert_eq!(app.accounts[1].copy, 1);
+    assert_eq!(app.pages.accounts_ui.selected, 1);
+    assert_eq!(app.library.accounts[1].copy, 1);
 
     // And a fresh sign-in of that same player lands on the next number.
     let third = accounts::save(
@@ -245,10 +267,10 @@ fn signing_in_twice_keeps_both_sessions_and_the_new_one_wins() {
         application: "Prism".to_string(),
         file: third,
     });
-    assert_eq!(app.account.label(), "Steve (2)，Prism");
-    assert_eq!(app.accounts.len(), 3);
-    assert_eq!(app.accounts_ui.selected, 2);
-    match &app.login.step {
+    assert_eq!(app.library.account.label(), "Steve (2)，Prism");
+    assert_eq!(app.library.accounts.len(), 3);
+    assert_eq!(app.pages.accounts_ui.selected, 2);
+    match &app.pages.login.step {
         LoginStep::Done { player, .. } => assert_eq!(player, "Steve (2)"),
         other => panic!("unexpected step: {other:?}"),
     }
@@ -271,30 +293,34 @@ fn removing_one_session_leaves_the_other_signed_in() {
     let (_tmp, mut app) = with_two_steves();
     app.open_accounts();
     // Remove the first Steve while the second one is active.
-    app.accounts_ui.selected = 0;
+    app.pages.accounts_ui.selected = 0;
     app.remove_selected_account();
     app.remove_selected_account();
 
-    assert_eq!(app.accounts.len(), 1);
+    assert_eq!(app.library.accounts.len(), 1);
     assert_eq!(
-        app.account.label(),
+        app.library.account.label(),
         "Steve (1)，HMCL",
         "the session survived"
     );
-    assert!(app.status.contains("已移除 Steve"), "{}", app.status);
+    assert!(
+        app.feed.status.contains("已移除 Steve"),
+        "{}",
+        app.feed.status
+    );
 }
 
 #[test]
 fn removing_the_active_session_signs_out_even_if_a_namesake_remains() {
     let (_tmp, mut app) = with_two_steves();
     app.open_accounts();
-    app.accounts_ui.selected = app.accounts.len() - 1;
+    app.pages.accounts_ui.selected = app.library.accounts.len() - 1;
     app.remove_selected_account();
     app.remove_selected_account();
 
-    assert_eq!(app.account, Account::SignedOut);
-    assert_eq!(app.accounts.len(), 1, "the namesake is not touched");
-    assert_eq!(app.accounts[0].label(), "Steve，Minecraft Launcher");
+    assert_eq!(app.library.account, Account::SignedOut);
+    assert_eq!(app.library.accounts.len(), 1, "the namesake is not touched");
+    assert_eq!(app.library.accounts[0].label(), "Steve，Minecraft Launcher");
 }
 
 #[test]
@@ -302,11 +328,11 @@ fn failure_event_shows_the_reason() {
     let mut app = app();
     app.open_login();
     app.handle_login_event(LoginEvent::Failed("网络不可达".to_string()));
-    match &app.login.step {
+    match &app.pages.login.step {
         LoginStep::Failed(message) => assert_eq!(message, "网络不可达"),
         other => panic!("unexpected step: {other:?}"),
     }
-    assert!(app.log.iter().any(|line| line.contains("网络不可达")));
+    assert!(app.feed.log.iter().any(|line| line.contains("网络不可达")));
 }
 
 #[test]
@@ -333,18 +359,18 @@ fn launching_without_a_managed_runtime_says_where_to_get_one() {
     let (dir, credentials) =
         launch_effect(&mut app).expect("the launch is handed to the main loop");
     for event in launch::spawn_game(
-        app.root.clone(),
+        app.env.root.clone(),
         dir,
         credentials,
-        app.launch_options.clone(),
+        app.config.launch_options.clone(),
     ) {
         app.handle_game_event(event);
     }
-    assert_eq!(app.status, "启动失败");
+    assert_eq!(app.feed.status, "启动失败");
     assert!(
-        app.log.iter().any(|line| line.contains("依赖页")),
+        app.feed.log.iter().any(|line| line.contains("依赖页")),
         "the log points at the dependency page: {:?}",
-        app.log
+        app.feed.log
     );
 }
 
@@ -357,9 +383,9 @@ fn offline_screen() -> (tempfile::TempDir, App) {
     let accounts = tmp.path().join("账户");
     let mut app = App::new("/mc", accounts, vec![version("1.20.1")], Vec::new());
     app.open_login();
-    app.login.choice = 2;
+    app.pages.login.choice = 2;
     app.confirm_login_choice();
-    assert_eq!(app.login.step, LoginStep::OfflineName);
+    assert_eq!(app.pages.login.step, LoginStep::OfflineName);
     (tmp, app)
 }
 
@@ -373,11 +399,15 @@ fn offline_login_accepts_a_vanilla_name_without_the_checkbox() {
     type_name(&mut app, "Steve_01");
     app.confirm_offline_login();
 
-    assert_eq!(app.account.label(), "Steve_01，Offline");
-    let file = app.account.file().expect("an account file was written");
+    assert_eq!(app.library.account.label(), "Steve_01，Offline");
+    let file = app
+        .library
+        .account
+        .file()
+        .expect("an account file was written");
     assert!(file.is_file());
     assert!(file.ends_with("Steve_01.json"));
-    assert!(matches!(app.login.step, LoginStep::Done { .. }));
+    assert!(matches!(app.pages.login.step, LoginStep::Done { .. }));
     assert!(login_effect(&app).is_none(), "offline makes no requests");
 }
 
@@ -385,18 +415,25 @@ fn offline_login_accepts_a_vanilla_name_without_the_checkbox() {
 fn offline_login_refuses_names_vanilla_would_not_allow() {
     let (_tmp, mut app) = offline_screen();
     for bad in ["ab", "has space", "玩家名", "way_too_long_a_name"] {
-        app.login.offline_name.clear();
-        app.login.offline_error = None;
+        app.pages.login.offline_name.clear();
+        app.pages.login.offline_error = None;
         type_name(&mut app, bad);
         app.confirm_offline_login();
         assert_eq!(
-            app.login.step,
+            app.pages.login.step,
             LoginStep::OfflineName,
             "{bad:?} must not sign in"
         );
-        assert!(app.login.offline_error.is_some(), "{bad:?} needs a reason");
-        assert!(app.account.file().is_none());
-        assert_eq!(app.account.label(), "未登录", "{bad:?} must not change it");
+        assert!(
+            app.pages.login.offline_error.is_some(),
+            "{bad:?} needs a reason"
+        );
+        assert!(app.library.account.file().is_none());
+        assert_eq!(
+            app.library.account.label(),
+            "未登录",
+            "{bad:?} must not change it"
+        );
     }
 }
 
@@ -405,24 +442,28 @@ fn the_checkbox_allows_any_name_including_chinese() {
     let (_tmp, mut app) = offline_screen();
     type_name(&mut app, "中文名字 空格");
     app.confirm_offline_login();
-    assert_eq!(app.login.step, LoginStep::OfflineName, "still refused");
+    assert_eq!(
+        app.pages.login.step,
+        LoginStep::OfflineName,
+        "still refused"
+    );
 
     // The checkbox flips; the same name then goes through.
     app.toggle_offline_any();
-    assert!(app.login.offline_any);
+    assert!(app.pages.login.offline_any);
     app.confirm_offline_login();
-    assert_eq!(app.account.label(), "中文名字 空格，Offline");
-    assert!(matches!(app.login.step, LoginStep::Done { .. }));
+    assert_eq!(app.library.account.label(), "中文名字 空格，Offline");
+    assert!(matches!(app.pages.login.step, LoginStep::Done { .. }));
 }
 
 #[test]
 fn an_empty_offline_name_is_never_accepted() {
     let (_tmp, mut app) = offline_screen();
     app.confirm_offline_login();
-    assert_eq!(app.login.step, LoginStep::OfflineName);
+    assert_eq!(app.pages.login.step, LoginStep::OfflineName);
     app.toggle_offline_any();
     app.confirm_offline_login();
-    assert_eq!(app.login.step, LoginStep::OfflineName, "any≠empty");
+    assert_eq!(app.pages.login.step, LoginStep::OfflineName, "any≠empty");
 }
 
 #[test]
@@ -435,9 +476,9 @@ key = "aaaaaaaa-0000-0000-0000-000000000000"
 "#,
     );
     app.open_login();
-    app.login.choice = 1;
+    app.pages.login.choice = 1;
     app.confirm_login_choice();
-    assert_eq!(app.login.app_ids.len(), 1);
+    assert_eq!(app.pages.login.app_ids.len(), 1);
 
     // Typing takes over from the listed row: the field is the explicit choice.
     app.set_login_app_id("bbbbbbbb-1111-1111-1111-111111111111");
@@ -464,7 +505,7 @@ key = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
 "#,
     );
     app.open_login();
-    app.login.choice = 1;
+    app.pages.login.choice = 1;
     app.confirm_login_choice();
 
     app.start_saved_app_id(1);
@@ -475,7 +516,7 @@ key = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
             app_id: "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb".to_string(),
         })
     );
-    assert_eq!(app.login.app_id_choice, 1);
+    assert_eq!(app.pages.login.app_id_choice, 1);
 }
 
 #[test]
@@ -483,15 +524,15 @@ fn the_account_manager_can_start_a_fresh_login_after_an_offline_one() {
     let (_tmp, mut app) = offline_screen();
     type_name(&mut app, "Steve");
     app.confirm_offline_login();
-    assert_eq!(app.account.label(), "Steve，Offline");
+    assert_eq!(app.library.account.label(), "Steve，Offline");
 
     // Reopening starts at the identity list with the old text gone.
     app.open_accounts();
     app.open_login();
-    assert_eq!(app.login.step, LoginStep::Choose);
-    assert!(app.login.offline_name.is_empty());
+    assert_eq!(app.pages.login.step, LoginStep::Choose);
+    assert!(app.pages.login.offline_name.is_empty());
     assert_eq!(
-        app.account.label(),
+        app.library.account.label(),
         "Steve，Offline",
         "still the current one"
     );
@@ -503,7 +544,7 @@ fn an_offline_account_launches_without_a_refresh() {
     let accounts = tmp.path().join("凭据/账户");
     let (file, copy) = crate::accounts::save_offline(&accounts, "中文名").unwrap();
     let mut app = App::new(tmp.path(), &accounts, vec![version("1.20.1")], Vec::new());
-    app.account = Account::Offline {
+    app.library.account = Account::Offline {
         name: "中文名".to_string(),
         copy,
         file,

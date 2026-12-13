@@ -99,23 +99,20 @@ impl App {
     // ---- login overlay ----
 
     pub fn open_login(&mut self) {
-        // Coming from the account manager must return there, not to the main screen.
-        self.login_return = match self.screen {
-            Screen::Accounts => Screen::Accounts,
-            _ => Screen::Main,
-        };
-        self.login = LoginUi::default();
+        // Coming from the account manager must return there, not to the main
+        // screen; `Nav::open_login` remembers whichever screen it was opened from.
+        self.nav.open_login();
+        self.pages.login = LoginUi::default();
         // The saved ids are shown on the custom-app-id screen and are cheap to
         // read, so the list is current the moment that screen opens.
         self.reload_app_ids();
-        self.screen = Screen::Login;
-        self.status = "登录：选择身份".to_string();
+        self.feed.status = "登录：选择身份".to_string();
     }
 
     /// `data/凭据/启动器/azure_app_ids.toml`, derived from the account directory
     /// so tests and `AOTIUM_DATA` runs keep everything inside the same tree.
     pub fn app_ids_path(&self) -> PathBuf {
-        match self.accounts_dir.parent() {
+        match self.env.accounts_dir.parent() {
             Some(credentials) => crate::app_ids::path_under(credentials),
             None => PathBuf::new(),
         }
@@ -125,17 +122,17 @@ impl App {
     /// an edit in another window is picked up without restarting the launcher.
     fn reload_app_ids(&mut self) {
         let path = self.app_ids_path();
-        self.login.app_id_choice = 0;
+        self.pages.login.app_id_choice = 0;
         match crate::app_ids::load(&path) {
             Ok(ids) => {
-                self.login.app_ids = ids;
-                self.login.app_ids_error = None;
+                self.pages.login.app_ids = ids;
+                self.pages.login.app_ids_error = None;
             }
             Err(message) => {
                 // Not logged here: the screen is built on every open, so a
                 // missing file would otherwise fill the log on every open.
-                self.login.app_ids.clear();
-                self.login.app_ids_error = Some(message);
+                self.pages.login.app_ids.clear();
+                self.pages.login.app_ids_error = Some(message);
             }
         }
     }
@@ -143,36 +140,36 @@ impl App {
     /// Open the custom-app-id screen and refresh the list under it.
     pub fn open_app_ids(&mut self) {
         self.reload_app_ids();
-        self.login.step = LoginStep::AppId;
-        self.login.offline_error = None;
-        self.status = "登录：自定义 app id".to_string();
+        self.pages.login.step = LoginStep::AppId;
+        self.pages.login.offline_error = None;
+        self.feed.status = "登录：自定义 app id".to_string();
     }
 
     pub fn close_login(&mut self) {
-        self.screen = self.login_return;
-        if matches!(self.login.step, LoginStep::Waiting { .. }) {
+        self.nav.leave_login();
+        if matches!(self.pages.login.step, LoginStep::Waiting { .. }) {
             self.log("已取消登录（浏览器里仍可能显示旧代码）");
         }
     }
 
     /// Go back to the identity list from the app-id or offline-name screen.
     pub fn back_to_login_choice(&mut self) {
-        self.login.step = LoginStep::Choose;
-        self.login.offline_error = None;
-        self.status = "登录：选择身份".to_string();
+        self.pages.login.step = LoginStep::Choose;
+        self.pages.login.offline_error = None;
+        self.feed.status = "登录：选择身份".to_string();
     }
 
     /// Confirm the identity choice on the first screen.
     pub fn confirm_login_choice(&mut self) {
-        match self.login.choice {
+        match self.pages.login.choice {
             1 => self.open_app_ids(),
             2 => {
-                self.login.step = LoginStep::OfflineName;
-                self.login.offline_error = None;
-                self.status = "登录：输入离线用户名".to_string();
+                self.pages.login.step = LoginStep::OfflineName;
+                self.pages.login.offline_error = None;
+                self.feed.status = "登录：输入离线用户名".to_string();
             }
             _ => {
-                if let Some(identity) = self.login.identity() {
+                if let Some(identity) = self.pages.login.identity() {
                     self.start_login(identity);
                 }
             }
@@ -181,15 +178,15 @@ impl App {
 
     /// A text field changed the custom client id on the login screen.
     pub fn set_login_app_id(&mut self, app_id: &str) {
-        self.login.app_id = app_id.to_string();
+        self.pages.login.app_id = app_id.to_string();
     }
 
     /// The OK button on the custom-app-id screen.
     pub fn confirm_login_app_id(&mut self) {
-        match self.login.identity() {
+        match self.pages.login.identity() {
             Some(identity) => self.start_login(identity),
             None => {
-                self.status = match self.login.app_ids_error.clone() {
+                self.feed.status = match self.pages.login.app_ids_error.clone() {
                     Some(error) => format!("{error}；也可以直接输入 app id"),
                     None => "请输入 app id，或选一个现有凭据".to_string(),
                 };
@@ -199,8 +196,8 @@ impl App {
 
     /// A text field changed the offline player name on the login screen.
     pub fn set_login_offline_name(&mut self, name: &str) {
-        self.login.offline_name = name.to_string();
-        self.login.offline_error = None;
+        self.pages.login.offline_name = name.to_string();
+        self.pages.login.offline_error = None;
     }
 
     /// The OK button on the offline-name screen.
@@ -210,9 +207,9 @@ impl App {
 
     /// Flip the "any name" box on the offline screen.
     pub fn toggle_offline_any(&mut self) {
-        self.login.offline_any = !self.login.offline_any;
-        self.login.offline_error = None;
-        self.status = if self.login.offline_any {
+        self.pages.login.offline_any = !self.pages.login.offline_any;
+        self.pages.login.offline_error = None;
+        self.feed.status = if self.pages.login.offline_any {
             "离线：可以输入任意用户名".to_string()
         } else {
             "离线：用户名要符合原版规则".to_string()
@@ -226,56 +223,57 @@ impl App {
     /// show up in the account manager and survive a restart. They carry no
     /// session, which is what keeps a launch from trying to refresh one.
     pub fn apply_offline_login(&mut self) {
-        let name = self.login.offline_name.trim().to_string();
-        if let Some(problem) = offline_name_problem(&name, self.login.offline_any) {
-            self.login.offline_error = Some(problem.clone());
-            self.status = problem;
+        let name = self.pages.login.offline_name.trim().to_string();
+        if let Some(problem) = offline_name_problem(&name, self.pages.login.offline_any) {
+            self.pages.login.offline_error = Some(problem.clone());
+            self.feed.status = problem;
             return;
         }
-        let (file, copy) = match accounts::save_offline(&self.accounts_dir, &name) {
+        let (file, copy) = match accounts::save_offline(&self.env.accounts_dir, &name) {
             Ok(saved) => saved,
             Err(error) => {
                 let problem = format!("无法写入账户文件：{error}");
-                self.login.offline_error = Some(problem.clone());
-                self.status = problem.clone();
+                self.pages.login.offline_error = Some(problem.clone());
+                self.feed.status = problem.clone();
                 self.log(problem);
                 return;
             }
         };
         // Re-read instead of appending: the list is what the account manager and
         // the numbered copy are read from.
-        self.accounts = accounts::list(&self.accounts_dir);
+        self.library.accounts = accounts::list(&self.env.accounts_dir);
         self.set_account(Account::Offline {
             name: name.clone(),
             copy,
             file: file.clone(),
         });
-        self.login.step = LoginStep::Done {
+        self.pages.login.step = LoginStep::Done {
             player: name.clone(),
             application: "Offline".to_string(),
         };
-        self.status = format!("离线登录：{name}");
+        self.feed.status = format!("离线登录：{name}");
         self.log(format!("离线登录：{name}（没有会话，进服务器会被拒绝）"));
         self.log(format!("账户已保存到 {}", file.display()));
         if let Some(index) = self
+            .library
             .accounts
             .iter()
             .position(|account| account.file == file)
         {
-            self.accounts_ui.selected = index;
+            self.pages.accounts_ui.selected = index;
         }
     }
 
     /// Start a login as the saved id at `index`, for a front-end with the row.
     pub fn start_saved_app_id(&mut self, index: usize) {
-        let Some(entry) = self.login.app_ids.get(index) else {
+        let Some(entry) = self.pages.login.app_ids.get(index) else {
             return;
         };
         let identity = Identity::Saved {
             name: entry.label().to_string(),
             app_id: entry.client_id().to_string(),
         };
-        self.login.app_id_choice = index;
+        self.pages.login.app_id_choice = index;
         self.start_login(identity);
     }
 
@@ -284,11 +282,11 @@ impl App {
         let label = identity.label();
         // Empty fields are the "asking Microsoft" placeholder: the Waiting
         // screen must not offer to copy or open a string that is not a code.
-        self.login.step = LoginStep::Waiting {
+        self.pages.login.step = LoginStep::Waiting {
             user_code: String::new(),
             url: String::new(),
         };
-        self.status = format!("登录：{label}");
+        self.feed.status = format!("登录：{label}");
         self.log(format!("开始登录：{label}"));
         self.request(Effect::Login(identity));
     }
@@ -298,7 +296,7 @@ impl App {
         match event {
             LoginEvent::DeviceCode { user_code, url } => {
                 self.log(format!("打开 {url} 并输入 {user_code}"));
-                self.login.step = LoginStep::Waiting { user_code, url };
+                self.pages.login.step = LoginStep::Waiting { user_code, url };
             }
             LoginEvent::Succeeded {
                 player_name,
@@ -307,12 +305,13 @@ impl App {
             } => {
                 // Re-read the directory instead of appending, so the list matches
                 // disk: it is what tells us which numbered copy this session got.
-                self.accounts = accounts::list(&self.accounts_dir);
+                self.library.accounts = accounts::list(&self.env.accounts_dir);
                 let saved = self
+                    .library
                     .accounts
                     .iter()
                     .position(|account| account.file == file)
-                    .map(|index| (index, self.accounts[index].clone()));
+                    .map(|index| (index, self.library.accounts[index].clone()));
                 let shown = match &saved {
                     Some((_, saved)) => saved.name(),
                     None => player_name.clone(),
@@ -323,21 +322,21 @@ impl App {
                     application: application.clone(),
                     file: file.clone(),
                 });
-                self.login.step = LoginStep::Done {
+                self.pages.login.step = LoginStep::Done {
                     player: shown.clone(),
                     application: application.clone(),
                 };
-                self.status = format!("登录成功：{shown}");
+                self.feed.status = format!("登录成功：{shown}");
                 self.log(format!("登录成功：{shown}，{application}"));
                 self.log(format!("凭据已保存到 {}", file.display()));
                 if let Some((index, _)) = saved {
-                    self.accounts_ui.selected = index;
+                    self.pages.accounts_ui.selected = index;
                 }
             }
             LoginEvent::Failed(message) => {
-                self.status = "登录失败".to_string();
+                self.feed.status = "登录失败".to_string();
                 self.log(format!("登录失败：{message}"));
-                self.login.step = LoginStep::Failed(message);
+                self.pages.login.step = LoginStep::Failed(message);
             }
         }
     }

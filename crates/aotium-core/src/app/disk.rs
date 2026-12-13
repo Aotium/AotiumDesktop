@@ -18,15 +18,16 @@ pub struct DiskUi {
 impl App {
     /// Delete language objects no installed instance currently selects.
     pub fn clean_language_files(&mut self) {
-        if self.disk.busy {
-            self.status = "磁盘清理正在进行，请稍候".to_string();
+        if self.pages.disk.busy {
+            self.feed.status = "磁盘清理正在进行，请稍候".to_string();
             return;
         }
-        self.disk.busy = true;
-        self.disk.note.clear();
-        self.status = "正在删除未使用语言文件…".to_string();
+        self.pages.disk.busy = true;
+        self.pages.disk.note.clear();
+        self.feed.status = "正在删除未使用语言文件…".to_string();
         self.log("磁盘清理：删除未使用语言文件（保留各实例当前语言）");
         let installed = self
+            .library
             .all_versions
             .iter()
             .map(|version| version.dir.clone())
@@ -36,26 +37,26 @@ impl App {
 
     /// Delete logs and crash reports everywhere under `data/`.
     pub fn clear_logs(&mut self) {
-        if self.disk.busy {
-            self.status = "磁盘清理正在进行，请稍候".to_string();
+        if self.pages.disk.busy {
+            self.feed.status = "磁盘清理正在进行，请稍候".to_string();
             return;
         }
-        self.disk.busy = true;
-        self.disk.note.clear();
-        self.status = "正在清除日志…".to_string();
+        self.pages.disk.busy = true;
+        self.pages.disk.note.clear();
+        self.feed.status = "正在清除日志…".to_string();
         self.log("磁盘清理：清除日志和崩溃报告（正在使用的文件会跳过）");
         self.request(Effect::ClearLogs);
     }
 
     /// Empty `data/缓存`; the next install recreates what it needs.
     pub fn clear_download_cache(&mut self) {
-        if self.disk.busy {
-            self.status = "磁盘清理正在进行，请稍候".to_string();
+        if self.pages.disk.busy {
+            self.feed.status = "磁盘清理正在进行，请稍候".to_string();
             return;
         }
-        self.disk.busy = true;
-        self.disk.note.clear();
-        self.status = "正在清空下载缓存…".to_string();
+        self.pages.disk.busy = true;
+        self.pages.disk.note.clear();
+        self.feed.status = "正在清空下载缓存…".to_string();
         self.log("磁盘清理：清空下载缓存（下次安装会重新生成）");
         self.request(Effect::ClearCache);
     }
@@ -63,9 +64,9 @@ impl App {
     /// Apply the result of either button.
     pub fn handle_disk_report(&mut self, report: cleanup::DiskReport) {
         let note = report.note();
-        self.disk.busy = false;
-        self.disk.note = note.clone();
-        self.status = note.clone();
+        self.pages.disk.busy = false;
+        self.pages.disk.note = note.clone();
+        self.feed.status = note.clone();
         self.log(format!("磁盘清理：{note}"));
     }
 }

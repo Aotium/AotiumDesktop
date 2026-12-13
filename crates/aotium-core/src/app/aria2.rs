@@ -44,7 +44,7 @@ impl App {
     /// Every card on the dependency page is re-read from that directory: the
     /// main loop calls this once at startup, after `data/依赖` is known.
     pub fn set_dependencies(&mut self, dependencies: PathBuf) {
-        self.dependencies = dependencies;
+        self.env.dependencies = dependencies;
         self.refresh_aria2();
         self.refresh_tiny_remapper();
         self.refresh_arthas();
@@ -57,32 +57,32 @@ impl App {
     /// to offer. [`Self::refresh_aria2`] owns the answer: it probes at startup and
     /// after the card installs a new build, so this never touches the disk twice.
     pub fn aria2_ready(&self) -> bool {
-        self.aria2.dep.path.is_some()
+        self.pages.aria2.dep.path.is_some()
     }
 
     /// Re-probe the installed binary. One `--version` run, nothing else.
     pub fn refresh_aria2(&mut self) {
-        let Some(path) = crate::aria2::installed(&self.dependencies) else {
-            self.aria2.dep.installed = None;
-            self.aria2.dep.path = None;
+        let Some(path) = crate::aria2::installed(&self.env.dependencies) else {
+            self.pages.aria2.dep.installed = None;
+            self.pages.aria2.dep.path = None;
             return;
         };
-        self.aria2.dep.installed = crate::aria2::probe(&path);
-        self.aria2.dep.path = Some(path);
+        self.pages.aria2.dep.installed = crate::aria2::probe(&path);
+        self.pages.aria2.dep.path = Some(path);
     }
 
     /// Download (or reinstall) the pinned aria2.
     pub fn start_aria2_install(&mut self) {
-        if self.aria2.dep.downloading {
+        if self.pages.aria2.dep.downloading {
             return;
         }
-        let Some(build) = self.aria2.build else {
-            self.status = "aria2：当前平台没有固定构建".to_string();
+        let Some(build) = self.pages.aria2.build else {
+            self.feed.status = "aria2：当前平台没有固定构建".to_string();
             return;
         };
-        let proxy = self.settings.github_proxy.clone();
-        self.aria2.dep.begin();
-        self.status = format!("aria2 {}：开始下载", crate::aria2::VERSION);
+        let proxy = self.config.settings.github_proxy.clone();
+        self.pages.aria2.dep.begin();
+        self.feed.status = format!("aria2 {}：开始下载", crate::aria2::VERSION);
         self.log(format!(
             "aria2 {}（{}）",
             crate::aria2::VERSION,
@@ -97,18 +97,21 @@ impl App {
         match event {
             Event::Log(line) => self.log(line),
             Event::Progress { done, total, speed } => {
-                self.aria2.dep.progress = (done, total, speed);
-                self.status = format!("aria2：{}", self.aria2.dep.progress_text());
+                self.pages.aria2.dep.progress = (done, total, speed);
+                self.feed.status = format!("aria2：{}", self.pages.aria2.dep.progress_text());
             }
             Event::Installed { version, path } => {
-                self.aria2.dep.mark_installed(version.clone(), path.clone());
-                self.aria2.dep.message = Some(format!("aria2 {version} 已安装"));
-                self.status = format!("aria2 {version} 已安装");
+                self.pages
+                    .aria2
+                    .dep
+                    .mark_installed(version.clone(), path.clone());
+                self.pages.aria2.dep.message = Some(format!("aria2 {version} 已安装"));
+                self.feed.status = format!("aria2 {version} 已安装");
                 self.log(format!("aria2 {version} → {}", path.display()));
             }
             Event::Failed(message) => {
-                self.aria2.dep.mark_failed(message.clone());
-                self.status = "aria2 下载失败".to_string();
+                self.pages.aria2.dep.mark_failed(message.clone());
+                self.feed.status = "aria2 下载失败".to_string();
                 self.log(format!("aria2 下载失败：{message}"));
             }
         }

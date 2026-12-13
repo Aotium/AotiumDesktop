@@ -174,18 +174,19 @@ fn flush_cleanup(app: &mut App) {
         return;
     };
     app.take_effects();
-    let sweep = cleanup::sweep(&app.root, app.cache.as_deref(), &installed);
+    let sweep = cleanup::sweep(&app.env.root, app.env.cache.as_deref(), &installed);
     app.handle_sweep(sweep);
 }
 
 /// Put the selection on `id`, wherever the scan happened to sort it.
 fn select(app: &mut App, id: &str) {
-    app.selected = app
+    app.library.selected = app
+        .library
         .all_versions
         .iter()
         .position(|v| v.id == id)
         .unwrap_or_else(|| panic!("{id} is not listed"));
-    app.uninstall_confirm = None;
+    app.machine.uninstall_confirm = None;
 }
 
 mod account_manager;
@@ -207,7 +208,7 @@ mod uninstall;
 /// Run the offline login flow the way the login screen does.
 fn offline_login(app: &mut App, name: &str) {
     app.open_login();
-    app.login.choice = 2;
+    app.pages.login.choice = 2;
     app.confirm_login_choice();
     app.set_login_offline_name(name);
     app.confirm_offline_login();
@@ -230,12 +231,13 @@ fn with_accounts() -> (tempfile::TempDir, App) {
     let saved = accounts::list(tmp.path());
     let mut app = App::new("/mc", tmp.path(), vec![], saved);
     let steve = app
+        .library
         .accounts
         .iter()
         .find(|account| account.player_name == "Steve")
         .unwrap()
         .clone();
-    app.account = Account::SignedIn {
+    app.library.account = Account::SignedIn {
         name: steve.player_name.clone(),
         copy: steve.copy,
         application: steve.application.clone(),
@@ -341,6 +343,6 @@ fn tiny_remapper_ready(app: &mut App) {
 }
 
 fn aria2_ready(app: &mut App) {
-    app.aria2.dep.path = Some(PathBuf::from("/deps/aria2/aria2c"));
-    app.aria2.dep.installed = Some(crate::aria2::VERSION.to_string());
+    app.pages.aria2.dep.path = Some(PathBuf::from("/deps/aria2/aria2c"));
+    app.pages.aria2.dep.installed = Some(crate::aria2::VERSION.to_string());
 }

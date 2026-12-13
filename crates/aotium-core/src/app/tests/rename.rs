@@ -43,13 +43,13 @@ fn rename_moves_the_directory_and_the_files_named_after_it() {
     assert_eq!(meta["agent"], "生存服.aot-agent.jar");
 
     // The list follows the new name, and so does the selection.
-    assert_eq!(app.all_versions.len(), 1);
-    assert_eq!(app.all_versions[0].dir, "生存服");
+    assert_eq!(app.library.all_versions.len(), 1);
+    assert_eq!(app.library.all_versions[0].dir, "生存服");
     assert_eq!(
         app.selected_version().map(|version| version.dir.as_str()),
         Some("生存服")
     );
-    assert!(app.status.contains("生存服"), "{}", app.status);
+    assert!(app.feed.status.contains("生存服"), "{}", app.feed.status);
 }
 
 #[test]
@@ -73,6 +73,7 @@ fn renaming_a_base_points_inheriting_profiles_at_the_new_name() {
     );
     assert_eq!(child["inheritsFrom"], "基础版本");
     let child = app
+        .library
         .all_versions
         .iter()
         .find(|version| version.dir == "1.20.1+Fabric0.15.11")
@@ -86,7 +87,7 @@ fn a_profile_whose_id_disagrees_with_its_folder_keeps_that_id() {
     let root = tmp.path();
     write_version(root, "my-instance", r#"{"id":"1.20.1"}"#);
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
-    app.selected = 0;
+    app.library.selected = 0;
 
     assert!(app.rename_version("my-instance", "renamed"));
 
@@ -95,8 +96,8 @@ fn a_profile_whose_id_disagrees_with_its_folder_keeps_that_id() {
     // The folder is the name shown in the list; the hand-written profile id is
     // what `inheritsFrom` may still refer to, so it is left alone.
     assert_eq!(read(&dir, "renamed.json")["id"], "1.20.1");
-    assert_eq!(app.all_versions[0].dir, "renamed");
-    assert_eq!(app.all_versions[0].id, "1.20.1");
+    assert_eq!(app.library.all_versions[0].dir, "renamed");
+    assert_eq!(app.library.all_versions[0].id, "1.20.1");
 }
 
 #[test]
@@ -112,7 +113,7 @@ fn a_name_already_on_disk_is_refused_and_nothing_moves() {
 
     assert!(root.join("versions/one/one.json").is_file());
     assert!(root.join("versions/two/two.json").is_file());
-    assert!(app.status.contains("已存在"), "{}", app.status);
+    assert!(app.feed.status.contains("已存在"), "{}", app.feed.status);
 }
 
 #[test]
@@ -127,7 +128,7 @@ fn a_name_that_escapes_the_versions_folder_is_refused() {
 
     assert!(root.join("versions/one/one.json").is_file());
     assert!(!root.join("outside").exists());
-    assert!(app.status.contains("重命名"), "{}", app.status);
+    assert!(app.feed.status.contains("重命名"), "{}", app.feed.status);
 }
 
 #[test]
@@ -141,5 +142,5 @@ fn an_empty_name_is_rejected() {
     assert!(!app.rename_version("one", "   "));
 
     assert!(root.join("versions/one").is_dir());
-    assert!(app.status.contains("不能为空"), "{}", app.status);
+    assert!(app.feed.status.contains("不能为空"), "{}", app.feed.status);
 }

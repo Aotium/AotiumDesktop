@@ -6,50 +6,53 @@ use super::*;
 fn opening_the_manager_selects_the_active_account() {
     let (_tmp, mut app) = with_accounts();
     app.open_accounts();
-    assert_eq!(app.screen, Screen::Accounts);
+    assert_eq!(app.nav.screen, Screen::Accounts);
     // list() sorts by player name: Alex, Steve.
-    assert_eq!(app.accounts[app.accounts_ui.selected].player_name, "Steve");
+    assert_eq!(
+        app.library.accounts[app.pages.accounts_ui.selected].player_name,
+        "Steve"
+    );
 }
 
 #[test]
 fn enter_switches_the_active_account() {
     let (_tmp, mut app) = with_accounts();
     app.open_accounts();
-    app.accounts_ui.selected = 0;
+    app.pages.accounts_ui.selected = 0;
     app.activate_selected_account();
-    assert_eq!(app.account.label(), "Alex，Minecraft Launcher");
-    assert!(app.log.iter().any(|line| line.contains("切换账户")));
+    assert_eq!(app.library.account.label(), "Alex，Minecraft Launcher");
+    assert!(app.feed.log.iter().any(|line| line.contains("切换账户")));
 }
 
 #[test]
 fn deleting_needs_two_presses_and_updates_the_list_and_the_header() {
     let (_tmp, mut app) = with_accounts();
     app.open_accounts();
-    app.accounts_ui.selected = 0; // Alex
+    app.pages.accounts_ui.selected = 0; // Alex
     app.remove_selected_account();
-    assert!(app.accounts_ui.confirm_delete);
-    assert_eq!(app.accounts.len(), 2, "first press only asks");
+    assert!(app.pages.accounts_ui.confirm_delete);
+    assert_eq!(app.library.accounts.len(), 2, "first press only asks");
 
     app.remove_selected_account();
-    assert_eq!(app.accounts.len(), 1, "second press deletes");
-    assert!(!app.accounts_ui.confirm_delete);
-    assert_eq!(app.accounts[0].player_name, "Steve");
+    assert_eq!(app.library.accounts.len(), 1, "second press deletes");
+    assert!(!app.pages.accounts_ui.confirm_delete);
+    assert_eq!(app.library.accounts[0].player_name, "Steve");
     // Alex was not the active account, so the header keeps Steve.
-    assert_eq!(app.account.label(), "Steve，Minecraft Launcher");
+    assert_eq!(app.library.account.label(), "Steve，Minecraft Launcher");
 }
 
 #[test]
 fn deleting_the_active_account_signs_out() {
     let (_tmp, mut app) = with_accounts();
     app.open_accounts();
-    app.accounts_ui.selected = app.accounts.len() - 1; // Steve, active
+    app.pages.accounts_ui.selected = app.library.accounts.len() - 1; // Steve, active
     app.remove_selected_account();
     app.remove_selected_account();
 
-    assert_eq!(app.account, Account::SignedOut);
-    assert_eq!(app.accounts.len(), 1);
+    assert_eq!(app.library.account, Account::SignedOut);
+    assert_eq!(app.library.accounts.len(), 1);
     assert_eq!(
-        app.accounts_ui.selected, 0,
+        app.pages.accounts_ui.selected, 0,
         "selection is clamped after removal"
     );
 }
@@ -59,8 +62,8 @@ fn deleting_an_empty_list_is_a_no_op() {
     let mut app = App::new("/mc", "/acc", vec![], vec![]);
     app.open_accounts();
     app.remove_selected_account();
-    assert!(app.accounts.is_empty());
-    assert!(!app.accounts_ui.confirm_delete);
+    assert!(app.library.accounts.is_empty());
+    assert!(!app.pages.accounts_ui.confirm_delete);
 }
 
 #[test]
@@ -68,9 +71,9 @@ fn login_opened_from_the_manager_returns_to_it() {
     let (_tmp, mut app) = with_accounts();
     app.open_accounts();
     app.open_login();
-    assert_eq!(app.screen, Screen::Login);
+    assert_eq!(app.nav.screen, Screen::Login);
     app.close_login();
-    assert_eq!(app.screen, Screen::Accounts, "not the main screen");
+    assert_eq!(app.nav.screen, Screen::Accounts, "not the main screen");
 }
 
 #[test]
@@ -92,19 +95,23 @@ fn an_offline_login_is_written_as_an_account_file() {
     assert!(doc.get("session").is_none(), "no session to refresh");
 
     // And the list has it, selected, labelled by the same file.
-    assert_eq!(app.account.label(), "Offline_Guy，Offline");
-    assert!(app.accounts.iter().any(|account| account.offline
+    assert_eq!(app.library.account.label(), "Offline_Guy，Offline");
+    assert!(app.library.accounts.iter().any(|account| account.offline
         && account.player_name == "Offline_Guy"
         && account.file == file));
-    let index = app.accounts.iter().position(|account| account.file == file);
-    assert_eq!(Some(app.accounts_ui.selected), index);
+    let index = app
+        .library
+        .accounts
+        .iter()
+        .position(|account| account.file == file);
+    assert_eq!(Some(app.pages.accounts_ui.selected), index);
 }
 
 #[test]
 fn switching_away_from_offline_and_back_uses_the_stored_file() {
     let (_tmp, mut app) = with_accounts();
     offline_login(&mut app, "Offline_Guy");
-    let offline_file = app.account.file().unwrap().to_path_buf();
+    let offline_file = app.library.account.file().unwrap().to_path_buf();
 
     app.open_accounts();
     // The cursor opens on the offline account, since it is the active one.
@@ -115,27 +122,33 @@ fn switching_away_from_offline_and_back_uses_the_stored_file() {
     );
 
     app.activate_selected_account();
-    assert!(matches!(app.account, Account::Offline { .. }));
-    assert_eq!(app.account.label(), "Offline_Guy，Offline");
+    assert!(matches!(app.library.account, Account::Offline { .. }));
+    assert_eq!(app.library.account.label(), "Offline_Guy，Offline");
 
     // A session row is a different file; going back lands on the offline one.
     let session = app
+        .library
         .accounts
         .iter()
         .position(|account| !account.offline)
         .unwrap();
-    app.accounts_ui.selected = session;
+    app.pages.accounts_ui.selected = session;
     app.activate_selected_account();
-    assert!(app.account.file().is_some_and(|file| file != offline_file));
+    assert!(app
+        .library
+        .account
+        .file()
+        .is_some_and(|file| file != offline_file));
 
     let index = app
+        .library
         .accounts
         .iter()
         .position(|account| account.file == offline_file)
         .unwrap();
-    app.accounts_ui.selected = index;
+    app.pages.accounts_ui.selected = index;
     app.activate_selected_account();
-    assert_eq!(app.account.label(), "Offline_Guy，Offline");
+    assert_eq!(app.library.account.label(), "Offline_Guy，Offline");
 }
 
 #[test]
@@ -148,18 +161,18 @@ fn removing_an_offline_account_deletes_only_its_file() {
     app.open_accounts();
     // The cursor is on the active (offline) row already.
     app.remove_selected_account();
-    assert!(app.accounts_ui.confirm_delete);
+    assert!(app.pages.accounts_ui.confirm_delete);
     assert!(offline_file.is_file(), "first press only asks");
 
     app.remove_selected_account();
     assert!(!offline_file.exists());
-    assert_eq!(app.account, Account::SignedOut);
+    assert_eq!(app.library.account, Account::SignedOut);
     assert!(
-        app.settings.account.is_empty(),
+        app.config.settings.account.is_empty(),
         "removing the active account signs out in the config too"
     );
     assert!(tmp.path().join("Steve.json").exists(), "sessions untouched");
-    assert_eq!(app.accounts.len(), 2);
+    assert_eq!(app.library.accounts.len(), 2);
 }
 
 #[test]
@@ -172,11 +185,11 @@ fn an_offline_account_is_not_treated_as_a_session_at_startup() {
     // Startup picks the only account; the file says it has no session, so it
     // must come back as offline and never ask for a token refresh.
     assert!(
-        matches!(app.account, Account::Offline { .. }),
+        matches!(app.library.account, Account::Offline { .. }),
         "{:?}",
-        app.account
+        app.library.account
     );
-    assert_eq!(app.account.label(), "Steve，Offline");
+    assert_eq!(app.library.account.label(), "Steve，Offline");
 }
 
 #[test]
@@ -184,25 +197,27 @@ fn activating_an_account_remembers_its_file() {
     let (_tmp, mut app) = with_accounts();
     app.open_accounts();
     let alex = app
+        .library
         .accounts
         .iter()
         .position(|account| account.player_name == "Alex")
         .unwrap();
-    app.accounts_ui.selected = alex;
+    app.pages.accounts_ui.selected = alex;
     app.activate_selected_account();
-    assert_eq!(app.settings.account, "Alex.json");
-    assert_eq!(app.account.label(), "Alex，Minecraft Launcher");
+    assert_eq!(app.config.settings.account, "Alex.json");
+    assert_eq!(app.library.account.label(), "Alex，Minecraft Launcher");
 }
 
 #[test]
 fn the_account_named_in_settings_wins_at_startup() {
     let (_tmp, mut app) = with_accounts();
-    app.settings.account = "Alex.json".to_string();
+    app.config.settings.account = "Alex.json".to_string();
     app.restore_account();
-    assert_eq!(app.account.label(), "Alex，Minecraft Launcher");
+    assert_eq!(app.library.account.label(), "Alex，Minecraft Launcher");
     assert_eq!(
-        app.accounts_ui.selected,
-        app.accounts
+        app.pages.accounts_ui.selected,
+        app.library
+            .accounts
             .iter()
             .position(|account| account.player_name == "Alex")
             .unwrap()
@@ -212,9 +227,9 @@ fn the_account_named_in_settings_wins_at_startup() {
 #[test]
 fn a_settings_account_that_no_longer_exists_falls_back_to_the_startup_one() {
     let (_tmp, mut app) = with_accounts();
-    app.settings.account = "Gone.json".to_string();
+    app.config.settings.account = "Gone.json".to_string();
     app.restore_account();
     // The startup default is still Steve; the stale name is replaced by it.
-    assert_eq!(app.account.label(), "Steve，Minecraft Launcher");
-    assert_eq!(app.settings.account, "Steve.json");
+    assert_eq!(app.library.account.label(), "Steve，Minecraft Launcher");
+    assert_eq!(app.config.settings.account, "Steve.json");
 }
