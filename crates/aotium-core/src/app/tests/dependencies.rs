@@ -66,7 +66,7 @@ fn progress_then_installed_records_the_version() {
 
     app.handle_aria2_event(crate::aria2::Event::Installed {
         version: crate::aria2::VERSION.to_string(),
-        path: std::path::PathBuf::from("/data/依赖/aria2/aria2c"),
+        path: std::path::PathBuf::from("/data/dependencies/aria2/aria2c"),
     });
     assert!(!app.pages.aria2.dep.downloading);
     assert_eq!(
@@ -75,7 +75,7 @@ fn progress_then_installed_records_the_version() {
     );
     assert_eq!(
         app.pages.aria2.dep.path.as_deref(),
-        Some(std::path::Path::new("/data/依赖/aria2/aria2c"))
+        Some(std::path::Path::new("/data/dependencies/aria2/aria2c"))
     );
     assert!(app.feed.status.contains("已安装"), "{}", app.feed.status);
 }
@@ -90,7 +90,7 @@ fn the_update_button_lights_up_only_for_an_older_binary() {
 
     app.handle_aria2_event(crate::aria2::Event::Installed {
         version: crate::aria2::VERSION.to_string(),
-        path: std::path::PathBuf::from("/data/依赖/aria2/aria2c"),
+        path: std::path::PathBuf::from("/data/dependencies/aria2/aria2c"),
     });
     assert!(
         !app.pages.aria2.update_available(),
@@ -99,7 +99,7 @@ fn the_update_button_lights_up_only_for_an_older_binary() {
 
     app.handle_aria2_event(crate::aria2::Event::Installed {
         version: "1.36.0".to_string(),
-        path: std::path::PathBuf::from("/data/依赖/aria2/aria2c"),
+        path: std::path::PathBuf::from("/data/dependencies/aria2/aria2c"),
     });
     assert!(
         app.pages.aria2.update_available(),
@@ -190,7 +190,7 @@ fn tiny_remapper_progress_then_installed_records_the_version() {
 
     app.handle_tiny_remapper_event(crate::tinyremapper::Event::Installed {
         version: crate::tinyremapper::VERSION.to_string(),
-        path: std::path::PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
+        path: std::path::PathBuf::from("/data/dependencies/tiny-remapper/tiny-remapper.jar"),
     });
     assert!(!app.pages.tiny_remapper.dep.downloading);
     assert_eq!(
@@ -209,7 +209,7 @@ fn the_tiny_remapper_update_lights_up_only_for_an_older_jar() {
 
     app.handle_tiny_remapper_event(crate::tinyremapper::Event::Installed {
         version: crate::tinyremapper::VERSION.to_string(),
-        path: std::path::PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
+        path: std::path::PathBuf::from("/data/dependencies/tiny-remapper/tiny-remapper.jar"),
     });
     assert!(
         !app.pages.tiny_remapper.update_available(),
@@ -218,7 +218,7 @@ fn the_tiny_remapper_update_lights_up_only_for_an_older_jar() {
 
     app.handle_tiny_remapper_event(crate::tinyremapper::Event::Installed {
         version: "0.14.1".to_string(),
-        path: std::path::PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
+        path: std::path::PathBuf::from("/data/dependencies/tiny-remapper/tiny-remapper.jar"),
     });
     assert!(app.pages.tiny_remapper.update_available());
 }
@@ -323,7 +323,7 @@ fn arthas_progress_then_installed_records_the_manifest_version() {
 
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
         version: release.version.clone(),
-        path: std::path::PathBuf::from("/data/依赖/arthas"),
+        path: std::path::PathBuf::from("/data/dependencies/arthas"),
     });
     assert!(!app.pages.arthas.dep.downloading);
     assert_eq!(
@@ -342,13 +342,13 @@ fn the_arthas_update_lights_up_for_an_older_revision() {
     app.handle_arthas_latest_event(crate::arthas::LatestEvent::Latest(release.clone()));
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
         version: "4.3.6-aotium.1".to_string(),
-        path: std::path::PathBuf::from("/data/依赖/arthas"),
+        path: std::path::PathBuf::from("/data/dependencies/arthas"),
     });
     assert!(app.pages.arthas.update_available());
 
     app.handle_arthas_install_event(crate::arthas::InstallEvent::Installed {
         version: release.version,
-        path: std::path::PathBuf::from("/data/依赖/arthas"),
+        path: std::path::PathBuf::from("/data/dependencies/arthas"),
     });
     assert!(
         !app.pages.arthas.update_available(),

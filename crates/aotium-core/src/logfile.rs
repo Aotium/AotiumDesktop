@@ -1,7 +1,7 @@
 //! Append-only log file for the launcher itself.
 //!
 //! The log pane keeps the last 500 lines in memory and loses them when the
-//! launcher exits; `data/日志/aotium.log` is the copy that survives, so a launch
+//! launcher exits; `data/logs/aotium.log` is the copy that survives, so a launch
 //! that failed yesterday can still be read today. It is intentionally dumb:
 //! append text, never rewrite.
 //!
@@ -54,7 +54,7 @@ impl LogFile {
     }
 }
 
-/// `<data>/日志/aotium.log`.
+/// `<data>/logs/aotium.log`.
 pub fn path(logs_dir: &Path) -> PathBuf {
     logs_dir.join("aotium.log")
 }
@@ -66,7 +66,7 @@ mod tests {
     #[test]
     fn lines_are_appended_not_rewritten() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = path(&tmp.path().join("日志"));
+        let path = path(&tmp.path().join("logs"));
 
         let mut first = LogFile::open(&path).unwrap();
         first
@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn a_batch_lands_in_order_with_one_newline_each() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = path(&tmp.path().join("日志"));
+        let path = path(&tmp.path().join("logs"));
         let mut log = LogFile::open(&path).unwrap();
         log.write_lines(&["one".to_string(), "two".to_string(), "three".to_string()])
             .unwrap();
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn the_log_directory_is_created_on_demand() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = path(&tmp.path().join("data/日志"));
+        let path = path(&tmp.path().join("data/logs"));
         LogFile::open(&path).unwrap();
         assert!(path.is_file());
     }

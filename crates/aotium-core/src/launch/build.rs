@@ -18,7 +18,7 @@ use super::{Command, Credentials, Options};
 
 /// HotSpot resolves a few JVM-level paths through the process code page on
 /// Windows. When the file sits under the JVM's cwd, hand it a relative path: the
-/// default data directories contain 游戏/依赖, and an absolute one would reach
+/// default data directories contain game/dependencies, and an absolute one would reach
 /// the JVM as `??`. Anything outside the cwd, or with non-ASCII components,
 /// keeps its absolute form.
 fn jvm_ascii_path(path: &Path, cwd: &Path) -> PathBuf {

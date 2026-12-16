@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use crate::error::MdtError;
 
 /// Where the lists go when the caller does not pick a directory:
-/// `<root>/列表/<id>.txt`.
-pub const LIST_DIR: &str = "列表";
+/// `<root>/list/<id>.txt`.
+pub const LIST_DIR: &str = "list";
 
 /// One file to fetch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +108,7 @@ impl DownloadPlan {
     /// `<list_dir>/<id>.txt` — one file per version, named after its id.
     ///
     /// The list is scratch, not something the game or a launcher reads back, so
-    /// the caller decides where it goes (`<root>/列表` by default, a cache
+    /// the caller decides where it goes (`<root>/list` by default, a cache
     /// directory when the front-end has one).
     #[must_use]
     pub fn path(&self, list_dir: &Path) -> PathBuf {
@@ -407,8 +407,8 @@ mod tests {
         // The list is scratch: it goes wherever the caller keeps it, named after
         // the id — never inside the version directory.
         assert_eq!(
-            plan.path(Path::new("/game/缓存")),
-            Path::new("/game/缓存/1.20.1+fabric0.15.11.txt")
+            plan.path(Path::new("/game/cache")),
+            Path::new("/game/cache/1.20.1+fabric0.15.11.txt")
         );
         assert_eq!(
             plan.path(Path::new("/game")),

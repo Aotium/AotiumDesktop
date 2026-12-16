@@ -20,7 +20,7 @@
 //!
 //! Every download is hashed while it streams and the hash has to match the API's,
 //! so a proxy cannot quietly serve something else. What lands on disk is the
-//! archive's single top-level directory, moved to `<data>/依赖/java/<version>/`
+//! archive's single top-level directory, moved to `<data>/dependencies/java/<version>/`
 //! so that `bin/java` sits right below it.
 //!
 //! Nothing here touches the UI or the app state: `spawn_*` runs on its own
@@ -127,7 +127,7 @@ pub fn candidates(runtime: &Runtime, proxy: &str) -> Vec<String> {
     crate::http::github_candidates(&runtime.link, proxy)
 }
 
-/// Where one runtime lives: `data/依赖/java/<version>`, e.g. `…/28+23-ea-beta`.
+/// Where one runtime lives: `data/dependencies/java/<version>`, e.g. `…/28+23-ea-beta`.
 ///
 /// Named by version rather than by feature version, so an older build of the same
 /// feature is a different directory and can be kept or pruned knowingly.
@@ -153,7 +153,7 @@ pub struct Installed {
     /// JRE from the install the launcher now needs.
     pub jdk: bool,
     /// Whether the directory has the spelling [`install_dir`] writes. A
-    /// hand-made `依赖/java/28` is usable but not the launcher's to replace.
+    /// hand-made `dependencies/java/28` is usable but not the launcher's to replace.
     pub managed: bool,
 }
 
@@ -182,7 +182,7 @@ pub fn installed_runtimes(runtimes: &Path) -> Vec<Installed> {
             }
             let major = major_of(&name)?;
             // Only the one feature version this launcher offers. An old
-            // `依赖/java/21` is somebody's copy and is neither shown nor run.
+            // `dependencies/java/21` is somebody's copy and is neither shown nor run.
             if major != FEATURE {
                 return None;
             }
@@ -388,7 +388,7 @@ fn install(
         .ok_or_else(|| Error::missing(format!("{} 里没有 bin/java", dir.display())))?;
     mark_executable(&java);
     // The new build supersedes the older one of the same feature; keeping both
-    // would just grow `依赖/java/` with every patch release.
+    // would just grow `dependencies/java/` with every patch release.
     prune_older(runtimes, runtime.major, &dir, sender);
     let _ = sender.send(Event::Installed {
         major: runtime.major,
@@ -401,8 +401,8 @@ fn install(
 /// Remove other builds of `major`, keeping `keep`.
 ///
 /// Only directories named like the ones this launcher writes are considered:
-/// `28+23-ea-beta` (feature+build). A hand-made `依赖/java/28` or
-/// `依赖/java/jdk-28` is somebody's own copy — usable for launching, but not
+/// `28+23-ea-beta` (feature+build). A hand-made `dependencies/java/28` or
+/// `dependencies/java/jdk-28` is somebody's own copy — usable for launching, but not
 /// the launcher's to delete.
 fn prune_older(runtimes: &Path, major: u32, keep: &Path, sender: &Sender<Event>) {
     let Ok(entries) = fs::read_dir(runtimes) else {

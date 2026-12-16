@@ -45,7 +45,7 @@ pub struct MdtClient {
     downloader: Arc<dyn Downloader>,
     mirror: Mirror,
     root: PathBuf,
-    /// Where the download lists are written; `root/列表` unless the front-end
+    /// Where the download lists are written; `root/list` unless the front-end
     /// keeps them in its own cache.
     list_dir: PathBuf,
     http1_only: bool,
@@ -342,7 +342,7 @@ impl MdtClientBuilder {
         self
     }
 
-    /// Write the download lists here instead of `<root>/列表`.
+    /// Write the download lists here instead of `<root>/list`.
     ///
     /// The list is scratch input for the downloader, so a front-end with a cache
     /// directory can keep it out of the game folder.

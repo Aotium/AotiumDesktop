@@ -30,7 +30,7 @@ fn main() {
         }
     }
 
-    // The expanded Unifont is cached under `data/缓存/字体`, and its name has to
+    // The expanded Unifont is cached under `data/cache/fonts`, and its name has to
     // change when the face does — otherwise an upgrade that keeps the same
     // length would keep serving the old glyphs. Hashing the 3.4 MB source here
     // costs nothing at run time and keeps the cache key honest.

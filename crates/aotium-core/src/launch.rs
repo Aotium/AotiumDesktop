@@ -185,7 +185,7 @@ pub struct Options {
     pub fastmenu_agent: Option<PathBuf>,
     pub width: u32,
     pub height: u32,
-    /// `data/依赖/java`: where the launcher's own JDKs live. There is deliberately no
+    /// `data/dependencies/java`: where the launcher's own JDKs live. There is deliberately no
     /// way to point a launch at some other Java — every instance runs on a runtime
     /// the launcher downloaded, so the version is known and explainable.
     pub runtimes: Option<PathBuf>,
@@ -563,11 +563,11 @@ mod format_tests {
         let command = Command {
             exe: PathBuf::from("/jdk/bin/java"),
             args: vec!["-cp".to_string(), "a b:c".to_string()],
-            cwd: PathBuf::from("/data/游戏"),
+            cwd: PathBuf::from("/data/game"),
         };
         assert_eq!(
             format_command(&command),
-            "cd '/data/游戏' && '/jdk/bin/java' '-cp' 'a b:c'"
+            "cd '/data/game' && '/jdk/bin/java' '-cp' 'a b:c'"
         );
     }
 
@@ -576,13 +576,13 @@ mod format_tests {
         let command = Command {
             exe: PathBuf::from("/jdk/bin/java"),
             args: vec!["-cp".to_string(), "a b:c".to_string()],
-            cwd: PathBuf::from("/data/游戏"),
+            cwd: PathBuf::from("/data/game"),
         };
         let script = format_script(&command);
         let expected = if cfg!(windows) {
-            "@echo off\r\ncd /d \"/data/游戏\"\r\n\"/jdk/bin/java\" \"-cp\" \"a b:c\"\n"
+            "@echo off\r\ncd /d \"/data/game\"\r\n\"/jdk/bin/java\" \"-cp\" \"a b:c\"\n"
         } else {
-            "#!/bin/sh\ncd '/data/游戏'\n'/jdk/bin/java' '-cp' 'a b:c'\n"
+            "#!/bin/sh\ncd '/data/game'\n'/jdk/bin/java' '-cp' 'a b:c'\n"
         };
         assert!(script.starts_with(expected), "{script:?}");
     }

@@ -57,7 +57,7 @@ pub fn uses_launchwrapper(main_class: Option<&str>) -> bool {
 
 /// Find the Java 28 EA JDK this launcher installed, and check that it runs.
 ///
-/// Only `data/依赖/java` is consulted, and only a JDK counts: a leftover JRE has
+/// Only `data/dependencies/java` is consulted, and only a JDK counts: a leftover JRE has
 /// the same `bin/java` but none of the tools that attach a diagnostic agent, so
 /// it is reported as something to replace rather than run. The runtime is probed
 /// once so a half-unpacked download fails with a message instead of a confusing

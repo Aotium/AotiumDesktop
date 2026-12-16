@@ -358,8 +358,8 @@ fn registry_object(cache: &Path, version: &str, hash: &str) -> PathBuf {
 #[test]
 fn a_link_pair_is_counted_once_and_freed_when_both_names_go() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("游戏");
-    let cache = tmp.path().join("缓存");
+    let root = tmp.path().join("game");
+    let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     install(&root, "1.20.1", &profile("", None));
 
@@ -381,8 +381,8 @@ fn a_link_pair_is_counted_once_and_freed_when_both_names_go() {
 #[test]
 fn a_single_name_of_a_live_inode_frees_nothing_and_says_so() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("游戏");
-    let cache = tmp.path().join("缓存");
+    let root = tmp.path().join("game");
+    let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     install(&root, "1.20.1", &profile("", None));
 
@@ -406,8 +406,8 @@ fn a_single_name_of_a_live_inode_frees_nothing_and_says_so() {
 #[test]
 fn the_registry_keeps_objects_a_remaining_version_needs() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("游戏");
-    let cache = tmp.path().join("缓存");
+    let root = tmp.path().join("game");
+    let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     install(&root, "1.20.1", &profile("", Some("34")));
     write_index(&root, "34", &[HASH]);
@@ -427,8 +427,8 @@ fn the_registry_keeps_objects_a_remaining_version_needs() {
 #[test]
 fn the_registry_drops_a_modloader_directory_no_library_claims() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("游戏");
-    let cache = tmp.path().join("缓存");
+    let root = tmp.path().join("game");
+    let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     install(root.as_path(), "1.20.1", &profile("", None));
 
@@ -461,8 +461,8 @@ fn the_registry_drops_a_modloader_directory_no_library_claims() {
 #[test]
 fn the_registry_index_cache_follows_the_index_json_hash() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("游戏");
-    let cache = tmp.path().join("缓存");
+    let root = tmp.path().join("game");
+    let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     install(root.as_path(), "1.20.1", &profile("", Some("34")));
     let index = write_index(&root, "34", &[HASH]);
@@ -527,8 +527,8 @@ fn keeps_the_resources_mirror_while_a_pre_1_6_version_is_installed() {
 #[test]
 fn an_unknown_registry_layout_is_left_alone() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("游戏");
-    let cache = tmp.path().join("缓存");
+    let root = tmp.path().join("game");
+    let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     install(root.as_path(), "1.20.1", &profile("", None));
 
@@ -545,8 +545,8 @@ fn an_unknown_registry_layout_is_left_alone() {
 #[test]
 fn skipping_the_cache_leaves_the_registry_untouched() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("游戏");
-    let cache = tmp.path().join("缓存");
+    let root = tmp.path().join("game");
+    let cache = tmp.path().join("cache");
     std::fs::create_dir_all(&root).unwrap();
     install(root.as_path(), "1.20.1", &profile("", None));
     let registry = registry_object(&cache, "1.20.1", HASH);
@@ -642,7 +642,7 @@ fn language_sweep_handles_legacy_case_insensitive_codes() {
 #[test]
 fn clear_cache_removes_contents_but_keeps_the_directory() {
     let tmp = tempfile::tempdir().unwrap();
-    let cache = tmp.path().join("缓存");
+    let cache = tmp.path().join("cache");
     std::fs::create_dir_all(cache.join("plans")).unwrap();
     touch(&cache.join("plans/one.txt"), 11);
     touch(&cache.join("two.txt"), 5);
@@ -659,14 +659,14 @@ fn clear_cache_removes_contents_but_keeps_the_directory() {
 fn log_sweep_clears_logs_and_crash_reports_but_not_other_data() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let logs = root.join("游戏/versions/1.20.1/logs");
-    let crash = root.join("游戏/versions/1.20.1/crash-reports");
-    let data_logs = root.join("日志");
+    let logs = root.join("game/versions/1.20.1/logs");
+    let crash = root.join("game/versions/1.20.1/crash-reports");
+    let data_logs = root.join("logs");
     touch(&logs.join("latest.log"), 11);
     touch(&logs.join("2020-01-01.log.gz"), 7);
     touch(&crash.join("crash-2020.txt"), 13);
-    touch(&root.join("游戏/versions/1.20.1/hs_err_pid42.log"), 17);
-    touch(&root.join("游戏/notes.txt"), 19);
+    touch(&root.join("game/versions/1.20.1/hs_err_pid42.log"), 17);
+    touch(&root.join("game/notes.txt"), 19);
     touch(&data_logs.join("aotium.log"), 23);
 
     let sweep = log_sweep(root);
@@ -674,8 +674,8 @@ fn log_sweep_clears_logs_and_crash_reports_but_not_other_data() {
     assert!(!logs.join("latest.log").exists());
     assert!(!logs.join("2020-01-01.log.gz").exists());
     assert!(!crash.join("crash-2020.txt").exists());
-    assert!(!root.join("游戏/versions/1.20.1/hs_err_pid42.log").exists());
-    assert!(root.join("游戏/notes.txt").is_file(), "non-log data stays");
+    assert!(!root.join("game/versions/1.20.1/hs_err_pid42.log").exists());
+    assert!(root.join("game/notes.txt").is_file(), "non-log data stays");
     assert!(
         data_logs.join("aotium.log").is_file(),
         "the launcher's active log is protected"
@@ -691,7 +691,7 @@ fn log_sweep_clears_logs_and_crash_reports_but_not_other_data() {
 fn log_sweep_skips_a_log_still_open_by_a_process() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let path = root.join("游戏/versions/1.20.1/logs/live.log");
+    let path = root.join("game/versions/1.20.1/logs/live.log");
     touch(&path, 10);
     let held = std::fs::OpenOptions::new()
         .append(true)

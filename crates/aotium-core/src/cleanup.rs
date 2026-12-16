@@ -21,7 +21,7 @@
 //! # The download cache
 //!
 //! `assets/objects` entries are **hardlinks** into MDT's content-addressed
-//! registry (`<data>/缓存/.mdt/registry`, pointed there by `MDT_HOME`), so
+//! registry (`<data>/cache/.mdt/registry`, pointed there by `MDT_HOME`), so
 //! deleting the object alone frees nothing. The sweep therefore prunes the
 //! registry too, and counts a hardlink set once: bytes only count when every
 //! name of that inode is going away, otherwise the data survives under the other
@@ -145,7 +145,7 @@ impl LanguageSweep {
     }
 }
 
-/// What clearing `data/缓存` did.
+/// What clearing `data/cache` did.
 #[derive(Debug, Default)]
 pub struct CacheSweep {
     /// Files removed.

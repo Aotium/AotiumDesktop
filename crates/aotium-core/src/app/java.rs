@@ -84,7 +84,7 @@ impl JavaUi {
     /// the diagnostic tools and the AOT replay both need the JDK.
     ///
     /// Only launcher-managed directory names are compared: a hand-made
-    /// `依赖/java/28` is the user's copy, not something an update should replace.
+    /// `dependencies/java/28` is the user's copy, not something an update should replace.
     pub fn update_for(&self, runtime: &crate::java::Runtime) -> Option<&crate::java::Installed> {
         let installed = self
             .installed

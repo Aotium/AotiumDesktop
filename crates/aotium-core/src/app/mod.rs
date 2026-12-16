@@ -170,7 +170,7 @@ pub enum Effect {
     Sweep(Vec<String>),
     /// Delete language objects no installed instance selects.
     CleanLanguages(Vec<String>),
-    /// Empty `data/缓存`.
+    /// Empty `data/cache`.
     ClearCache,
     /// Delete logs, crash reports and hs_err files under the data root.
     ClearLogs,

@@ -32,7 +32,7 @@ pub enum Identity {
     Official,
     /// Another launcher's Azure application client id (user + XSTS).
     Custom { app_id: String },
-    /// One of the ids listed in `data/凭据/启动器/azure_app_ids.toml`, signed in
+    /// One of the ids listed in `data/credentials/launchers/azure_app_ids.toml`, signed in
     /// under the name that file gives it.
     Saved { name: String, app_id: String },
 }

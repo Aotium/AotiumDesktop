@@ -136,7 +136,7 @@ pub async fn resolve(
     mirror: &mdt::Mirror,
     client: &reqwest::Client,
 ) -> Result<Option<Mappings>> {
-    let dir = cache.join("映射");
+    let dir = cache.join("mappings");
     std::fs::create_dir_all(&dir)
         .map_err(|error| Error::io(format!("无法创建 {}", dir.display()), error))?;
 

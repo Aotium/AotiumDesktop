@@ -15,18 +15,18 @@ use std::path::{Path, PathBuf};
 
 /// Directory names, in the same spirit as `~/下载` / `~/文档`.
 pub const DATA: &str = "data";
-pub const GAME: &str = "游戏";
-pub const CREDENTIALS: &str = "凭据";
-pub const ACCOUNTS: &str = "账户";
-/// `data/凭据/启动器` — launcher identities that can be signed in with.
-pub const LAUNCHERS: &str = "启动器";
+pub const GAME: &str = "game";
+pub const CREDENTIALS: &str = "credentials";
+pub const ACCOUNTS: &str = "accounts";
+/// `data/credentials/launchers` — launcher identities that can be signed in with.
+pub const LAUNCHERS: &str = "launchers";
 /// The app-id list inside [`LAUNCHERS`].
 pub const APP_IDS_FILE: &str = "azure_app_ids.toml";
-pub const LOGS: &str = "日志";
+pub const LOGS: &str = "logs";
 /// The vendored download layer's content-addressed cache (`MDT_HOME`).
-pub const CACHE: &str = "缓存";
+pub const CACHE: &str = "cache";
 /// Downloaded helper programs (Java runtimes, the aria2 binary).
-pub const DEPENDENCIES: &str = "依赖";
+pub const DEPENDENCIES: &str = "dependencies";
 /// The subtree of [`DEPENDENCIES`] Java runtimes live in.
 pub const JAVA: &str = "java";
 
@@ -70,42 +70,42 @@ impl Paths {
         self.root.join(GAME)
     }
 
-    /// `data/凭据/账户` — one JSON per account.
+    /// `data/credentials/accounts` — one JSON per account.
     pub fn accounts(&self) -> PathBuf {
         self.root.join(CREDENTIALS).join(ACCOUNTS)
     }
 
-    /// `data/凭据/启动器` — app ids another launcher makes available.
+    /// `data/credentials/launchers` — app ids another launcher makes available.
     pub fn launchers(&self) -> PathBuf {
         self.root.join(CREDENTIALS).join(LAUNCHERS)
     }
 
-    /// `data/凭据/启动器/azure_app_ids.toml`.
+    /// `data/credentials/launchers/azure_app_ids.toml`.
     pub fn app_ids(&self) -> PathBuf {
         self.launchers().join(APP_IDS_FILE)
     }
 
-    /// `data/依赖/java` — the Java 28 EA JDKs the launcher downloaded, named by version.
+    /// `data/dependencies/java` — the Java 28 EA JDKs the launcher downloaded, named by version.
     pub fn runtimes(&self) -> PathBuf {
         self.dependencies().join(JAVA)
     }
 
-    /// `data/依赖` — helper programs the launcher downloaded for itself.
+    /// `data/dependencies` — helper programs the launcher downloaded for itself.
     pub fn dependencies(&self) -> PathBuf {
         self.root.join(DEPENDENCIES)
     }
 
-    /// `data/日志`.
+    /// `data/logs`.
     pub fn logs(&self) -> PathBuf {
         self.root.join(LOGS)
     }
 
-    /// `data/日志/aotium.log` — the log pane's copy that survives a restart.
+    /// `data/logs/aotium.log` — the log pane's copy that survives a restart.
     pub fn log_file(&self) -> PathBuf {
         crate::logfile::path(&self.logs())
     }
 
-    /// `data/缓存` — the vendored download layer's global registry lives here.
+    /// `data/cache` — the vendored download layer's global registry lives here.
     pub fn cache(&self) -> PathBuf {
         self.root.join(CACHE)
     }
@@ -154,7 +154,7 @@ impl Paths {
     }
 }
 
-/// `data/依赖/java` for an account directory at `<data>/凭据/账户`.
+/// `data/dependencies/java` for an account directory at `<data>/credentials/accounts`.
 ///
 /// The app keeps its own copy of the data root but is built from
 /// directory paths, so this single derivation keeps the runtime directory next to
@@ -163,7 +163,7 @@ pub fn runtime_dir_beside(accounts_dir: &Path) -> PathBuf {
     dependencies_dir_beside(accounts_dir).join(JAVA)
 }
 
-/// `data/依赖` for the same account directory [[`runtime_dir_beside`] was given.
+/// `data/dependencies` for the same account directory [[`runtime_dir_beside`] was given.
 pub fn dependencies_dir_beside(accounts_dir: &Path) -> PathBuf {
     accounts_dir.parent().and_then(Path::parent).map_or_else(
         || PathBuf::from(DEPENDENCIES),
@@ -238,17 +238,29 @@ mod tests {
     #[test]
     fn layout_is_classified_under_data() {
         let paths = Paths::at("/opt/aotium/data");
-        assert_eq!(paths.game(), Path::new("/opt/aotium/data/游戏"));
-        assert_eq!(paths.accounts(), Path::new("/opt/aotium/data/凭据/账户"));
-        assert_eq!(paths.launchers(), Path::new("/opt/aotium/data/凭据/启动器"));
+        assert_eq!(paths.game(), Path::new("/opt/aotium/data/game"));
+        assert_eq!(
+            paths.accounts(),
+            Path::new("/opt/aotium/data/credentials/accounts")
+        );
+        assert_eq!(
+            paths.launchers(),
+            Path::new("/opt/aotium/data/credentials/launchers")
+        );
         assert_eq!(
             paths.app_ids(),
-            Path::new("/opt/aotium/data/凭据/启动器/azure_app_ids.toml")
+            Path::new("/opt/aotium/data/credentials/launchers/azure_app_ids.toml")
         );
-        assert_eq!(paths.logs(), Path::new("/opt/aotium/data/日志"));
-        assert_eq!(paths.runtimes(), Path::new("/opt/aotium/data/依赖/java"));
-        assert_eq!(paths.dependencies(), Path::new("/opt/aotium/data/依赖"));
-        assert_eq!(paths.cache(), Path::new("/opt/aotium/data/缓存"));
+        assert_eq!(paths.logs(), Path::new("/opt/aotium/data/logs"));
+        assert_eq!(
+            paths.runtimes(),
+            Path::new("/opt/aotium/data/dependencies/java")
+        );
+        assert_eq!(
+            paths.dependencies(),
+            Path::new("/opt/aotium/data/dependencies")
+        );
+        assert_eq!(paths.cache(), Path::new("/opt/aotium/data/cache"));
     }
 
     #[test]
@@ -256,7 +268,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::at(tmp.path());
         let cache = paths.adopt_vendor_cache().unwrap();
-        assert_eq!(cache, tmp.path().join("缓存"));
+        assert_eq!(cache, tmp.path().join("cache"));
         assert!(cache.is_dir());
     }
 

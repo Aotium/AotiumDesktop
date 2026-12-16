@@ -48,7 +48,7 @@ impl App {
         self.request(Effect::ClearLogs);
     }
 
-    /// Empty `data/缓存`; the next install recreates what it needs.
+    /// Empty `data/cache`; the next install recreates what it needs.
     pub fn clear_download_cache(&mut self) {
         if self.pages.disk.busy {
             self.feed.status = "磁盘清理正在进行，请稍候".to_string();

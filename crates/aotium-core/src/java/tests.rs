@@ -367,8 +367,8 @@ fn installing_a_newer_build_removes_the_older_one_of_that_feature() {
 #[test]
 fn install_directories_are_named_by_version() {
     assert_eq!(
-        install_dir(Path::new("/data/依赖/java"), "28+23-ea-beta"),
-        Path::new("/data/依赖/java/28+23-ea-beta")
+        install_dir(Path::new("/data/dependencies/java"), "28+23-ea-beta"),
+        Path::new("/data/dependencies/java/28+23-ea-beta")
     );
 }
 

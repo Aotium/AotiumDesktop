@@ -1,4 +1,4 @@
-//! One JSON file per account, under `data/凭据/账户/`.
+//! One JSON file per account, under `data/credentials/accounts/`.
 //!
 //! Keeping accounts separate means a corrupted or half-written login cannot take
 //! the others with it, and a user can hand one file to another machine.

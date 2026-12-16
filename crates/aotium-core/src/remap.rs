@@ -136,10 +136,10 @@ mod tests {
 
     fn request() -> Request {
         Request {
-            java: PathBuf::from("/data/依赖/java/28+23-ea-beta/bin/java"),
-            tool: PathBuf::from("/data/依赖/tiny-remapper/tiny-remapper.jar"),
-            input: PathBuf::from("/data/版本/1.8.9/1.8.9.jar"),
-            mappings: PathBuf::from("/data/缓存/映射/1.8.9-feather.tiny"),
+            java: PathBuf::from("/data/dependencies/java/28+23-ea-beta/bin/java"),
+            tool: PathBuf::from("/data/dependencies/tiny-remapper/tiny-remapper.jar"),
+            input: PathBuf::from("/data/game/1.8.9/1.8.9.jar"),
+            mappings: PathBuf::from("/data/cache/mappings/1.8.9-feather.tiny"),
             from: "official".to_string(),
             to: "named".to_string(),
             classpath: vec![PathBuf::from("/data/libraries/lwjgl.jar")],
@@ -157,10 +157,10 @@ mod tests {
             &args[..7],
             [
                 "-jar",
-                "/data/依赖/tiny-remapper/tiny-remapper.jar",
-                "/data/版本/1.8.9/1.8.9.jar",
-                "/data/版本/1.8.9/.1.8.9.remap.jar",
-                "/data/缓存/映射/1.8.9-feather.tiny",
+                "/data/dependencies/tiny-remapper/tiny-remapper.jar",
+                "/data/game/1.8.9/1.8.9.jar",
+                "/data/game/1.8.9/.1.8.9.remap.jar",
+                "/data/cache/mappings/1.8.9-feather.tiny",
                 "official",
                 "named",
             ]

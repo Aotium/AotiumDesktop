@@ -2,7 +2,7 @@
 //!
 //! Arthas is optional: the launcher does not bundle it, but the dependency page
 //! reads the latest Aotium release from its `release.json`, downloads it into
-//! `data/依赖/arthas` and the debug menu attaches that copy. The manifest names
+//! `data/dependencies/arthas` and the debug menu attaches that copy. The manifest names
 //! the archive, its size and its SHA-256; the download goes through the user's
 //! GitHub proxy, is checked against that hash, and is unpacked with its
 //! executable bits intact. [`find_home`] also accepts a directory a player
@@ -54,7 +54,7 @@ pub const MANIFEST_URL: &str =
     "https://github.com/Aotium/Arthas/releases/latest/download/release.json";
 /// The archive named by the manifest.
 pub const ARCHIVE: &str = "arthas.zip";
-/// `<data>/依赖/arthas`, beside `java`, `aria2` and `tiny-remapper`.
+/// `<data>/dependencies/arthas`, beside `java`, `aria2` and `tiny-remapper`.
 pub const DIRECTORY: &str = "arthas";
 /// Records the release version inside the install; the core jar's manifest only
 /// knows the upstream `4.3.6`, which is not enough to tell two fork builds
@@ -214,7 +214,7 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
                 .arg(pid.to_string())
                 // Core takes the jars by path instead of resolving a home next
                 // to itself, which keeps this working when the release lives in
-                // `data/依赖/arthas`.
+                // `data/dependencies/arthas`.
                 .arg("-core")
                 .arg(&core)
                 .arg("-agent")

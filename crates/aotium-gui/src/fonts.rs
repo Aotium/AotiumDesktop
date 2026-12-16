@@ -32,12 +32,12 @@ const UNIFONT_GZ: &[u8] = include_bytes!("../../../assets/fonts/aotium-unifont.o
 /// so a font update cannot be served from a previous expansion.
 const UNIFONT_ID: &str = env!("AOTIUM_UNIFONT_ID");
 
-/// The subdirectory of `data/缓存` the expanded faces live in.
-pub(crate) const CACHE_DIR: &str = "字体";
+/// The subdirectory of `data/cache` the expanded faces live in.
+pub(crate) const CACHE_DIR: &str = "fonts";
 
 /// Install the embedded faces before the first window renders.
 ///
-/// `cache` is the launcher's download cache (`data/缓存`).
+/// `cache` is the launcher's download cache (`data/cache`).
 pub(crate) fn install(cx: &App, cache: &Path) {
     // 22 KB: decompressing costs nothing, and the compressed form is smaller
     // than the expansion would be for a cache file of its own.
@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn an_unwritable_cache_falls_back_to_memory() {
         let cache = tempfile::tempdir().unwrap();
-        // A file where the directory should be: creating `字体/` must fail.
+        // A file where the directory should be: creating `fonts/` must fail.
         std::fs::write(cache.path().join(CACHE_DIR), b"not a directory").unwrap();
         let face = unifont(cache.path());
         assert!(matches!(face, Cow::Owned(_)));

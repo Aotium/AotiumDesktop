@@ -70,7 +70,7 @@ fn write_app_ids(accounts_dir: &std::path::Path, body: &str) {
 
 fn saved_app(body: &'static str) -> (tempfile::TempDir, App) {
     let tmp = tempfile::tempdir().unwrap();
-    let accounts = tmp.path().join("凭据").join("账户");
+    let accounts = tmp.path().join("credentials").join("accounts");
     std::fs::create_dir_all(&accounts).unwrap();
     write_app_ids(&accounts, body);
     let app = App::new("/mc", accounts, vec![version("a")], Vec::new());
@@ -125,7 +125,7 @@ key = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
 #[test]
 fn a_missing_app_id_file_is_reported_and_never_signs_in() {
     let tmp = tempfile::tempdir().unwrap();
-    let accounts = tmp.path().join("凭据").join("账户");
+    let accounts = tmp.path().join("credentials").join("accounts");
     std::fs::create_dir_all(&accounts).unwrap();
     let mut app = App::new("/mc", accounts, vec![version("a")], Vec::new());
 
@@ -338,7 +338,7 @@ fn failure_event_shows_the_reason() {
 #[test]
 fn launching_without_a_managed_runtime_says_where_to_get_one() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("游戏");
+    let root = tmp.path().join("game");
     // A profile that parses, so the only thing missing is the runtime.
     write_version(
         &root,
@@ -354,7 +354,7 @@ fn launching_without_a_managed_runtime_says_where_to_get_one() {
 
     let scanned = crate::discover::scan(&root);
     let mut app = App::new(&root, "/acc", scanned, vec![]);
-    app.set_runtimes(tmp.path().join("依赖").join("java"));
+    app.set_runtimes(tmp.path().join("dependencies").join("java"));
     app.start_game(launch::Credentials::offline("Steve"));
     let (dir, credentials) =
         launch_effect(&mut app).expect("the launch is handed to the main loop");
@@ -380,7 +380,7 @@ fn launching_without_a_managed_runtime_says_where_to_get_one() {
 /// the shared `/mc/../data` path the other tests use would fail to save.
 fn offline_screen() -> (tempfile::TempDir, App) {
     let tmp = tempfile::tempdir().unwrap();
-    let accounts = tmp.path().join("账户");
+    let accounts = tmp.path().join("accounts");
     let mut app = App::new("/mc", accounts, vec![version("1.20.1")], Vec::new());
     app.open_login();
     app.pages.login.choice = 2;
@@ -541,7 +541,7 @@ fn the_account_manager_can_start_a_fresh_login_after_an_offline_one() {
 #[test]
 fn an_offline_account_launches_without_a_refresh() {
     let tmp = tempfile::tempdir().unwrap();
-    let accounts = tmp.path().join("凭据/账户");
+    let accounts = tmp.path().join("credentials/accounts");
     let (file, copy) = crate::accounts::save_offline(&accounts, "中文名").unwrap();
     let mut app = App::new(tmp.path(), &accounts, vec![version("1.20.1")], Vec::new());
     app.library.account = Account::Offline {

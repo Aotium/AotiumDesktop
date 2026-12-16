@@ -97,7 +97,7 @@ struct Shell {
     loading: loading::LoadingGates,
     /// One pending presentation wakeup, so timers do not pile up.
     loading_wake: Option<Instant>,
-    /// `data/日志/aotium.log`; `None` once a write failed, so a full disk does
+    /// `data/logs/aotium.log`; `None` once a write failed, so a full disk does
     /// not fail again on every frame.
     log_file: Option<logfile::LogFile>,
 }
@@ -109,11 +109,11 @@ struct Shell {
 struct GuiPaths {
     /// `data/`.
     root: std::path::PathBuf,
-    /// `data/缓存`.
+    /// `data/cache`.
     cache: std::path::PathBuf,
-    /// `data/依赖/java`.
+    /// `data/dependencies/java`.
     runtimes: std::path::PathBuf,
-    /// `data/依赖`.
+    /// `data/dependencies`.
     dependencies: std::path::PathBuf,
 }
 
@@ -193,8 +193,7 @@ impl Launcher {
             accounts::list(&data.accounts()),
         );
         state.set_dependencies(data.dependencies());
-        state.config.launch_options.fastmenu_agent =
-            Some(data.root().join("缓存").join("fastmenu-agent.jar"));
+        state.config.launch_options.fastmenu_agent = Some(data.cache().join("fastmenu-agent.jar"));
         let settings_path = aotium_core::settings::Settings::path(data.root());
         let cache_dir = data.cache();
         let (settings, error) = aotium_core::settings::load(&settings_path);
@@ -532,7 +531,7 @@ impl Launcher {
 
     /// 文件 → 打开数据目录(O)…
     ///
-    /// The folder is the one holding 游戏/依赖/凭据, i.e. exactly what a user is
+    /// The folder is the one holding game/dependencies/credentials, i.e. exactly what a user is
     /// looking for when they want to inspect or move the launcher's data.
     fn open_data_folder(&mut self, cx: &mut Context<Self>) {
         self.chrome.titlebar_menu = None;

@@ -1,5 +1,5 @@
 //! The launcher app ids a user may sign in with, read from
-//! `data/凭据/启动器/azure_app_ids.toml`.
+//! `data/credentials/launchers/azure_app_ids.toml`.
 //!
 //! Each entry is an Azure application's *public* client id: it is not a secret
 //! and cannot be used for anything but starting a device-code flow, which is why
@@ -64,7 +64,7 @@ pub const TEMPLATE: &str = "\
 # key = \"c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb\"
 ";
 
-/// `data/凭据/启动器/azure_app_ids.toml`.
+/// `data/credentials/launchers/azure_app_ids.toml`.
 pub fn path_under(credentials: &Path) -> PathBuf {
     credentials
         .join(crate::paths::LAUNCHERS)
@@ -188,8 +188,8 @@ key = " bbbbbbbb-0000-0000-0000-000000000000 "
     #[test]
     fn the_path_sits_beside_the_accounts() {
         assert_eq!(
-            path_under(Path::new("/data/凭据")),
-            Path::new("/data/凭据/启动器/azure_app_ids.toml")
+            path_under(Path::new("/data/credentials")),
+            Path::new("/data/credentials/launchers/azure_app_ids.toml")
         );
     }
 }

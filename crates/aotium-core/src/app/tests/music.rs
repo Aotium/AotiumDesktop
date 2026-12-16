@@ -73,7 +73,7 @@ pub(super) fn music_home() -> tempfile::TempDir {
 pub(super) fn music_app(root: &Path) -> App {
     App::new(
         root,
-        root.join("凭据/账户"),
+        root.join("credentials/accounts"),
         discover::scan(root),
         Vec::new(),
     )

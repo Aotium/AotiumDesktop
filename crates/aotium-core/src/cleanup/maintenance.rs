@@ -1,6 +1,6 @@
 use super::*;
 
-/// Clear everything inside `data/缓存`, keeping the directory itself.
+/// Clear everything inside `data/cache`, keeping the directory itself.
 ///
 /// The download plans, the MDT registry and the helper jars all live here; none
 /// of them is required to launch an installed game. The next install recreates

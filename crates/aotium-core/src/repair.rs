@@ -105,7 +105,7 @@ pub enum Event {
 /// Check one installed version and repair the files that do not match.
 ///
 /// `dir` is the directory name under `versions/`; `list_dir` is where the
-/// temporary download list lives (`data/缓存` from the GUI).
+/// temporary download list lives (`data/cache` from the GUI).
 pub fn spawn(
     root: PathBuf,
     deps: PathBuf,

@@ -109,7 +109,7 @@ impl App {
         self.feed.status = "登录：选择身份".to_string();
     }
 
-    /// `data/凭据/启动器/azure_app_ids.toml`, derived from the account directory
+    /// `data/credentials/launchers/azure_app_ids.toml`, derived from the account directory
     /// so tests and `AOTIUM_DATA` runs keep everything inside the same tree.
     pub fn app_ids_path(&self) -> PathBuf {
         match self.env.accounts_dir.parent() {
@@ -219,7 +219,7 @@ impl App {
     /// Validate the typed offline name, write it as an account file, and make it
     /// the current identity.
     ///
-    /// Offline accounts live in `data/凭据/账户/` like every other one, so they
+    /// Offline accounts live in `data/credentials/accounts/` like every other one, so they
     /// show up in the account manager and survive a restart. They carry no
     /// session, which is what keeps a launch from trying to refresh one.
     pub fn apply_offline_login(&mut self) {

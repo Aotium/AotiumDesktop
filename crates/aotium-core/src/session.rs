@@ -314,7 +314,7 @@ mod tests {
     /// Reads a real account file and refreshes it. Ignored: needs a live session.
     ///
     /// ```sh
-    /// AOTIUM_ACCOUNT=~/.minecraft/data/凭据/账户/Steve.json \
+    /// AOTIUM_ACCOUNT=~/.minecraft/data/credentials/accounts/Steve.json \
     ///   cargo test -- --ignored live_refresh
     /// ```
     #[test]

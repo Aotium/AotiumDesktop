@@ -1,5 +1,5 @@
 //! The optional download engine: one pinned `aria2c` binary per platform, next
-//! to the Java runtimes under `data/依赖/`.
+//! to the Java runtimes under `data/dependencies/`.
 //!
 //! aria2's own 1.37.0 release only ships Windows and Android builds, and its
 //! assets were uploaded before GitHub started computing release-asset digests
@@ -29,7 +29,7 @@ use crate::http::shorten;
 /// The aria2 release every build below was cut from.
 pub const VERSION: &str = "1.37.0";
 
-/// Where the binary is installed: `<data>/依赖/aria2`, beside `<data>/依赖/java`.
+/// Where the binary is installed: `<data>/dependencies/aria2`, beside `<data>/dependencies/java`.
 pub const DIRECTORY: &str = "aria2";
 
 /// The platforms with a pinned build.
@@ -501,7 +501,7 @@ mod tests {
 
     #[test]
     fn the_installed_path_is_per_platform() {
-        let deps = Path::new("/data/依赖");
+        let deps = Path::new("/data/dependencies");
         let path = binary(deps).unwrap();
         assert!(path.starts_with(install_dir(deps)));
         assert!(path.ends_with(Target::current().unwrap().file_name()));

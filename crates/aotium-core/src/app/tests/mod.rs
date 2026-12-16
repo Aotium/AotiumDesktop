@@ -116,7 +116,7 @@ fn version(id: &str) -> LocalVersion {
 fn app() -> App {
     App::new(
         "/mc",
-        "/mc/../data/凭据/账户",
+        "/mc/../data/credentials/accounts",
         vec![version("a"), version("b"), version("c")],
         Vec::new(),
     )
@@ -306,7 +306,7 @@ fn type_search(app: &mut App, text: &str) {
 }
 
 /// Pretend the download engine is installed, the way `refresh_aria2` reports it
-/// after probing `<data>/依赖/aria2`.
+/// after probing `<data>/dependencies/aria2`.
 /// Give `app` a dependency directory holding the pinned TinyRemapper.
 ///
 /// The jar only has to answer `probe`: a manifest with the version and the main

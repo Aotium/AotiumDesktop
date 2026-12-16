@@ -42,7 +42,7 @@ impl App {
     /// Where the helper programs live.
     ///
     /// Every card on the dependency page is re-read from that directory: the
-    /// main loop calls this once at startup, after `data/依赖` is known.
+    /// main loop calls this once at startup, after `data/dependencies` is known.
     pub fn set_dependencies(&mut self, dependencies: PathBuf) {
         self.env.dependencies = dependencies;
         self.refresh_aria2();

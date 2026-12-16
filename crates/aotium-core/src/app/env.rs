@@ -41,9 +41,9 @@ pub struct Env {
     pub root: PathBuf,
     /// One JSON per saved account.
     pub accounts_dir: PathBuf,
-    /// `data/依赖/java`: the Java runtimes this launcher downloaded.
+    /// `data/dependencies/java`: the Java runtimes this launcher downloaded.
     pub runtimes: PathBuf,
-    /// `data/依赖`: helper programs the launcher downloaded for itself.
+    /// `data/dependencies`: helper programs the launcher downloaded for itself.
     pub dependencies: PathBuf,
     /// MDT's cache when it lives inside this installation, i.e. the directory a
     /// sweep may prune. `None` leaves it alone.
@@ -112,7 +112,7 @@ pub struct Feed {
     /// Rolling log pane contents, oldest first.
     pub log: VecDeque<String>,
     /// Lines the pane has seen but the log file has not yet. The main loop drains
-    /// it into `data/日志/aotium.log`; the state machine never touches the disk
+    /// it into `data/logs/aotium.log`; the state machine never touches the disk
     /// for its own log.
     pub pending_log: Vec<String>,
 }

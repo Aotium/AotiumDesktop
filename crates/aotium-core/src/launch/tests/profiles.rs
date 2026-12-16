@@ -154,7 +154,7 @@ fn a_missing_client_jar_is_reported() {
 #[test]
 fn find_java_only_considers_the_managed_java_28() {
     let tmp = tempfile::tempdir().unwrap();
-    let runtimes = tmp.path().join("依赖").join("java");
+    let runtimes = tmp.path().join("dependencies").join("java");
 
     // Nothing installed: the error says what to do, not "install Java on PATH".
     let error = super::java::find_java(&runtimes).unwrap_err();
@@ -390,7 +390,7 @@ fn a_renamed_instance_finds_the_natives_it_was_installed_under() {
 #[test]
 fn a_lwjgl_32_natives_path_is_mirrored_when_the_data_directory_is_not_ascii() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("游戏");
+    let root = tmp.path().join("中文数据");
     write_version(
         &root,
         "1.16.5",
@@ -449,7 +449,7 @@ fn only_lwjgl_31_and_32_need_the_ascii_natives_mirror() {
 #[test]
 fn a_non_ascii_natives_path_gets_an_ascii_symlink() {
     let tmp = tempfile::tempdir().unwrap();
-    let natives = tmp.path().join("游戏").join("1.16.5-natives");
+    let natives = tmp.path().join("中文数据").join("1.16.5-natives");
     std::fs::create_dir_all(&natives).unwrap();
     std::fs::write(natives.join("libglfw.so"), b"x").unwrap();
 

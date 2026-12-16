@@ -4,7 +4,7 @@
 //! (Microsoft) session has one: an offline identity has no profile to fetch and
 //! the slot stays empty rather than showing a Steve nobody asked for.
 //!
-//! The PNGs are cached under `data/缓存/皮肤/<uuid>.png` (and `-披风.png` for the
+//! The PNGs are cached under `data/cache/skins/<uuid>.png` (and `-披风.png` for the
 //! cape), and the slot renders that copy first, so the sidebar fills as soon as
 //! the frame that starts the work is done, without waiting for the network. A
 //! refresh (startup, and every token refresh before a launch) then replaces the
@@ -168,7 +168,7 @@ impl Launcher {
                 self.chrome.skin = SkinPreview::default();
                 return;
             };
-            let dir = self.paths.cache.join("皮肤");
+            let dir = self.paths.cache.join("skins");
             let cache = dir.join(format!("{uuid}.png"));
             let cape_cache = dir.join(format!("{uuid}-披风.png"));
 

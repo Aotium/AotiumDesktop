@@ -612,7 +612,7 @@ impl Launcher {
         cx.quit();
     }
 
-    /// Move the log pane's queued lines into `data/日志/aotium.log`.
+    /// Move the log pane's queued lines into `data/logs/aotium.log`.
     ///
     /// Returns true when a write failed, which is the only state change the
     /// caller has to repaint for.

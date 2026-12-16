@@ -32,13 +32,16 @@ fn launching_looks_in_the_runtime_directory_first() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = App::new(tmp.path(), "/acc", vec![], vec![]);
     // The default derivation puts it next to the credentials; `main` overrides
-    // it with `data/依赖/java`, and either way launching has to see it.
-    app.set_runtimes(tmp.path().join("依赖").join("java"));
+    // it with `data/dependencies/java`, and either way launching has to see it.
+    app.set_runtimes(tmp.path().join("dependencies").join("java"));
     assert_eq!(
         app.config.launch_options.runtimes.as_deref(),
-        Some(tmp.path().join("依赖").join("java").as_path())
+        Some(tmp.path().join("dependencies").join("java").as_path())
     );
-    assert_eq!(app.env.runtimes, tmp.path().join("依赖").join("java"));
+    assert_eq!(
+        app.env.runtimes,
+        tmp.path().join("dependencies").join("java")
+    );
 }
 
 #[test]
@@ -61,7 +64,7 @@ fn the_java_list_fills_the_row_and_enter_starts_a_download() {
 #[test]
 fn an_older_build_is_replaced_by_the_offered_one() {
     let tmp = tempfile::tempdir().unwrap();
-    let runtimes = tmp.path().join("依赖").join("java");
+    let runtimes = tmp.path().join("dependencies").join("java");
     write_runtime(&runtimes, "28+22-ea-beta", true);
 
     let mut app = App::new(tmp.path(), "/acc", vec![], vec![]);
@@ -108,7 +111,7 @@ fn a_leftover_jre_is_offered_as_an_update() {
     // `bin/java` exists, but the tools the launcher now needs do not, so the
     // same version still has something to install.
     let tmp = tempfile::tempdir().unwrap();
-    let runtimes = tmp.path().join("依赖").join("java");
+    let runtimes = tmp.path().join("dependencies").join("java");
     write_runtime(&runtimes, "28+23-ea-beta", false);
 
     let mut app = App::new(tmp.path(), "/acc", vec![], vec![]);
@@ -128,7 +131,7 @@ fn a_leftover_jre_is_offered_as_an_update() {
 #[test]
 fn a_managed_current_build_has_nothing_to_update() {
     let tmp = tempfile::tempdir().unwrap();
-    let runtimes = tmp.path().join("依赖").join("java");
+    let runtimes = tmp.path().join("dependencies").join("java");
     write_runtime(&runtimes, "28+23-ea-beta", true);
 
     let mut app = App::new(tmp.path(), "/acc", vec![], vec![]);
@@ -165,7 +168,7 @@ fn the_proxy_decides_the_urls() {
 fn a_finished_java_download_is_recorded_and_shown() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_path_buf();
-    let runtimes = root.join("依赖").join("java");
+    let runtimes = root.join("dependencies").join("java");
     let dir = crate::java::install_dir(&runtimes, "28+23-ea-beta");
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     std::fs::write(dir.join("bin/java"), b"#!/bin/sh\n").unwrap();

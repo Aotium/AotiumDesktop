@@ -161,9 +161,9 @@ pub enum InstallEvent {
 
 /// Fetch the version list for the picker.
 ///
-/// Takes the same list directory as an install (`data/缓存`) instead of MDT's
-/// default `<root>/列表`: fetching the picker's list never writes a plan, so
-/// the default would leave an empty `data/游戏/列表` behind on every start.
+/// Takes the same list directory as an install (`data/cache`) instead of MDT's
+/// default `<root>/list`: fetching the picker's list never writes a plan, so
+/// the default would leave an empty `data/game/list` behind on every start.
 pub fn spawn_versions(
     root: PathBuf,
     list_dir: Option<PathBuf>,

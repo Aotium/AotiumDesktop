@@ -7,7 +7,7 @@
 //! checked against the streamed bytes, exactly like the Java and aria2
 //! downloads.
 //!
-//! What lands on disk is `<data>/依赖/tiny-remapper/tiny-remapper.jar`. The file
+//! What lands on disk is `<data>/dependencies/tiny-remapper/tiny-remapper.jar`. The file
 //! name carries no version: the jar's own manifest does, and [`probe`] reads it
 //! without starting a JVM, so the card can say what is installed before the JDK
 //! is even there. Nothing here needs a runtime; running the tool is the caller's
@@ -28,7 +28,7 @@ use crate::http::shorten;
 /// The TinyRemapper release the pinned jar was cut from.
 pub const VERSION: &str = "0.15.0";
 
-/// Where the jar is installed: `<data>/依赖/tiny-remapper`, beside `java` and
+/// Where the jar is installed: `<data>/dependencies/tiny-remapper`, beside `java` and
 /// `aria2`.
 pub const DIRECTORY: &str = "tiny-remapper";
 
@@ -206,10 +206,10 @@ mod tests {
 
     #[test]
     fn the_installed_path_is_one_fixed_jar() {
-        let deps = Path::new("/data/依赖");
+        let deps = Path::new("/data/dependencies");
         assert_eq!(
             jar(deps),
-            Path::new("/data/依赖/tiny-remapper/tiny-remapper.jar")
+            Path::new("/data/dependencies/tiny-remapper/tiny-remapper.jar")
         );
         assert!(installed(deps).is_none(), "nothing is installed here");
     }

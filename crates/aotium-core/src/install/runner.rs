@@ -4,7 +4,7 @@ use super::*;
 pub(super) fn spawn_install_with(
     root: PathBuf,
     deps: PathBuf,
-    // Where the aria2 list goes (`data/缓存`); `None` keeps it in `<root>/列表`.
+    // Where the aria2 list goes (`data/cache`); `None` keeps it in `<root>/list`.
     list_dir: Option<PathBuf>,
     source: Source,
     version: String,
