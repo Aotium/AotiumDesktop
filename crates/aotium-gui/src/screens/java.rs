@@ -249,39 +249,47 @@ impl Launcher {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(space::MD))
-            .child(screen_title(colors, "依赖"))
-            .child(section_header(colors, "必需品"))
             .child(
                 div()
-                    .h_flex()
-                    .w_full()
-                    .items_stretch()
+                    .id("java-scroll")
+                    .v_flex()
+                    .flex_1()
+                    .min_h(px(0.0))
                     .gap(px(space::MD))
+                    .overflow_y_scroll()
+                    .child(screen_title(colors, "依赖"))
+                    .child(section_header(colors, "必需品"))
                     .child(
                         div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(java_card.h_full()),
+                            .h_flex()
+                            .w_full()
+                            .items_stretch()
+                            .gap(px(space::MD))
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(java_card.h_full()),
+                            )
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(aria2_card.h_full()),
+                            )
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(tiny_remapper_card.h_full()),
+                            ),
                     )
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(aria2_card.h_full()),
-                    )
-                    .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(tiny_remapper_card.h_full()),
-                    ),
+                    .child(section_header(colors, "可选的"))
+                    .child(arthas_card),
             )
-            .child(section_header(colors, "可选的"))
-            .child(arthas_card)
-            .child(div().flex_1())
             .child(footer_bar(colors, &status))
     }
 }
