@@ -288,7 +288,22 @@ impl Launcher {
                             ),
                     )
                     .child(section_header(colors, "可选的"))
-                    .child(arthas_card),
+                    .child(
+                        div()
+                            .h_flex()
+                            .w_full()
+                            .items_stretch()
+                            .gap(px(space::MD))
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(arthas_card.h_full()),
+                            )
+                            .child(div().flex_1().min_w(px(0.0)))
+                            .child(div().flex_1().min_w(px(0.0))),
+                    ),
             )
             .child(footer_bar(colors, &status))
     }
