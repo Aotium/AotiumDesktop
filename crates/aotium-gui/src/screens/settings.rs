@@ -2,7 +2,7 @@
 
 use crate::widgets::*;
 use crate::*;
-use aotium_core::settings::SidebarMode;
+use aotium_core::settings::{Language, SidebarMode};
 
 impl Launcher {
     /// Create the heap slider once, seeded from the saved `-Xmx`.
@@ -181,6 +181,22 @@ impl Launcher {
             );
         }
 
+        let languages = segmented(
+            colors,
+            "language",
+            &[
+                (Language::ZhCn, Language::ZhCn.label()),
+                (Language::EnUs, Language::EnUs.label()),
+            ],
+            self.state.config.settings.language,
+            cx,
+            |this, cx, language| {
+                this.state.config.settings.language = language;
+                rust_i18n::set_locale(language.code());
+                this.refresh(cx);
+            },
+        );
+
         // Four sidebar presentations, same control as the download filter.
         let sidebar_modes = segmented(
             colors,
@@ -234,6 +250,29 @@ impl Launcher {
                         this.state.config.settings.theme = next;
                         this.refresh(cx);
                     })),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(space::SM))
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap(px(space::XXS))
+                            .child(
+                                div()
+                                    .text_size(px(font::BODY))
+                                    .text_color(rgb(colors.text_primary))
+                                    .child(t!("gui_screens_settings_031").to_string()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(font::CAPTION))
+                                    .text_color(rgb(colors.text_secondary))
+                                    .child(t!("gui_screens_settings_032").to_string()),
+                            ),
+                    )
+                    .child(languages),
             )
             .child(
                 div()

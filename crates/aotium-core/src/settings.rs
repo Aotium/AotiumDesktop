@@ -31,6 +31,33 @@ pub enum Theme {
     Dark,
 }
 
+/// The language the interface is drawn in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    ZhCn,
+    EnUs,
+}
+
+impl Language {
+    /// The locale name rust-i18n uses, matching the files in `data/languages`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh_cn",
+            Self::EnUs => "en_us",
+        }
+    }
+
+    /// The language's own name, so it is recognisable in either locale.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ZhCn => "简体中文",
+            Self::EnUs => "English",
+        }
+    }
+}
+
 /// How wide the sidebar is and what it shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -75,6 +102,8 @@ pub struct Settings {
     /// `gh-proxy.com`-style base prefixed to every GitHub download URL; empty
     /// for none.
     pub github_proxy: String,
+    /// The interface language.
+    pub language: Language,
     /// The color scheme in use.
     pub theme: Theme,
     /// The accent color as `#RRGGBB`. Kept as text so a hand edit is readable.
@@ -103,6 +132,7 @@ impl Default for Settings {
             window_width: 854,
             window_height: 480,
             github_proxy: String::new(),
+            language: Language::ZhCn,
             theme: Theme::Light,
             accent: Settings::DEFAULT_ACCENT.to_string(),
             sidebar_mode: SidebarMode::Full,
@@ -303,6 +333,7 @@ mod tests {
             window_width: 1280,
             window_height: 720,
             github_proxy: "gh-proxy.com".into(),
+            language: Language::EnUs,
             theme: Theme::Dark,
             accent: "#C7534E".into(),
             sidebar_mode: SidebarMode::Hover,
@@ -316,6 +347,7 @@ mod tests {
         assert!(text.contains("memory_mb = 4096"), "{text}");
         assert!(text.contains("download_filter = \"snapshot\""), "{text}");
         assert!(text.contains("accent = \"#C7534E\""), "{text}");
+        assert!(text.contains("language = \"en_us\""), "{text}");
         assert!(!path.with_extension("toml.tmp").exists());
     }
 

@@ -158,6 +158,12 @@ impl Launcher {
     fn new(cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let data = Paths::discover();
+        // Load the settings before anything else so every message emitted during
+        // startup is already in the chosen language.
+        let settings_path = aotium_core::settings::Settings::path(data.root());
+        let cache_dir = data.cache();
+        let (settings, error) = aotium_core::settings::load(&settings_path);
+        rust_i18n::set_locale(settings.language.code());
         // A fresh install has no `data/` tree at all. Create it before scanning,
         // and point MDT at its portable cache before any worker starts.
         let mut startup_notes = Vec::new();
@@ -196,9 +202,6 @@ impl Launcher {
         );
         state.set_dependencies(data.dependencies());
         state.config.launch_options.fastmenu_agent = Some(data.cache().join("fastmenu-agent.jar"));
-        let settings_path = aotium_core::settings::Settings::path(data.root());
-        let cache_dir = data.cache();
-        let (settings, error) = aotium_core::settings::load(&settings_path);
         // The state machine starts from the built-in launch defaults; the file
         // is what the user keeps their heap and window size in, so apply it here.
         state.config.launch_options.memory_mb = settings.memory_mb;
@@ -779,7 +782,6 @@ fn resize_overlay() -> Div {
 fn main() {
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
-        gpui_kit::component::set_locale("zh_cn");
         // The expanded Unifont is cached next to the downloads: the text system
         // keeps the face for the life of the process, so mapping a file costs
         // far less than holding 14 MB of private pages. Written best-effort
