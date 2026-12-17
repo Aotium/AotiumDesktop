@@ -259,7 +259,7 @@ pub fn ensure_feature(runtimes: &Path, proxy: &str) -> Result<Installed> {
     installed_runtimes(runtimes)
         .into_iter()
         .find(|installed| installed.jdk)
-        .ok_or_else(|| Error::missing(format!("Java {FEATURE} JDK 安装后没有找到 bin/javac")))
+        .ok_or_else(|| Error::missing(t!("core_java_001", FEATURE = FEATURE).to_string()))
 }
 
 /// `bin/java` under an unpacked runtime, if there is one.
@@ -329,8 +329,12 @@ fn install(
     let dir = install_dir(runtimes, &runtime.version());
     let work = runtimes.join(format!(".incoming-{}", runtime.major));
     let _ = fs::remove_dir_all(&work);
-    fs::create_dir_all(&work)
-        .map_err(|error| Error::io(format!("无法创建 {}", work.display()), error))?;
+    fs::create_dir_all(&work).map_err(|error| {
+        Error::io(
+            t!("core_java_002", arg1 = work.display()).to_string(),
+            error,
+        )
+    })?;
 
     let archive = work.join(&runtime.name);
     let mut last_error = String::new();
@@ -338,23 +342,27 @@ fn install(
     // even if a later source failed to connect at all.
     let mut hash_error: Option<String> = None;
     for url in urls {
-        let _ = sender.send(Event::Log(format!("下载 {}", shorten(url))));
+        let _ = sender.send(Event::Log(
+            t!("core_java_003", arg1 = shorten(url)).to_string(),
+        ));
         match download_to_file(client, url, &archive, runtime.size, |done, total, speed| {
             let _ = sender.send(Event::Progress { done, total, speed });
         }) {
             Ok(()) => {
                 if let Err(error) = verify(&archive, &runtime.sha256) {
-                    let _ = sender.send(Event::Log(format!("{error}，换一个来源重试")));
+                    let _ = sender.send(Event::Log(t!("core_java_004", error = error).to_string()));
                     hash_error = Some(error.to_string());
-                    last_error = "下载结果校验失败".to_string();
+                    last_error = t!("core_java_005").to_string();
                     let _ = fs::remove_file(&archive);
                     continue;
                 }
-                let _ = sender.send(Event::Log("哈希校验通过".to_string()));
+                let _ = sender.send(Event::Log(t!("core_java_006").to_string()));
                 break;
             }
             Err(error) => {
-                let _ = sender.send(Event::Log(format!("{}（{}）", error, shorten(url))));
+                let _ = sender.send(Event::Log(
+                    t!("core_java_007", arg1 = error, arg2 = shorten(url)).to_string(),
+                ));
                 last_error = error.to_string();
                 let _ = fs::remove_file(&archive);
             }
@@ -363,29 +371,33 @@ fn install(
     if !archive.is_file() {
         let _ = fs::remove_dir_all(&work);
         return Err(match (hash_error, last_error.is_empty()) {
-            (Some(hash), _) => Error::network(format!("下载失败：{hash}")),
-            (None, true) => Error::network("没有可用的下载地址"),
-            (None, false) => Error::network(format!("下载失败：{last_error}")),
+            (Some(hash), _) => Error::network(t!("core_java_008", hash = hash).to_string()),
+            (None, true) => Error::network(t!("core_java_009").to_string()),
+            (None, false) => {
+                Error::network(t!("core_java_010", last_error = last_error).to_string())
+            }
         });
     }
 
-    let _ = sender.send(Event::Log("解包…".to_string()));
+    let _ = sender.send(Event::Log(t!("core_java_011").to_string()));
     let unpacked = work.join("unpacked");
-    extract(&archive, &unpacked).map_err(|error| Error::invalid(format!("解包失败：{error}")))?;
+    extract(&archive, &unpacked)
+        .map_err(|error| Error::invalid(t!("core_java_012", error = error).to_string()))?;
     // The archive holds one top-level directory; move it into place so `bin/java`
     // sits directly under the install directory.
     let top = single_entry(&unpacked)
-        .map_err(|error| Error::invalid(format!("解包结果异常：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_java_013", error = error).to_string()))?;
     if dir.exists() {
-        fs::remove_dir_all(&dir).map_err(|error| Error::io("无法替换旧运行时", error))?;
+        fs::remove_dir_all(&dir)
+            .map_err(|error| Error::io(t!("core_java_014").to_string(), error))?;
     }
     fs::create_dir_all(dir.parent().unwrap_or(&dir)).ok();
     fs::rename(&top, &dir)
-        .map_err(|error| Error::io(format!("无法安装到 {}", dir.display()), error))?;
+        .map_err(|error| Error::io(t!("core_java_015", arg1 = dir.display()).to_string(), error))?;
     let _ = fs::remove_dir_all(&work);
 
     let java = java_binary(&dir)
-        .ok_or_else(|| Error::missing(format!("{} 里没有 bin/java", dir.display())))?;
+        .ok_or_else(|| Error::missing(t!("core_java_016", arg1 = dir.display()).to_string()))?;
     mark_executable(&java);
     // The new build supersedes the older one of the same feature; keeping both
     // would just grow `dependencies/java/` with every patch release.
@@ -418,7 +430,7 @@ fn prune_older(runtimes: &Path, major: u32, keep: &Path, sender: &Sender<Event>)
             continue;
         }
         if fs::remove_dir_all(&path).is_ok() {
-            let _ = sender.send(Event::Log(format!("移除旧运行时 {name}")));
+            let _ = sender.send(Event::Log(t!("core_java_017", name = name).to_string()));
         }
     }
 }
@@ -434,13 +446,14 @@ pub fn is_install_dir_name(name: &str) -> bool {
 /// Lowercase hex SHA-256 of a file.
 /// Check a downloaded archive against the hash the API published.
 pub fn verify(path: &Path, expected: &str) -> Result<()> {
-    let actual = sha256_file(path).map_err(|error| Error::io("无法读取下载结果", error))?;
+    let actual =
+        sha256_file(path).map_err(|error| Error::io(t!("core_java_018").to_string(), error))?;
     if actual.eq_ignore_ascii_case(expected.trim()) {
         Ok(())
     } else {
-        Err(Error::integrity(format!(
-            "哈希不匹配（期望 {expected}，实际 {actual}）"
-        )))
+        Err(Error::integrity(
+            t!("core_java_019", expected = expected, actual = actual).to_string(),
+        ))
     }
 }
 
@@ -474,7 +487,7 @@ fn extract_zip(archive: &Path, dest: &Path) -> io::Result<()> {
         let Some(relative) = entry.enclosed_name() else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "压缩包里有越界路径（.. 或绝对路径）".to_string(),
+                t!("core_java_020").to_string(),
             ));
         };
         let target = dest.join(relative);
@@ -501,7 +514,7 @@ fn single_entry(dir: &Path) -> io::Result<PathBuf> {
         1 => Ok(entries.into_iter().next().unwrap()),
         n => Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("期望一个顶层目录，实际 {n} 个"),
+            t!("core_java_021", n = n).to_string(),
         )),
     }
 }
@@ -511,17 +524,18 @@ fn single_entry(dir: &Path) -> io::Result<PathBuf> {
 /// That endpoint returns releases with a `binaries` array, not the flat
 /// one-binary-per-asset shape of `/assets/latest`.
 pub fn parse_ea_assets(text: &str, feature: u32) -> Result<Runtime> {
-    let releases: Vec<EaRelease> = serde_json::from_str(text)
-        .map_err(|error| Error::invalid(format!("Java {feature} EA 的响应无法解析：{error}")))?;
+    let releases: Vec<EaRelease> = serde_json::from_str(text).map_err(|error| {
+        Error::invalid(t!("core_java_022", feature = feature, error = error).to_string())
+    })?;
     let release = releases
         .into_iter()
         .next()
-        .ok_or_else(|| Error::missing(format!("Adoptium 没有 Java {feature} 的 EA 版本")))?;
+        .ok_or_else(|| Error::missing(t!("core_java_023", feature = feature).to_string()))?;
     let binary = release
         .binaries
         .into_iter()
         .find(|binary| binary.image_type == "jdk")
-        .ok_or_else(|| Error::missing(format!("Adoptium 没有 Java {feature} EA 的 JDK")))?;
+        .ok_or_else(|| Error::missing(t!("core_java_024", feature = feature).to_string()))?;
     Ok(Runtime {
         major: feature,
         release: release.release_name,

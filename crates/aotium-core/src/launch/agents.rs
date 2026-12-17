@@ -19,6 +19,10 @@ pub(super) fn ensure_asset(path: &Path, bytes: &[u8]) -> Result<()> {
     if std::fs::read(path).is_ok_and(|current| current == bytes) {
         return Ok(());
     }
-    crate::fsutil::write_atomic(path, bytes, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))
+    crate::fsutil::write_atomic(path, bytes, false).map_err(|error| {
+        Error::io(
+            t!("core_launch_agents_001", arg1 = path.display()).to_string(),
+            error,
+        )
+    })
 }

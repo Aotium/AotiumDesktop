@@ -26,8 +26,12 @@ pub struct InstanceLock {
 ///
 /// Returns [`Error::busy`] when another process holds it.
 pub fn acquire(data_root: &Path) -> Result<InstanceLock> {
-    std::fs::create_dir_all(data_root)
-        .map_err(|error| Error::io(format!("无法创建 {}", data_root.display()), error))?;
+    std::fs::create_dir_all(data_root).map_err(|error| {
+        Error::io(
+            t!("core_instance_001", arg1 = data_root.display()).to_string(),
+            error,
+        )
+    })?;
     let path = data_root.join("instance.lock");
     let file = OpenOptions::new()
         .read(true)
@@ -36,15 +40,19 @@ pub fn acquire(data_root: &Path) -> Result<InstanceLock> {
         // Do not truncate: the file is only an anchor for the lock.
         .truncate(false)
         .open(&path)
-        .map_err(|error| Error::io(format!("无法打开 {}", path.display()), error))?;
+        .map_err(|error| {
+            Error::io(
+                t!("core_instance_002", arg1 = path.display()).to_string(),
+                error,
+            )
+        })?;
 
     if try_lock(&file) {
         Ok(InstanceLock { _file: file })
     } else {
-        Err(Error::busy(format!(
-            "另一个 Aotium 正在使用 {}",
-            data_root.display()
-        )))
+        Err(Error::busy(
+            t!("core_instance_003", arg1 = data_root.display()).to_string(),
+        ))
     }
 }
 

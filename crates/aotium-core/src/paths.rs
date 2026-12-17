@@ -148,7 +148,7 @@ impl Paths {
         std::fs::create_dir_all(self.logs())?;
         let app_ids = self.app_ids();
         if !app_ids.exists() {
-            std::fs::write(&app_ids, crate::app_ids::TEMPLATE)?;
+            std::fs::write(&app_ids, crate::app_ids::template())?;
         }
         Ok(())
     }
@@ -296,7 +296,7 @@ mod tests {
         // Seeded once, and never overwritten afterwards.
         assert_eq!(
             std::fs::read_to_string(paths.app_ids()).unwrap(),
-            crate::app_ids::TEMPLATE
+            crate::app_ids::template()
         );
         std::fs::write(
             paths.app_ids(),

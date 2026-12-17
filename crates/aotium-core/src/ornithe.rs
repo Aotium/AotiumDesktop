@@ -109,12 +109,14 @@ pub(crate) fn mark_supported(ids: &[&str]) {
 /// place, so a transient metadata error does not hide the loader.
 pub async fn refresh_supported(client: &reqwest::Client) -> Result<usize> {
     let url = format!("{META}/v3/versions/gen{GENERATION}/intermediary");
-    let text = get_text_async(client, &url, "Ornithe 版本列表").await?;
+    let text = get_text_async(client, &url, t!("core_ornithe_001").as_ref()).await?;
     let entries: Vec<Intermediary> = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("Ornithe 版本列表格式错误：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_ornithe_002", error = error).to_string()))?;
     let ids: HashSet<String> = entries.into_iter().map(|entry| entry.version).collect();
     if ids.is_empty() {
-        return Err(Error::invalid(format!("{url} 没有列出任何版本")));
+        return Err(Error::invalid(
+            t!("core_ornithe_003", url = url).to_string(),
+        ));
     }
     let count = ids.len();
     if let Ok(mut set) = supported_set().write() {
@@ -146,9 +148,9 @@ struct LoaderMeta {
 /// what an install wants, so a stable entry wins and the highest one is picked.
 pub async fn latest_loader(client: &reqwest::Client, game: &str) -> Result<String> {
     let url = format!("{META}/v3/versions/gen{GENERATION}/fabric-loader/{game}");
-    let text = get_text_async(client, &url, &format!("Ornithe {game} 的加载器版本")).await?;
+    let text = get_text_async(client, &url, t!("core_ornithe_004", game = game).as_ref()).await?;
     let entries: Vec<LoaderEntry> = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("Ornithe 加载器列表格式错误：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_ornithe_005", error = error).to_string()))?;
     let pick = |stable: bool| {
         entries
             .iter()
@@ -158,7 +160,7 @@ pub async fn latest_loader(client: &reqwest::Client, game: &str) -> Result<Strin
     };
     pick(true)
         .or_else(|| pick(false))
-        .ok_or_else(|| Error::missing(format!("Ornithe 没有为 {game} 发布加载器")))
+        .ok_or_else(|| Error::missing(t!("core_ornithe_006", game = game).to_string()))
 }
 
 /// Order two `x.y.z` version strings without pulling in a semver crate.
@@ -178,15 +180,15 @@ fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
 async fn profile(client: &reqwest::Client, game: &str, loader: &str) -> Result<Value> {
     let url =
         format!("{META}/v3/versions/gen{GENERATION}/fabric-loader/{game}/{loader}/profile/json");
-    let text = get_text_async(client, &url, &format!("Ornithe {game} 的加载器配置")).await?;
+    let text = get_text_async(client, &url, t!("core_ornithe_007", game = game).as_ref()).await?;
     serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("Ornithe 加载器配置格式错误：{error}")))
+        .map_err(|error| Error::invalid(t!("core_ornithe_008", error = error).to_string()))
 }
 
 /// The extra libraries a launch of this version needs on top of the profile.
 async fn extra_libraries(client: &reqwest::Client, game: &str) -> Vec<Value> {
     let url = format!("{META}/v3/versions/gen{GENERATION}/libraries/{game}");
-    let Ok(text) = get_text_async(client, &url, "Ornithe 附加库").await else {
+    let Ok(text) = get_text_async(client, &url, t!("core_ornithe_009").as_ref()).await else {
         return Vec::new();
     };
     serde_json::from_str::<Vec<Value>>(&text).unwrap_or_default()
@@ -198,9 +200,10 @@ async fn extra_libraries(client: &reqwest::Client, game: &str) -> Vec<Value> {
 /// the profile). Its download URLs are Mojang's, so the mirror rules apply.
 async fn vanilla(client: &reqwest::Client, game: &str) -> Result<(String, Value)> {
     let url = format!("{MANIFESTS}/gen{GENERATION}/version/manifest/{game}.json");
-    let text = get_text_async(client, &url, &format!("Minecraft {game} 的版本清单")).await?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("Minecraft {game} 的版本清单格式错误：{error}")))?;
+    let text = get_text_async(client, &url, t!("core_ornithe_010", game = game).as_ref()).await?;
+    let value: Value = serde_json::from_str(&text).map_err(|error| {
+        Error::invalid(t!("core_ornithe_011", game = game, error = error).to_string())
+    })?;
     Ok((text, value))
 }
 
@@ -213,14 +216,14 @@ pub async fn plan(client: &mdt::MdtClient, game: &str, loader: &str) -> Result<m
     let http = crate::http::async_client()?;
     ensure_supported(&http).await?;
     if !supported(game) {
-        return Err(Error::missing(format!(
-            "Ornithe 没有 {game} 的映射，无法安装"
-        )));
+        return Err(Error::missing(
+            t!("core_ornithe_012", game = game).to_string(),
+        ));
     }
     let mut profile = profile(&http, game, loader).await?;
     let (vanilla_text, vanilla_value) = vanilla(&http, game).await?;
     let vanilla: mdt::VersionJson = serde_json::from_str(&vanilla_text).map_err(|error| {
-        Error::invalid(format!("Minecraft {game} 的版本清单缺少安装字段：{error}"))
+        Error::invalid(t!("core_ornithe_013", game = game, error = error).to_string())
     })?;
     let id = version_id(game, loader);
 
@@ -232,13 +235,22 @@ pub async fn plan(client: &mdt::MdtClient, game: &str, loader: &str) -> Result<m
         mdt::installer::merge_vanilla_profile(&vanilla_value, &profile, &id, LOADER_ID, loader);
 
     let vdir = client.root_dir().join("versions").join(&id);
-    std::fs::create_dir_all(&vdir)
-        .map_err(|error| Error::io(format!("无法创建 {}", vdir.display()), error))?;
+    std::fs::create_dir_all(&vdir).map_err(|error| {
+        Error::io(
+            t!("core_ornithe_014", arg1 = vdir.display()).to_string(),
+            error,
+        )
+    })?;
     let json_path = vdir.join(format!("{id}.json"));
-    let text = serde_json::to_string_pretty(&merged)
-        .map_err(|error| Error::internal(format!("无法写出 {id} 的版本清单：{error}")))?;
-    crate::fsutil::write_atomic(&json_path, text.as_bytes(), false)
-        .map_err(|error| Error::io(format!("无法写入 {}", json_path.display()), error))?;
+    let text = serde_json::to_string_pretty(&merged).map_err(|error| {
+        Error::internal(t!("core_ornithe_015", id = id, error = error).to_string())
+    })?;
+    crate::fsutil::write_atomic(&json_path, text.as_bytes(), false).map_err(|error| {
+        Error::io(
+            t!("core_ornithe_016", arg1 = json_path.display()).to_string(),
+            error,
+        )
+    })?;
 
     let mut entries = Vec::new();
     let mut extractions = Vec::new();
@@ -268,7 +280,7 @@ pub async fn plan(client: &mdt::MdtClient, game: &str, loader: &str) -> Result<m
     entries.extend(mdt::plan::entries_from_libraries(&merged));
 
     let urls = mdt::ManifestUrls::try_new(client.mirror())
-        .map_err(|error| Error::internal(format!("无法读取镜像配置：{error}")))?;
+        .map_err(|error| Error::internal(t!("core_ornithe_017", error = error).to_string()))?;
     if let Some(asset_index) = &vanilla.asset_index {
         entries.extend(
             mdt::asset::plan_objects(
@@ -281,7 +293,9 @@ pub async fn plan(client: &mdt::MdtClient, game: &str, loader: &str) -> Result<m
                 Some("zh_cn"),
             )
             .await
-            .map_err(|error| Error::network(format!("{game} 的资源索引读取失败：{error}")))?,
+            .map_err(|error| {
+                Error::network(t!("core_ornithe_018", game = game, error = error).to_string())
+            })?,
         );
     }
     mdt::plan::apply_mirror_to_entries(&mut entries, &urls, client.mirror());
@@ -327,9 +341,9 @@ pub async fn osl(game: &str) -> Result<Option<Osl>> {
     let url = format!(
         "https://api.modrinth.com/v2/project/{OSL_PROJECT}/version?game_versions=%5B%22{game}%22%5D&loaders=%5B%22{LOADER_ID}%22%5D"
     );
-    let text = get_text_async(&client, &url, "Ornithe 标准库").await?;
+    let text = get_text_async(&client, &url, t!("core_ornithe_019").as_ref()).await?;
     let versions: Vec<ModrinthVersion> = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("Modrinth 响应格式错误：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_ornithe_020", error = error).to_string()))?;
     let Some(version) = versions
         .into_iter()
         .max_by(|left, right| left.date_published.cmp(&right.date_published))

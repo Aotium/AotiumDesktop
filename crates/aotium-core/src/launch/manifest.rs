@@ -397,19 +397,30 @@ pub(super) fn load_chain(root: &Path, version_dir_name: &str) -> Result<Vec<RawV
     let mut current = version_dir_name.to_string();
     loop {
         if !seen.insert(current.clone()) {
-            return Err(Error::invalid(format!(
-                "版本链有环：{} 又继承回自己",
-                current
-            )));
+            return Err(Error::invalid(
+                t!("core_launch_manifest_001", arg1 = current).to_string(),
+            ));
         }
         let path = root
             .join("versions")
             .join(&current)
             .join(format!("{current}.json"));
-        let text = std::fs::read_to_string(&path)
-            .map_err(|error| Error::io(format!("读取 {}", path.display()), error))?;
-        let mut version: RawVersion = serde_json::from_str(&text)
-            .map_err(|error| Error::invalid(format!("解析 {} 失败: {error}", path.display())))?;
+        let text = std::fs::read_to_string(&path).map_err(|error| {
+            Error::io(
+                t!("core_launch_manifest_002", arg1 = path.display()).to_string(),
+                error,
+            )
+        })?;
+        let mut version: RawVersion = serde_json::from_str(&text).map_err(|error| {
+            Error::invalid(
+                t!(
+                    "core_launch_manifest_003",
+                    arg1 = path.display(),
+                    error = error
+                )
+                .to_string(),
+            )
+        })?;
         if version.id.is_empty() {
             version.id = current.clone();
         }
@@ -420,9 +431,14 @@ pub(super) fn load_chain(root: &Path, version_dir_name: &str) -> Result<Vec<RawV
                 // Refuse a chain longer than the format ever needs instead of
                 // silently launching the 8th profile without its parent.
                 if chain.len() >= MAX_CHAIN_DEPTH {
-                    return Err(Error::invalid(format!(
-                        "版本链超过 {MAX_CHAIN_DEPTH} 层：{parent} 没有读取（检查 inheritsFrom）"
-                    )));
+                    return Err(Error::invalid(
+                        t!(
+                            "core_launch_manifest_004",
+                            MAX_CHAIN_DEPTH = MAX_CHAIN_DEPTH,
+                            parent = parent
+                        )
+                        .to_string(),
+                    ));
                 }
                 current = parent;
             }
@@ -434,7 +450,9 @@ pub(super) fn load_chain(root: &Path, version_dir_name: &str) -> Result<Vec<RawV
 
 pub(super) fn merge_chain(root: &Path, version_dir_name: &str) -> Result<Merged> {
     let chain = load_chain(root, version_dir_name)?;
-    let child = chain.first().ok_or_else(|| Error::invalid("版本链为空"))?;
+    let child = chain
+        .first()
+        .ok_or_else(|| Error::invalid(t!("core_launch_manifest_005").to_string()))?;
     let mut merged = Merged {
         id: child.id.clone(),
         version_type: child
@@ -481,7 +499,7 @@ pub(super) fn merge_chain(root: &Path, version_dir_name: &str) -> Result<Merged>
     }
 
     if merged.main_class.is_empty() {
-        return Err(Error::invalid("版本 JSON 没有 mainClass"));
+        return Err(Error::invalid(t!("core_launch_manifest_006").to_string()));
     }
     Ok(merged)
 }

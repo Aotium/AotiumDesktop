@@ -30,9 +30,9 @@ pub fn fetch(client: &reqwest::blocking::Client, uuid: &str) -> Result<Textures>
         .get(format!("{PROFILE}/{uuid}"))
         .send()
         .and_then(|response| response.error_for_status())
-        .map_err(|error| Error::network(format!("读取玩家档案失败：{error}")))?
+        .map_err(|error| Error::network(t!("core_skin_001", error = error).to_string()))?
         .json()
-        .map_err(|error| Error::network(format!("玩家档案不是 JSON：{error}")))?;
+        .map_err(|error| Error::network(t!("core_skin_002", error = error).to_string()))?;
 
     // The property's value is base64 of another JSON document, which holds the
     // signed texture URLs.
@@ -46,12 +46,12 @@ pub fn fetch(client: &reqwest::blocking::Client, uuid: &str) -> Result<Textures>
         })
         .and_then(|property| property.get("value"))
         .and_then(|value| value.as_str())
-        .ok_or_else(|| Error::network("玩家档案里没有皮肤属性"))?;
+        .ok_or_else(|| Error::network(t!("core_skin_003").to_string()))?;
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(encoded)
-        .map_err(|error| Error::network(format!("皮肤属性不是 base64：{error}")))?;
+        .map_err(|error| Error::network(t!("core_skin_004", error = error).to_string()))?;
     let textures: serde_json::Value = serde_json::from_slice(&decoded)
-        .map_err(|error| Error::network(format!("皮肤属性不是 JSON：{error}")))?;
+        .map_err(|error| Error::network(t!("core_skin_005", error = error).to_string()))?;
     let texture_url = |kind: &str| {
         textures
             .get("textures")
@@ -61,12 +61,13 @@ pub fn fetch(client: &reqwest::blocking::Client, uuid: &str) -> Result<Textures>
             .map(secure)
     };
 
-    let skin = texture_url("SKIN").ok_or_else(|| Error::network("玩家没有设置皮肤"))?;
+    let skin =
+        texture_url("SKIN").ok_or_else(|| Error::network(t!("core_skin_006").to_string()))?;
     let cape = texture_url("CAPE")
-        .map(|url| download(client, &url, "披风"))
+        .map(|url| download(client, &url, t!("core_skin_007").as_ref()))
         .transpose()?;
     Ok(Textures {
-        skin: download(client, &skin, "皮肤")?,
+        skin: download(client, &skin, t!("core_skin_008").as_ref())?,
         cape,
     })
 }
@@ -85,8 +86,12 @@ fn download(client: &reqwest::blocking::Client, url: &str, what: &str) -> Result
         .get(url)
         .send()
         .and_then(|response| response.error_for_status())
-        .map_err(|error| Error::network(format!("下载{what}失败：{error}")))?
+        .map_err(|error| {
+            Error::network(t!("core_skin_009", what = what, error = error).to_string())
+        })?
         .bytes()
-        .map_err(|error| Error::network(format!("读取{what}失败：{error}")))?;
+        .map_err(|error| {
+            Error::network(t!("core_skin_010", what = what, error = error).to_string())
+        })?;
     Ok(png.to_vec())
 }

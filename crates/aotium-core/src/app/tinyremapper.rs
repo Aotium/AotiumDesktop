@@ -63,11 +63,18 @@ impl App {
             return;
         }
         self.pages.tiny_remapper.dep.begin();
-        self.feed.status = format!("TinyRemapper {}：开始下载", crate::tinyremapper::VERSION);
-        self.log(format!(
-            "TinyRemapper {}（Fabric Maven）",
-            crate::tinyremapper::VERSION
-        ));
+        self.feed.status = t!(
+            "core_app_tinyremapper_001",
+            arg1 = crate::tinyremapper::VERSION
+        )
+        .to_string();
+        self.log(
+            t!(
+                "core_app_tinyremapper_002",
+                arg1 = crate::tinyremapper::VERSION
+            )
+            .to_string(),
+        );
         self.request(Effect::InstallTinyRemapper);
     }
 
@@ -78,10 +85,11 @@ impl App {
             Event::Log(line) => self.log(line),
             Event::Progress { done, total, speed } => {
                 self.pages.tiny_remapper.dep.progress = (done, total, speed);
-                self.feed.status = format!(
-                    "TinyRemapper：{}",
-                    self.pages.tiny_remapper.dep.progress_text()
-                );
+                self.feed.status = t!(
+                    "core_app_tinyremapper_003",
+                    arg1 = self.pages.tiny_remapper.dep.progress_text()
+                )
+                .to_string();
             }
             Event::Installed { version, path } => {
                 self.pages
@@ -89,14 +97,21 @@ impl App {
                     .dep
                     .mark_installed(version.clone(), path.clone());
                 self.pages.tiny_remapper.dep.message =
-                    Some(format!("TinyRemapper {version} 已安装"));
-                self.feed.status = format!("TinyRemapper {version} 已安装");
-                self.log(format!("TinyRemapper {version} → {}", path.display()));
+                    Some(t!("core_app_tinyremapper_004", version = version).to_string());
+                self.feed.status = t!("core_app_tinyremapper_005", version = version).to_string();
+                self.log(
+                    t!(
+                        "core_app_tinyremapper_008",
+                        version = version,
+                        arg1 = path.display()
+                    )
+                    .to_string(),
+                );
             }
             Event::Failed(message) => {
                 self.pages.tiny_remapper.dep.mark_failed(message.clone());
-                self.feed.status = "TinyRemapper 下载失败".to_string();
-                self.log(format!("TinyRemapper 下载失败：{message}"));
+                self.feed.status = t!("core_app_tinyremapper_006").to_string();
+                self.log(t!("core_app_tinyremapper_007", message = message).to_string());
             }
         }
     }

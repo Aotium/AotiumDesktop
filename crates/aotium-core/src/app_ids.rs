@@ -53,16 +53,9 @@ struct Document {
 /// Written next to the accounts when the launcher starts without a list, so the
 /// format is discoverable instead of guessed. Every entry is commented out: a
 /// fresh install must not silently sign in as somebody else's application.
-pub const TEMPLATE: &str = "\
-# 启动器可以拿这些 app id 发起登录。
-#
-# 每个 [api_keys] 条目是一个公开客户端（public client）：
-# 不需要 client secret，也不会泄露任何人的账户。
-#
-# [[api_keys]]
-# name = \"Prism\"
-# key = \"c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb\"
-";
+pub fn template() -> String {
+    t!("core_app_ids_001").to_string()
+}
 
 /// `data/credentials/launchers/azure_app_ids.toml`.
 pub fn path_under(credentials: &Path) -> PathBuf {
@@ -94,12 +87,13 @@ pub fn parse(text: &str) -> Result<Vec<AppId>, String> {
 pub fn load(path: &Path) -> Result<Vec<AppId>, String> {
     let text = std::fs::read_to_string(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            format!("未找到 {}：按 README 里的格式写入 app id", path.display())
+            t!("core_app_ids_002", arg1 = path.display()).to_string()
         } else {
-            format!("无法读取 {}: {error}", path.display())
+            t!("core_app_ids_003", arg1 = path.display(), error = error).to_string()
         }
     })?;
-    parse(&text).map_err(|error| format!("{} 解析失败: {error}", path.display()))
+    parse(&text)
+        .map_err(|error| t!("core_app_ids_004", arg1 = path.display(), error = error).to_string())
 }
 
 #[cfg(test)]
@@ -182,7 +176,7 @@ key = " bbbbbbbb-0000-0000-0000-000000000000 "
     #[test]
     fn the_template_parses_to_no_identities() {
         // The template ships commented out: it must teach, not log anybody in.
-        assert!(parse(TEMPLATE).unwrap().is_empty());
+        assert!(parse(&template()).unwrap().is_empty());
     }
 
     #[test]

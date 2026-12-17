@@ -81,19 +81,22 @@ impl Sweep {
     /// One line for the status bar, empty when there is nothing to say.
     pub fn note(&self) -> String {
         if let Some(reason) = &self.skipped {
-            return format!("；清理跳过：{reason}");
+            return t!("core_cleanup_001", reason = reason).to_string();
         }
         if self.files == 0 && self.failed == 0 {
             return String::new();
         }
         let size = human_size(self.bytes);
         if self.failed > 0 {
-            format!(
-                "；清理库/资源/缓存 {} 个文件（{size}），{} 个删除失败",
-                self.files, self.failed
+            t!(
+                "core_cleanup_002",
+                arg1 = self.files,
+                size = size,
+                arg2 = self.failed
             )
+            .to_string()
         } else {
-            format!("；清理库/资源/缓存 {} 个文件（{size}）", self.files)
+            t!("core_cleanup_003", arg1 = self.files, size = size).to_string()
         }
     }
 
@@ -103,11 +106,14 @@ impl Sweep {
         if self.linked == 0 {
             return None;
         }
-        Some(format!(
-            "其中 {} 个文件（{}）的同一份数据还有别的名字（硬链接），删掉它们不释放空间",
-            self.linked,
-            human_size(self.linked_bytes)
-        ))
+        Some(
+            t!(
+                "core_cleanup_004",
+                arg1 = self.linked,
+                arg2 = human_size(self.linked_bytes)
+            )
+            .to_string(),
+        )
     }
 }
 
@@ -128,19 +134,22 @@ impl LanguageSweep {
     /// One line for the settings page and the log.
     pub fn note(&self) -> String {
         if let Some(reason) = &self.skipped {
-            return format!("语言清理跳过：{reason}");
+            return t!("core_cleanup_005", reason = reason).to_string();
         }
         if self.files == 0 && self.failed == 0 {
-            return "没有可删除的语言文件".to_string();
+            return t!("core_cleanup_006").to_string();
         }
         let size = human_size(self.bytes);
         if self.failed > 0 {
-            format!(
-                "已删除未使用语言文件 {} 个（{size}），{} 个删除失败",
-                self.files, self.failed
+            t!(
+                "core_cleanup_007",
+                arg1 = self.files,
+                size = size,
+                arg2 = self.failed
             )
+            .to_string()
         } else {
-            format!("已删除未使用语言文件 {} 个（{size}）", self.files)
+            t!("core_cleanup_008", arg1 = self.files, size = size).to_string()
         }
     }
 }
@@ -163,19 +172,22 @@ impl CacheSweep {
     /// One line for the settings page and the log.
     pub fn note(&self) -> String {
         if let Some(reason) = &self.skipped {
-            return format!("缓存清理跳过：{reason}");
+            return t!("core_cleanup_009", reason = reason).to_string();
         }
         if self.files == 0 && self.failed == 0 {
-            return "缓存已经是空的".to_string();
+            return t!("core_cleanup_010").to_string();
         }
         let size = human_size(self.bytes);
         if self.failed > 0 {
-            format!(
-                "已清空缓存 {} 个文件（{size}），{} 个删除失败",
-                self.files, self.failed
+            t!(
+                "core_cleanup_011",
+                arg1 = self.files,
+                size = size,
+                arg2 = self.failed
             )
+            .to_string()
         } else {
-            format!("已清空缓存 {} 个文件（{size}）", self.files)
+            t!("core_cleanup_012", arg1 = self.files, size = size).to_string()
         }
     }
 }
@@ -197,15 +209,15 @@ impl LogSweep {
     /// One line for the settings page and the log.
     pub fn note(&self) -> String {
         if self.files == 0 && self.skipped == 0 && self.failed == 0 {
-            return "没有可删除的日志文件".to_string();
+            return t!("core_cleanup_013").to_string();
         }
         let size = human_size(self.bytes);
-        let mut note = format!("已清除日志 {} 个（{size}）", self.files);
+        let mut note = t!("core_cleanup_014", arg1 = self.files, size = size).to_string();
         if self.skipped > 0 {
-            note.push_str(&format!("，跳过 {} 个正在使用", self.skipped));
+            note.push_str(t!("core_cleanup_015", arg1 = self.skipped).as_ref());
         }
         if self.failed > 0 {
-            note.push_str(&format!("，{} 个删除失败", self.failed));
+            note.push_str(t!("core_cleanup_016", arg1 = self.failed).as_ref());
         }
         note
     }
@@ -334,9 +346,7 @@ pub fn plan(root: &Path, cache: Option<&Path>, installed: &[String]) -> Plan {
             Ok(references) => references,
             Err(reason) => {
                 return Plan {
-                    skipped: Some(format!(
-                        "无法读取 {id} 的版本信息（{reason}），保留全部库和资源"
-                    )),
+                    skipped: Some(t!("core_cleanup_017", id = id, reason = reason).to_string()),
                     ..Plan::default()
                 };
             }
@@ -363,9 +373,9 @@ pub fn plan(root: &Path, cache: Option<&Path>, installed: &[String]) -> Plan {
             Ok(None) => {}
             Err(reason) => {
                 return Plan {
-                    skipped: Some(format!(
-                        "资源索引 {index} 无法解析（{reason}），保留全部库和资源"
-                    )),
+                    skipped: Some(
+                        t!("core_cleanup_018", index = index, reason = reason).to_string(),
+                    ),
                     ..Plan::default()
                 };
             }

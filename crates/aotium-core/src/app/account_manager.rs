@@ -52,7 +52,11 @@ impl App {
         self.pages.accounts_ui.confirm_delete = false;
         self.pages.accounts_ui.visited = true;
         self.nav.screen = Screen::Accounts;
-        self.feed.status = format!("账户 {} 个", self.library.accounts.len());
+        self.feed.status = t!(
+            "core_app_account_manager_001",
+            arg1 = self.library.accounts.len()
+        )
+        .to_string();
     }
 
     /// The account under the cursor, if the list is not empty.
@@ -73,8 +77,8 @@ impl App {
         };
         self.set_account(Account::from_saved(&account));
         let label = self.library.account.label();
-        self.feed.status = format!("当前账户 {label}");
-        self.log(format!("切换账户：{label}"));
+        self.feed.status = t!("core_app_account_manager_002", label = label).to_string();
+        self.log(t!("core_app_account_manager_003", label = label).to_string());
         self.pages.accounts_ui.confirm_delete = false;
     }
 
@@ -86,28 +90,29 @@ impl App {
         if !self.pages.accounts_ui.confirm_delete {
             self.pages.accounts_ui.confirm_delete = true;
             self.feed.status = if account.offline {
-                format!(
-                    "再点一次「移除」删除离线账户 {}（会删除账户文件）",
-                    account.name()
-                )
+                t!("core_app_account_manager_004", arg1 = account.name()).to_string()
             } else {
-                format!("再点一次「移除」删除 {}（会删除凭据文件）", account.name())
+                t!("core_app_account_manager_005", arg1 = account.name()).to_string()
             };
             return;
         }
 
         match std::fs::remove_file(&account.file) {
             Ok(()) => {
-                self.log(format!(
-                    "已移除账户 {}（{}）",
-                    account.name(),
-                    account.application
-                ));
-                self.feed.status = format!("已移除 {}", account.name());
+                self.log(
+                    t!(
+                        "core_app_account_manager_006",
+                        arg1 = account.name(),
+                        arg2 = account.application
+                    )
+                    .to_string(),
+                );
+                self.feed.status =
+                    t!("core_app_account_manager_007", arg1 = account.name()).to_string();
             }
             Err(error) => {
-                self.log(format!("移除失败：{error}"));
-                self.feed.status = "移除失败".to_string();
+                self.log(t!("core_app_account_manager_008", error = error).to_string());
+                self.feed.status = t!("core_app_account_manager_009").to_string();
                 self.pages.accounts_ui.confirm_delete = false;
                 return;
             }

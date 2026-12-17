@@ -20,10 +20,9 @@ pub(super) async fn remap_client(
         .join(&plan.id)
         .join(format!("{}.jar", plan.id));
     if !jar.is_file() {
-        return Err(Error::missing(format!(
-            "重映射：找不到客户端 jar {}",
-            jar.display()
-        )));
+        return Err(Error::missing(
+            t!("core_install_remap_001", arg1 = jar.display()).to_string(),
+        ));
     }
     let log = sender.clone();
     remap_jar(
@@ -96,7 +95,9 @@ pub(crate) async fn remap_jar(
         .root_dir(root)
         .list_dir(cache)
         .build()
-        .map_err(|error| Error::internal(format!("重映射：无法初始化下载器：{error}")))?;
+        .map_err(|error| {
+            Error::internal(t!("core_install_remap_002", error = error).to_string())
+        })?;
     // Calamus comes from Ornithe's own Maven and covers versions Mojang's
     // manifest no longer lists, so the version JSON is only needed for the
     // mapping sets that quote it (Mojang's ProGuard file).
@@ -107,7 +108,14 @@ pub(crate) async fn remap_jar(
             mdt::manifest::fetch_version_json(client.downloader(), client.mirror(), mc_version)
                 .await
                 .map_err(|error| {
-                    Error::network(format!("重映射：无法读取 {mc_version} 的版本清单：{error}"))
+                    Error::network(
+                        t!(
+                            "core_install_remap_003",
+                            mc_version = mc_version,
+                            error = error
+                        )
+                        .to_string(),
+                    )
                 })?;
         Some(json)
     };
@@ -122,18 +130,19 @@ pub(crate) async fn remap_jar(
     )
     .await?
     else {
-        log(format!("重映射：{mc_version} 的核心文件没有混淆，跳过"));
+        log(t!("core_install_remap_004", mc_version = mc_version).to_string());
         return Ok(None);
     };
 
     let (java, _) = crate::launch::find_java(&deps.join(crate::paths::JAVA))?;
     let tool = crate::tinyremapper::installed(deps)
-        .ok_or_else(|| Error::missing("还没安装 TinyRemapper，请先在依赖页安装它".to_string()))?;
-    log(format!(
-        "重映射：{}（{} 个库）…",
-        mappings.label,
-        classpath.len()
-    ));
+        .ok_or_else(|| Error::missing(t!("core_install_remap_005").to_string()))?;
+    log(t!(
+        "core_install_remap_006",
+        arg1 = mappings.label,
+        arg2 = classpath.len()
+    )
+    .to_string());
     let request = crate::remap::Request {
         java,
         tool,
@@ -149,7 +158,7 @@ pub(crate) async fn remap_jar(
         Ok::<_, Error>(())
     })
     .await
-    .map_err(|error| Error::internal(format!("重映射线程异常结束：{error}")))??;
+    .map_err(|error| Error::internal(t!("core_install_remap_007", error = error).to_string()))??;
     // The launch reads this to know what the jar already is; a loader profile
     // rewritten into `intermediary` must say so, or the loader remaps it again
     // from `official` and finds nothing.
@@ -186,27 +195,30 @@ async fn add_osl(
     mc_version: &str,
     sender: &Sender<InstallEvent>,
 ) -> bool {
-    let _ = sender.send(InstallEvent::Log("Ornithe 标准库：解析版本…".to_string()));
+    let _ = sender.send(InstallEvent::Log(t!("core_install_remap_008").to_string()));
     let osl = match crate::ornithe::osl(mc_version).await {
         Ok(Some(osl)) => osl,
         Ok(None) => {
-            let _ = sender.send(InstallEvent::Log(format!(
-                "Ornithe 标准库：没有适用于 {mc_version} 的版本 —— 未安装（缺少 API 的模组会报错）"
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!("core_install_remap_009", mc_version = mc_version).to_string(),
+            ));
             return false;
         }
         Err(error) => {
-            let _ = sender.send(InstallEvent::Log(format!(
-                "Ornithe 标准库：获取失败（{error}）—— 未安装（缺少 API 的模组会报错）"
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!("core_install_remap_010", error = error).to_string(),
+            ));
             return false;
         }
     };
-    let _ = sender.send(InstallEvent::Log(format!(
-        "Ornithe 标准库 {}（{}）",
-        osl.version,
-        crate::discover::human_size(osl.size)
-    )));
+    let _ = sender.send(InstallEvent::Log(
+        t!(
+            "core_install_remap_011",
+            arg1 = osl.version,
+            arg2 = crate::discover::human_size(osl.size)
+        )
+        .to_string(),
+    ));
     push_mod(
         plan,
         ModFile {
@@ -223,28 +235,31 @@ async fn add_fabric_api(
     mc_version: &str,
     sender: &Sender<InstallEvent>,
 ) -> bool {
-    let _ = sender.send(InstallEvent::Log("Fabric API：解析版本…".to_string()));
+    let _ = sender.send(InstallEvent::Log(t!("core_install_remap_012").to_string()));
     let api = match crate::fabric_api::resolve(mc_version).await {
         Ok(Some(api)) => api,
         Ok(None) => {
-            let _ = sender.send(InstallEvent::Log(format!(
-                "Fabric API：没有适用于 {mc_version} 的版本 —— 未安装（缺少 API 的模组会报错）"
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!("core_install_remap_013", mc_version = mc_version).to_string(),
+            ));
             return false;
         }
         Err(error) => {
-            let _ = sender.send(InstallEvent::Log(format!(
-                "Fabric API：获取失败（{error}）—— 未安装（缺少 API 的模组会报错）"
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!("core_install_remap_014", error = error).to_string(),
+            ));
             return false;
         }
     };
-    let _ = sender.send(InstallEvent::Log(format!(
-        "Fabric API {}（{}，{}）",
-        api.version,
-        api.origin.label(),
-        crate::discover::human_size(api.size)
-    )));
+    let _ = sender.send(InstallEvent::Log(
+        t!(
+            "core_install_remap_015",
+            arg1 = api.version,
+            arg2 = api.origin.label(),
+            arg3 = crate::discover::human_size(api.size)
+        )
+        .to_string(),
+    ));
     push_mod(
         plan,
         ModFile {

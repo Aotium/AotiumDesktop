@@ -25,9 +25,12 @@ pub fn write_atomic(path: &Path, body: &[u8], private: bool) -> std::io::Result<
     #[cfg(not(unix))]
     let _ = private;
 
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "路径没有文件名"))?;
+    let file_name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            t!("core_fsutil_001").to_string(),
+        )
+    })?;
     let temp = path.with_file_name(format!("{}.tmp", file_name.to_string_lossy()));
 
     let mut options = std::fs::OpenOptions::new();

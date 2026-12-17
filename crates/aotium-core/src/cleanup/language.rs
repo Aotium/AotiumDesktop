@@ -16,9 +16,9 @@ pub fn language_sweep(root: &Path, installed: &[String]) -> LanguageSweep {
             Ok(references) => references,
             Err(reason) => {
                 return LanguageSweep {
-                    skipped: Some(format!(
-                        "无法读取 {id} 的版本信息（{reason}），保留全部语言"
-                    )),
+                    skipped: Some(
+                        t!("core_cleanup_language_001", id = id, reason = reason).to_string(),
+                    ),
                     ..LanguageSweep::default()
                 };
             }
@@ -47,15 +47,15 @@ pub fn language_sweep(root: &Path, installed: &[String]) -> LanguageSweep {
             Ok(Some(parsed)) => parsed,
             Ok(None) => {
                 return LanguageSweep {
-                    skipped: Some(format!("资源索引 {index} 不在磁盘上，保留全部语言")),
+                    skipped: Some(t!("core_cleanup_language_002", index = index).to_string()),
                     ..LanguageSweep::default()
                 };
             }
             Err(reason) => {
                 return LanguageSweep {
-                    skipped: Some(format!(
-                        "资源索引 {index} 无法解析（{reason}），保留全部语言"
-                    )),
+                    skipped: Some(
+                        t!("core_cleanup_language_003", index = index, reason = reason).to_string(),
+                    ),
                     ..LanguageSweep::default()
                 };
             }

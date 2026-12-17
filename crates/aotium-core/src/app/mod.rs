@@ -33,12 +33,13 @@ pub fn progress_text((done, total, speed): (u64, u64, f64)) -> String {
     if total == 0 {
         return String::new();
     }
-    format!(
-        "{} / {}，{}/s",
-        crate::discover::human_size(done),
-        crate::discover::human_size(total),
-        crate::discover::human_size(speed as u64)
+    t!(
+        "core_app_mod_001",
+        arg1 = crate::discover::human_size(done),
+        arg2 = crate::discover::human_size(total),
+        arg3 = crate::discover::human_size(speed as u64)
     )
+    .to_string()
 }
 
 /// How far a `(done, total, speed)` report has got, as a 0..=1 fraction.
@@ -362,36 +363,36 @@ pub enum TaskKind {
 
 impl TaskKind {
     /// User-facing name, used in the log and the status line.
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            TaskKind::Versions => "版本列表",
-            TaskKind::Install => "安装",
-            TaskKind::Repair => "修复",
-            TaskKind::Login => "登录",
-            TaskKind::Session => "令牌刷新",
-            TaskKind::JavaList => "依赖列表",
-            TaskKind::JavaInstall => "依赖下载",
-            TaskKind::Aria2Install => "aria2 下载",
-            TaskKind::TinyRemapperInstall => "TinyRemapper 下载",
-            TaskKind::ArthasInstall => "Arthas 下载",
-            TaskKind::ArthasLatest => "Arthas 更新检测",
-            TaskKind::Sweep => "清理",
-            TaskKind::Disk => "磁盘清理",
-            TaskKind::Aot => "AOT 训练",
-            TaskKind::Game => "游戏进程",
-            TaskKind::Clipboard => "剪贴板",
-            TaskKind::LaunchCommand => "启动命令",
-            TaskKind::Music => "音频",
-            TaskKind::Arthas => "Arthas",
-            TaskKind::Measure => "目录大小",
-            TaskKind::ModSearch => "Modrinth 搜索",
-            TaskKind::ModVersions => "Mod 版本",
-            TaskKind::ModInstall => "Mod 安装",
-            TaskKind::ModRemove => "Mod 移除",
-            TaskKind::PackSearch => "整合包搜索",
-            TaskKind::PackVersions => "整合包版本",
-            TaskKind::PackInstall => "整合包安装",
-            TaskKind::PackExport => "整合包导出",
+            TaskKind::Versions => t!("core_app_mod_002").to_string(),
+            TaskKind::Install => t!("core_app_mod_003").to_string(),
+            TaskKind::Repair => t!("core_app_mod_004").to_string(),
+            TaskKind::Login => t!("core_app_mod_005").to_string(),
+            TaskKind::Session => t!("core_app_mod_006").to_string(),
+            TaskKind::JavaList => t!("core_app_mod_007").to_string(),
+            TaskKind::JavaInstall => t!("core_app_mod_008").to_string(),
+            TaskKind::Aria2Install => t!("core_app_mod_009").to_string(),
+            TaskKind::TinyRemapperInstall => t!("core_app_mod_010").to_string(),
+            TaskKind::ArthasInstall => t!("core_app_mod_011").to_string(),
+            TaskKind::ArthasLatest => t!("core_app_mod_012").to_string(),
+            TaskKind::Sweep => t!("core_app_mod_013").to_string(),
+            TaskKind::Disk => t!("core_app_mod_014").to_string(),
+            TaskKind::Aot => t!("core_app_mod_015").to_string(),
+            TaskKind::Game => t!("core_app_mod_016").to_string(),
+            TaskKind::Clipboard => t!("core_app_mod_017").to_string(),
+            TaskKind::LaunchCommand => t!("core_app_mod_018").to_string(),
+            TaskKind::Music => t!("core_app_mod_019").to_string(),
+            TaskKind::Arthas => "Arthas".to_string(),
+            TaskKind::Measure => t!("core_app_mod_020").to_string(),
+            TaskKind::ModSearch => t!("core_app_mod_021").to_string(),
+            TaskKind::ModVersions => t!("core_app_mod_022").to_string(),
+            TaskKind::ModInstall => t!("core_app_mod_023").to_string(),
+            TaskKind::ModRemove => t!("core_app_mod_024").to_string(),
+            TaskKind::PackSearch => t!("core_app_mod_025").to_string(),
+            TaskKind::PackVersions => t!("core_app_mod_026").to_string(),
+            TaskKind::PackInstall => t!("core_app_mod_027").to_string(),
+            TaskKind::PackExport => t!("core_app_mod_028").to_string(),
         }
     }
 }
@@ -424,16 +425,25 @@ impl Account {
     /// `Steve (1)，官方启动器` — the number is [`crate::accounts::suffix`].
     pub fn label(&self) -> String {
         match self {
-            Account::SignedOut => "未登录".to_string(),
-            Account::Offline { name, copy, .. } => {
-                format!("{name}{}，Offline", accounts::suffix(*copy))
-            }
+            Account::SignedOut => t!("core_app_mod_029").to_string(),
+            Account::Offline { name, copy, .. } => t!(
+                "core_app_mod_030",
+                name = name,
+                arg1 = accounts::suffix(*copy)
+            )
+            .to_string(),
             Account::SignedIn {
                 name,
                 copy,
                 application,
                 ..
-            } => format!("{name}{}，{application}", accounts::suffix(*copy)),
+            } => t!(
+                "core_app_mod_031",
+                name = name,
+                arg1 = accounts::suffix(*copy),
+                application = application
+            )
+            .to_string(),
         }
     }
 

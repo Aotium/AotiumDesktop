@@ -30,9 +30,12 @@ impl LogFile {
         let mut file = OpenOptions::new().create(true).append(true).open(path)?;
         let _ = writeln!(
             file,
-            "===== aotium {}，{} =====",
-            env!("CARGO_PKG_VERSION"),
-            path.display()
+            "{}",
+            t!(
+                "core_logfile_001",
+                arg1 = env!("CARGO_PKG_VERSION"),
+                arg2 = path.display()
+            )
         );
         Ok(LogFile { file })
     }

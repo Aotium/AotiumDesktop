@@ -24,15 +24,17 @@ pub(crate) fn deliver_arthas(launcher: &mut Launcher, event: aotium_core::arthas
     match event {
         Event::Log(line) => launcher.state.log(line),
         Event::Ready { port: _, url } => {
-            launcher.state.feed.status = format!("Arthas 已附加：{url}");
+            launcher.state.feed.status = t!("gui_debug_001", url = url).to_string();
             launcher
                 .state
-                .log(format!("Arthas WebUI 已在浏览器打开：{url}"));
+                .log(t!("gui_debug_002", url = url).to_string());
             launcher.state.request_ui(UiRequest::OpenBrowser(url));
         }
         Event::Failed { reason } => {
-            launcher.state.feed.status = "Arthas 附加失败".to_string();
-            launcher.state.log(format!("Arthas 附加失败：{reason}"));
+            launcher.state.feed.status = t!("gui_debug_003").to_string();
+            launcher
+                .state
+                .log(t!("gui_debug_004", reason = reason).to_string());
         }
     }
 }
@@ -58,7 +60,7 @@ impl Launcher {
             .selected_version()
             .map(|version| version.dir.clone())
         else {
-            self.state.feed.status = "没有选中的实例，无法附加 Arthas".to_string();
+            self.state.feed.status = t!("gui_debug_005").to_string();
             self.state.log(self.state.feed.status.clone());
             self.refresh(cx);
             return;
@@ -70,30 +72,25 @@ impl Launcher {
             .find(|game| game.dir == dir)
             .cloned()
         else {
-            self.state.feed.status = format!("{dir} 没有在运行，无法附加 Arthas");
-            self.state.log(format!(
-                "{dir} 没有在运行（只识别本启动器启动的实例），无法附加 Arthas"
-            ));
+            self.state.feed.status = t!("gui_debug_006", dir = dir).to_string();
+            self.state.log(t!("gui_debug_007", dir = dir).to_string());
             self.refresh(cx);
             return;
         };
         if self.shell.tasks.running(TaskKind::Arthas) {
-            self.state.log("Arthas 附加已在进行中");
+            self.state.log(t!("gui_debug_008").to_string());
             self.refresh(cx);
             return;
         }
         let Some(home) = arthas::installed(&self.paths.dependencies) else {
-            self.state
-                .log("Arthas 尚未安装：到 依赖 → 可选的 → Arthas 点安装后再试");
-            self.state.feed.status = "Arthas 尚未安装".to_string();
+            self.state.log(t!("gui_debug_009").to_string());
+            self.state.feed.status = t!("gui_debug_010").to_string();
             self.refresh(cx);
             return;
         };
-        self.state.feed.status = format!("正在把 Arthas 附加到 {}…", game.dir);
-        self.state.log(format!(
-            "正在把 Arthas 附加到 {}（pid {}）…",
-            game.dir, game.pid
-        ));
+        self.state.feed.status = t!("gui_debug_011", arg1 = game.dir).to_string();
+        self.state
+            .log(t!("gui_debug_012", arg1 = game.dir, arg2 = game.pid).to_string());
         let rx = aotium_core::arthas::spawn(game.pid, self.paths.runtimes.clone(), home);
         self.shell
             .tasks

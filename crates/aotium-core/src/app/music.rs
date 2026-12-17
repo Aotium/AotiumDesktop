@@ -24,11 +24,11 @@ pub enum PlayOrder {
 }
 
 impl PlayOrder {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            PlayOrder::Sequential => "顺序",
-            PlayOrder::One => "单曲",
-            PlayOrder::Shuffle => "随机",
+            PlayOrder::Sequential => t!("core_app_music_001").to_string(),
+            PlayOrder::One => t!("core_app_music_002").to_string(),
+            PlayOrder::Shuffle => t!("core_app_music_003").to_string(),
         }
     }
 
@@ -163,7 +163,7 @@ impl App {
         let moved = previous.as_deref() != self.pages.music.selected_version();
         let never_loaded = self.pages.music.library.is_none() && self.pages.music.message.is_none();
         if moved || never_loaded {
-            self.log("打开音乐界面");
+            self.log(t!("core_app_music_004").to_string());
             self.reload_music();
         }
     }
@@ -183,7 +183,7 @@ impl App {
         // different queue: nothing from the old one may keep playing.
         self.stop_transport();
         let Some(version) = self.pages.music.selected_version().map(str::to_string) else {
-            let message = "没有已安装的版本".to_string();
+            let message = t!("core_app_music_005").to_string();
             self.feed.status = message.clone();
             self.pages.music.message = Some(message);
             return;
@@ -191,17 +191,18 @@ impl App {
         match crate::music::scan(&self.env.root, &version, self.pages.music.kind) {
             Ok(library) => {
                 let missing = library.missing();
-                self.feed.status = format!(
-                    "{}，{} {} 首{}",
-                    version,
-                    library.kind.label(),
-                    library.tracks.len(),
-                    if missing > 0 {
-                        format!("（{missing} 个文件缺失）")
+                self.feed.status = t!(
+                    "core_app_music_013",
+                    arg1 = version,
+                    arg2 = library.kind.label(),
+                    arg3 = library.tracks.len(),
+                    arg4 = if missing > 0 {
+                        t!("core_app_music_006", missing = missing).to_string()
                     } else {
                         String::new()
                     }
-                );
+                )
+                .to_string();
                 self.pages.music.library = Some(library);
                 self.load_track_duration();
             }
@@ -251,7 +252,8 @@ impl App {
         self.pages.music.cursor = index;
         self.pages.music.position = Duration::ZERO;
         self.pages.music.duration = crate::music::duration(&track.path);
-        self.feed.status = format!("{}，{}", track.group, track.title);
+        self.feed.status =
+            t!("core_app_music_007", arg1 = track.group, arg2 = track.title).to_string();
         // Picking a track while the transport runs restarts it at the new one.
         if self.pages.music.playing {
             self.play_current();
@@ -295,19 +297,21 @@ impl App {
     /// The play/pause button.
     pub fn music_play_pause(&mut self) {
         if self.pages.music.selected_track().is_none() {
-            self.feed.status = "先选一个已安装的版本".to_string();
+            self.feed.status = t!("core_app_music_008").to_string();
             return;
         }
         if self.pages.music.playing {
             self.pages.music.playing = false;
             self.request_ui(UiRequest::Audio(crate::audio::Command::Pause));
-            self.feed.status = format!(
-                "已暂停，{}",
-                self.pages
+            self.feed.status = t!(
+                "core_app_music_009",
+                arg1 = self
+                    .pages
                     .music
                     .selected_track()
                     .map_or("", |track| track.title.as_str())
-            );
+            )
+            .to_string();
             return;
         }
         // Pressing play at the end of a track starts it over rather than sitting
@@ -321,13 +325,15 @@ impl App {
             self.pages.music.position = Duration::ZERO;
         }
         self.play_current();
-        self.feed.status = format!(
-            "播放，{}",
-            self.pages
+        self.feed.status = t!(
+            "core_app_music_010",
+            arg1 = self
+                .pages
                 .music
                 .selected_track()
                 .map_or("", |track| track.title.as_str())
-        );
+        )
+        .to_string();
     }
 
     /// Play the track under the cursor from the beginning.
@@ -339,13 +345,15 @@ impl App {
         if !self.pages.music.playing {
             self.play_current();
         }
-        self.feed.status = format!(
-            "播放，{}",
-            self.pages
+        self.feed.status = t!(
+            "core_app_music_011",
+            arg1 = self
+                .pages
                 .music
                 .selected_track()
                 .map_or("", |track| track.title.as_str())
-        );
+        )
+        .to_string();
     }
 
     /// Jump to a point of the current track, as a fraction of its length.
@@ -372,7 +380,8 @@ impl App {
     /// The order button: 顺序 → 单曲 → 随机 → 顺序.
     pub fn music_toggle_order(&mut self) {
         self.pages.music.order = self.pages.music.order.toggled();
-        self.feed.status = format!("播放顺序：{}", self.pages.music.order.label());
+        self.feed.status =
+            t!("core_app_music_012", arg1 = self.pages.music.order.label()).to_string();
     }
 
     /// Recompute which track follows the current one.

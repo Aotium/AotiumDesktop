@@ -4,6 +4,11 @@
 //! tokens and cleanup live here. The desktop front-end (`aotium-gui`) is the
 //! only consumer.
 
+#[macro_use]
+extern crate rust_i18n;
+
+rust_i18n::i18n!("../../data/languages", fallback = "zh_cn");
+
 pub mod accounts;
 pub mod aot;
 pub mod app;

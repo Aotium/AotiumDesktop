@@ -320,6 +320,7 @@ dependencies = [
  "minecraft-auth",
  "reqwest",
  "rodio",
+ "rust-i18n",
  "serde",
  "serde_json",
  "sha1",
@@ -345,6 +346,7 @@ dependencies = [
  "memmap2",
  "open",
  "reqwest",
+ "rust-i18n",
  "tempfile",
 ]
 

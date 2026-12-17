@@ -194,7 +194,7 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
                 Ok(port) => port,
                 Err(error) => {
                     let _ = sender.send(Event::Failed {
-                        reason: format!("找不到空闲端口：{error}"),
+                        reason: t!("core_arthas_001", error = error).to_string(),
                     });
                     return;
                 }
@@ -202,9 +202,9 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
             let java = java_for_attach(&runtimes);
             let core = home.join(CORE_JAR);
             let agent = home.join(AGENT_JAR);
-            let _ = sender.send(Event::Log(format!(
-                "Arthas 正在附加到 pid {pid}，WebUI 端口 {port}（已关闭 Telnet）"
-            )));
+            let _ = sender.send(Event::Log(
+                t!("core_arthas_002", pid = pid, port = port).to_string(),
+            ));
 
             let mut command = Command::new(&java);
             command
@@ -245,7 +245,8 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
                 Ok(child) => child,
                 Err(error) => {
                     let _ = sender.send(Event::Failed {
-                        reason: format!("无法启动 Arthas（{}）：{error}", java.display()),
+                        reason: t!("core_arthas_003", arg1 = java.display(), error = error)
+                            .to_string(),
                     });
                     return;
                 }
@@ -273,7 +274,7 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
                     Err(error) => {
                         let _ = child.kill();
                         let _ = sender.send(Event::Failed {
-                            reason: format!("等待 Arthas 退出失败：{error}"),
+                            reason: t!("core_arthas_004", error = error).to_string(),
                         });
                         return;
                     }
@@ -285,13 +286,13 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
             let text = output.lock().map(|text| text.clone()).unwrap_or_default();
             let Some(status) = status else {
                 let _ = sender.send(Event::Failed {
-                    reason: format!("Arthas 在 {} 秒内没有完成附加", ATTACH_TIMEOUT.as_secs()),
+                    reason: t!("core_arthas_005", arg1 = ATTACH_TIMEOUT.as_secs()).to_string(),
                 });
                 return;
             };
             if !status.success() || text.contains("attach fail") || text.contains("[ERROR]") {
                 let _ = sender.send(Event::Failed {
-                    reason: format!("Arthas 附加失败（退出状态 {status}）：{}", tail(&text)),
+                    reason: t!("core_arthas_006", status = status, arg1 = tail(&text)).to_string(),
                 });
                 return;
             }
@@ -309,15 +310,17 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
                 thread::sleep(LISTEN_POLL);
             }
             let _ = sender.send(Event::Failed {
-                reason: format!(
-                    "Arthas 已附加，但 WebUI 端口 {port} 在 {} 秒内没有就绪",
-                    LISTEN_TIMEOUT.as_secs()
-                ),
+                reason: t!(
+                    "core_arthas_007",
+                    port = port,
+                    arg1 = LISTEN_TIMEOUT.as_secs()
+                )
+                .to_string(),
             });
         });
     if let Err(error) = started {
         let _ = sender.send(Event::Failed {
-            reason: format!("无法启动 Arthas 附加线程：{error}"),
+            reason: t!("core_arthas_008", error = error).to_string(),
         });
     }
     receiver
@@ -361,7 +364,7 @@ fn pump(
 fn tail(text: &str) -> String {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return "没有输出".to_string();
+        return t!("core_arthas_009").to_string();
     }
     let mut lines: Vec<&str> = trimmed.lines().rev().take(6).collect();
     lines.reverse();
@@ -415,21 +418,21 @@ fn probe_version(core: &Path) -> Option<String> {
 /// Pull the archive out of a `release.json` document.
 pub fn parse_release(text: &str) -> Result<Release> {
     let manifest: ReleaseManifest = serde_json::from_str(text)
-        .map_err(|error| Error::invalid(format!("Arthas release.json 无法解析：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_arthas_010", error = error).to_string()))?;
     if manifest.version.trim().is_empty() {
-        return Err(Error::invalid("Arthas release.json 没有版本号"));
+        return Err(Error::invalid(t!("core_arthas_011").to_string()));
     }
     let file = manifest
         .files
         .into_iter()
         .find(|file| file.name == ARCHIVE)
-        .ok_or_else(|| Error::missing(format!("Arthas release.json 没有 {ARCHIVE}")))?;
+        .ok_or_else(|| Error::missing(t!("core_arthas_012", ARCHIVE = ARCHIVE).to_string()))?;
     let sha256 = file.sha256.trim().to_ascii_lowercase();
     if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(Error::invalid("Arthas release.json 的 SHA-256 格式不对"));
+        return Err(Error::invalid(t!("core_arthas_013").to_string()));
     }
     if !file.url.starts_with("https://") {
-        return Err(Error::invalid("Arthas release.json 的下载地址不是 HTTPS"));
+        return Err(Error::invalid(t!("core_arthas_014").to_string()));
     }
     Ok(Release {
         version: manifest.version,
@@ -488,28 +491,34 @@ pub fn spawn_latest(proxy: String) -> Receiver<LatestEvent> {
             let client = crate::http::blocking_client(Duration::from_secs(60))?;
             let mut last_error = None;
             for url in crate::http::github_candidates(MANIFEST_URL, &proxy) {
-                let _ = sender.send(LatestEvent::Log(format!(
-                    "Arthas 更新检测：{}",
-                    shorten(&url)
-                )));
-                let fetched =
-                    crate::http::get_text_blocking(&client, &url, "Arthas 发布信息", |line| {
+                let _ = sender.send(LatestEvent::Log(
+                    t!("core_arthas_015", arg1 = shorten(&url)).to_string(),
+                ));
+                let fetched = crate::http::get_text_blocking(
+                    &client,
+                    &url,
+                    t!("core_arthas_016").as_ref(),
+                    |line| {
                         let _ = sender.send(LatestEvent::Log(line));
-                    })
-                    .and_then(|text| parse_release(&text));
+                    },
+                )
+                .and_then(|text| parse_release(&text));
                 match fetched {
                     Ok(release) => {
                         let _ = sender.send(LatestEvent::Latest(release));
                         return Ok(());
                     }
                     Err(error) => {
-                        let _ = sender.send(LatestEvent::Log(format!("检测失败：{error}")));
+                        let _ = sender.send(LatestEvent::Log(
+                            t!("core_arthas_017", error = error).to_string(),
+                        ));
                         last_error = Some(error);
                     }
                 }
             }
-            Err(last_error
-                .unwrap_or_else(|| Error::network(format!("无法获取 {}", shorten(MANIFEST_URL)))))
+            Err(last_error.unwrap_or_else(|| {
+                Error::network(t!("core_arthas_018", arg1 = shorten(MANIFEST_URL)).to_string())
+            }))
         },
     )
 }
@@ -533,25 +542,37 @@ fn install(
     release: &Release,
     sender: &Sender<InstallEvent>,
 ) -> Result<()> {
-    fs::create_dir_all(deps)
-        .map_err(|error| Error::io(format!("无法创建 {}", deps.display()), error))?;
+    fs::create_dir_all(deps).map_err(|error| {
+        Error::io(
+            t!("core_arthas_019", arg1 = deps.display()).to_string(),
+            error,
+        )
+    })?;
     let staging = deps.join(".arthas-incoming");
     let archive = deps.join(".arthas.zip");
     let _ = fs::remove_dir_all(&staging);
     let _ = fs::remove_file(&archive);
-    fs::create_dir_all(&staging)
-        .map_err(|error| Error::io(format!("无法创建 {}", staging.display()), error))?;
+    fs::create_dir_all(&staging).map_err(|error| {
+        Error::io(
+            t!("core_arthas_020", arg1 = staging.display()).to_string(),
+            error,
+        )
+    })?;
 
     let client = crate::http::blocking_client(Duration::from_secs(10 * 60))?;
     let candidates = crate::http::github_candidates(&release.url, proxy);
     let mut last_error = None;
     let mut downloaded = false;
     for url in &candidates {
-        let _ = sender.send(InstallEvent::Log(format!("Arthas：{}", shorten(url))));
+        let _ = sender.send(InstallEvent::Log(
+            t!("core_arthas_021", arg1 = shorten(url)).to_string(),
+        ));
         let fetched = match fetch(&client, url, &archive, release.size, sender) {
             Ok(()) => true,
             Err(error) => {
-                let _ = sender.send(InstallEvent::Log(format!("下载失败：{error}")));
+                let _ = sender.send(InstallEvent::Log(
+                    t!("core_arthas_022", error = error).to_string(),
+                ));
                 last_error = Some(error);
                 false
             }
@@ -565,7 +586,9 @@ fn install(
                     break;
                 }
                 Err(error) => {
-                    let _ = sender.send(InstallEvent::Log(format!("校验失败：{error}")));
+                    let _ = sender.send(InstallEvent::Log(
+                        t!("core_arthas_023", error = error).to_string(),
+                    ));
                     last_error = Some(error);
                 }
             }
@@ -574,8 +597,9 @@ fn install(
     }
     if !downloaded {
         let _ = fs::remove_dir_all(&staging);
-        return Err(last_error
-            .unwrap_or_else(|| Error::network(format!("无法下载 {}", shorten(&release.url)))));
+        return Err(last_error.unwrap_or_else(|| {
+            Error::network(t!("core_arthas_024", arg1 = shorten(&release.url)).to_string())
+        }));
     }
     if let Err(error) = extract_zip(&archive, &staging) {
         let _ = fs::remove_file(&archive);
@@ -585,12 +609,10 @@ fn install(
     let _ = fs::remove_file(&archive);
     if !staging.join(CORE_JAR).is_file() || !staging.join(AGENT_JAR).is_file() {
         let _ = fs::remove_dir_all(&staging);
-        return Err(Error::invalid(
-            "下载的 Arthas 包里没有 arthas-core.jar 或 arthas-agent.jar",
-        ));
+        return Err(Error::invalid(t!("core_arthas_025").to_string()));
     }
     fs::write(staging.join(REVISION_FILE), &release.version)
-        .map_err(|error| Error::io("无法写入 Arthas 版本标记", error))?;
+        .map_err(|error| Error::io(t!("core_arthas_026").to_string(), error))?;
 
     let target = install_dir(deps);
     let old = deps.join(".arthas-old");
@@ -598,7 +620,10 @@ fn install(
     if target.exists() {
         fs::rename(&target, &old).map_err(|error| {
             let _ = fs::remove_dir_all(&staging);
-            Error::io(format!("无法替换 {}", target.display()), error)
+            Error::io(
+                t!("core_arthas_027", arg1 = target.display()).to_string(),
+                error,
+            )
         })?;
     }
     if let Err(error) = fs::rename(&staging, &target) {
@@ -606,7 +631,10 @@ fn install(
         // at a directory that no longer exists.
         let _ = fs::rename(&old, &target);
         let _ = fs::remove_dir_all(&staging);
-        return Err(Error::io(format!("无法写入 {}", target.display()), error));
+        return Err(Error::io(
+            t!("core_arthas_028", arg1 = target.display()).to_string(),
+            error,
+        ));
     }
     let _ = fs::remove_dir_all(&old);
     let _ = sender.send(InstallEvent::Installed {
@@ -631,31 +659,51 @@ fn fetch(
 
 /// Unpack the distribution, keeping the executable bits `as.sh` needs.
 fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
-    let file = File::open(archive)
-        .map_err(|error| Error::io(format!("无法读取 {}", archive.display()), error))?;
+    let file = File::open(archive).map_err(|error| {
+        Error::io(
+            t!("core_arthas_029", arg1 = archive.display()).to_string(),
+            error,
+        )
+    })?;
     let mut zip = zip::ZipArchive::new(BufReader::new(file))
-        .map_err(|error| Error::invalid(format!("无法解析 Arthas 压缩包：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_arthas_030", error = error).to_string()))?;
     for index in 0..zip.len() {
         let mut entry = zip
             .by_index(index)
-            .map_err(|error| Error::invalid(format!("无法读取压缩包条目：{error}")))?;
+            .map_err(|error| Error::invalid(t!("core_arthas_031", error = error).to_string()))?;
         let Some(relative) = entry.enclosed_name() else {
-            return Err(Error::invalid("Arthas 压缩包里有越界路径"));
+            return Err(Error::invalid(t!("core_arthas_032").to_string()));
         };
         let target = dest.join(relative);
         if entry.is_dir() {
-            fs::create_dir_all(&target)
-                .map_err(|error| Error::io(format!("无法创建 {}", target.display()), error))?;
+            fs::create_dir_all(&target).map_err(|error| {
+                Error::io(
+                    t!("core_arthas_033", arg1 = target.display()).to_string(),
+                    error,
+                )
+            })?;
             continue;
         }
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| Error::io(format!("无法创建 {}", parent.display()), error))?;
+            fs::create_dir_all(parent).map_err(|error| {
+                Error::io(
+                    t!("core_arthas_034", arg1 = parent.display()).to_string(),
+                    error,
+                )
+            })?;
         }
-        let mut out = File::create(&target)
-            .map_err(|error| Error::io(format!("无法写入 {}", target.display()), error))?;
-        std::io::copy(&mut entry, &mut out)
-            .map_err(|error| Error::io(format!("无法解压 {}", target.display()), error))?;
+        let mut out = File::create(&target).map_err(|error| {
+            Error::io(
+                t!("core_arthas_035", arg1 = target.display()).to_string(),
+                error,
+            )
+        })?;
+        std::io::copy(&mut entry, &mut out).map_err(|error| {
+            Error::io(
+                t!("core_arthas_036", arg1 = target.display()).to_string(),
+                error,
+            )
+        })?;
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             use std::os::unix::fs::PermissionsExt;

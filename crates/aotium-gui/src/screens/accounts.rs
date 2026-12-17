@@ -109,9 +109,9 @@ impl Launcher {
         }
 
         let confirm = if self.state.pages.accounts_ui.confirm_delete {
-            "再点一次确认删除"
+            t!("gui_screens_accounts_001").to_string()
         } else {
-            "双击切换，移除点两次"
+            t!("gui_screens_accounts_002").to_string()
         };
 
         div()
@@ -119,27 +119,42 @@ impl Launcher {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(space::MD))
-            .child(screen_title(colors, "账户"))
+            .child(screen_title(colors, &t!("gui_screens_accounts_003")))
             .child(panel(
                 colors,
-                &format!("会话 ({})", self.state.library.accounts.len()),
+                &t!(
+                    "gui_screens_accounts_004",
+                    arg1 = self.state.library.accounts.len()
+                ),
                 list,
                 true,
             ))
             .child(
                 footer_bar(colors, confirm)
-                    .child(primary_button("切换", cx, |this: &mut Launcher, cx| {
-                        this.state.activate_selected_account();
-                        this.refresh(cx);
-                    }))
-                    .child(danger_button("移除", cx, |this: &mut Launcher, cx| {
-                        this.state.remove_selected_account();
-                        this.refresh(cx);
-                    }))
-                    .child(button("登录新账户", cx, |this: &mut Launcher, cx| {
-                        this.state.open_login();
-                        this.refresh(cx);
-                    })),
+                    .child(primary_button(
+                        &t!("gui_screens_accounts_005"),
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.state.activate_selected_account();
+                            this.refresh(cx);
+                        },
+                    ))
+                    .child(danger_button(
+                        &t!("gui_screens_accounts_006"),
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.state.remove_selected_account();
+                            this.refresh(cx);
+                        },
+                    ))
+                    .child(button(
+                        &t!("gui_screens_accounts_007"),
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.state.open_login();
+                            this.refresh(cx);
+                        },
+                    )),
             )
     }
 }

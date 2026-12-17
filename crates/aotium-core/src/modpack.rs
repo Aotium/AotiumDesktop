@@ -123,24 +123,26 @@ struct RawEnv {
 
 /// Parse one `.mrpack` from disk.
 pub fn read_path(path: &Path) -> Result<Pack> {
-    let file = File::open(path)
-        .map_err(|error| Error::io(format!("无法打开整合包 {}", path.display()), error))?;
+    let file = File::open(path).map_err(|error| {
+        Error::io(
+            t!("core_modpack_001", arg1 = path.display()).to_string(),
+            error,
+        )
+    })?;
     let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))
-        .map_err(|error| Error::invalid(format!("整合包不是有效的 ZIP：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_modpack_002", error = error).to_string()))?;
 
     let index = {
         let mut entry = archive
             .by_name(INDEX)
-            .map_err(|_| Error::invalid(format!("整合包缺少 {INDEX}")))?;
+            .map_err(|_| Error::invalid(t!("core_modpack_003", INDEX = INDEX).to_string()))?;
         if entry.size() > MAX_INDEX_BYTES {
-            return Err(Error::invalid(
-                "整合包的 modrinth.index.json 过大".to_string(),
-            ));
+            return Err(Error::invalid(t!("core_modpack_004").to_string()));
         }
         let mut text = String::new();
         entry
             .read_to_string(&mut text)
-            .map_err(|error| Error::io("无法读取整合包索引", error))?;
+            .map_err(|error| Error::io(t!("core_modpack_005").to_string(), error))?;
         text
     };
     let mut pack = parse_index(&index)?;
@@ -151,13 +153,13 @@ pub fn read_path(path: &Path) -> Result<Pack> {
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
-            .map_err(|error| Error::invalid(format!("无法读取整合包条目：{error}")))?;
+            .map_err(|error| Error::invalid(t!("core_modpack_006", error = error).to_string()))?;
         if entry.is_dir() {
             continue;
         }
         let name = entry
             .name()
-            .map_err(|error| Error::invalid(format!("无法读取整合包条目名：{error}")))?
+            .map_err(|error| Error::invalid(t!("core_modpack_007", error = error).to_string()))?
             .to_string();
         let (priority, relative) = if let Some(relative) = name.strip_prefix(CLIENT_OVERRIDES) {
             (1, relative)
@@ -169,12 +171,15 @@ pub fn read_path(path: &Path) -> Result<Pack> {
         let path = safe_relative(relative)?;
         override_bytes = override_bytes.saturating_add(entry.size());
         if override_bytes > MAX_OVERRIDE_BYTES {
-            return Err(Error::invalid("整合包的 overrides 过大".to_string()));
+            return Err(Error::invalid(t!("core_modpack_008").to_string()));
         }
         let mut data = Vec::with_capacity(entry.size().min(MAX_OVERRIDE_BYTES) as usize);
-        entry
-            .read_to_end(&mut data)
-            .map_err(|error| Error::io(format!("无法读取整合包文件 {relative}"), error))?;
+        entry.read_to_end(&mut data).map_err(|error| {
+            Error::io(
+                t!("core_modpack_009", relative = relative).to_string(),
+                error,
+            )
+        })?;
         match overrides.get(&path) {
             Some((existing, _)) if *existing > priority => {}
             _ => {
@@ -192,18 +197,16 @@ pub fn read_path(path: &Path) -> Result<Pack> {
 /// Parse the index alone. Public for tests and for previewing a pack.
 pub fn parse_index(text: &str) -> Result<Pack> {
     let raw: RawIndex = serde_json::from_str(text)
-        .map_err(|error| Error::invalid(format!("整合包索引无法解析：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_modpack_010", error = error).to_string()))?;
     if raw.format_version != 1 {
-        return Err(Error::invalid(format!(
-            "不支持的整合包格式版本 {}（只支持 1）",
-            raw.format_version
-        )));
+        return Err(Error::invalid(
+            t!("core_modpack_011", arg1 = raw.format_version).to_string(),
+        ));
     }
     if raw.game != "minecraft" {
-        return Err(Error::invalid(format!(
-            "不是 Minecraft 整合包（game = {}）",
-            raw.game
-        )));
+        return Err(Error::invalid(
+            t!("core_modpack_012", arg1 = raw.game).to_string(),
+        ));
     }
     let (minecraft, fabric_loader) = pack_dependencies(&raw.dependencies)?;
 
@@ -218,10 +221,9 @@ pub fn parse_index(text: &str) -> Result<Pack> {
             .into_iter()
             .find(|url| url.starts_with("https://") || url.starts_with("http://"))
         else {
-            return Err(Error::invalid(format!(
-                "整合包文件 {} 没有可下载的地址",
-                path.display()
-            )));
+            return Err(Error::invalid(
+                t!("core_modpack_013", arg1 = path.display()).to_string(),
+            ));
         };
         files.push(PackFile {
             path,
@@ -247,7 +249,7 @@ fn pack_dependencies(dependencies: &BTreeMap<String, String>) -> Result<(String,
     let minecraft = dependencies
         .get("minecraft")
         .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| Error::invalid("整合包没有声明 Minecraft 版本"))?
+        .ok_or_else(|| Error::invalid(t!("core_modpack_014").to_string()))?
         .clone();
     let mut unsupported = Vec::new();
     for key in dependencies.keys() {
@@ -256,15 +258,14 @@ fn pack_dependencies(dependencies: &BTreeMap<String, String>) -> Result<(String,
         }
     }
     if !unsupported.is_empty() {
-        return Err(Error::invalid(format!(
-            "仅支持 Fabric 整合包；这个整合包需要 {}",
-            unsupported.join(", ")
-        )));
+        return Err(Error::invalid(
+            t!("core_modpack_015", arg1 = unsupported.join(", ")).to_string(),
+        ));
     }
     let fabric_loader = dependencies
         .get("fabric-loader")
         .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| Error::invalid("整合包没有声明 fabric-loader；仅支持 Fabric 整合包"))?
+        .ok_or_else(|| Error::invalid(t!("core_modpack_016").to_string()))?
         .clone();
     Ok((minecraft, fabric_loader))
 }
@@ -283,17 +284,23 @@ fn is_hex(value: &str, len: usize) -> bool {
 /// Reject absolute paths, `..`, empty components and Windows drive tricks.
 fn safe_relative(raw: &str) -> Result<PathBuf> {
     if raw.is_empty() || raw.contains('\0') || raw.contains('\\') {
-        return Err(Error::invalid(format!("整合包内的路径不合法：{raw}")));
+        return Err(Error::invalid(
+            t!("core_modpack_017", raw = raw).to_string(),
+        ));
     }
     let mut path = PathBuf::new();
     for part in raw.split('/') {
         if part.is_empty() || part == "." || part == ".." || part.contains(':') {
-            return Err(Error::invalid(format!("整合包内的路径不合法：{raw}")));
+            return Err(Error::invalid(
+                t!("core_modpack_018", raw = raw).to_string(),
+            ));
         }
         path.push(part);
     }
     if path.as_os_str().is_empty() || path.is_absolute() {
-        return Err(Error::invalid(format!("整合包内的路径不合法：{raw}")));
+        return Err(Error::invalid(
+            t!("core_modpack_019", raw = raw).to_string(),
+        ));
     }
     Ok(path)
 }
@@ -314,23 +321,35 @@ pub fn spawn_install_url(
         |error| InstallEvent::Failed(error.user_message()),
         move |sender| {
             let Some(file) = version.pack_file().cloned() else {
-                return Err(Error::invalid("这个版本没有可安装的 .mrpack 文件"));
+                return Err(Error::invalid(t!("core_modpack_020").to_string()));
             };
-            let _ = sender.send(InstallEvent::Log(format!(
-                "整合包：下载 {}（{}）",
-                file.filename,
-                crate::discover::human_size(file.size)
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!(
+                    "core_modpack_021",
+                    arg1 = file.filename,
+                    arg2 = crate::discover::human_size(file.size)
+                )
+                .to_string(),
+            ));
             let path = cache.join(format!("{}.mrpack", safe_file_stem(&version.id)));
-            std::fs::create_dir_all(&cache)
-                .map_err(|error| Error::io(format!("无法创建 {}", cache.display()), error))?;
+            std::fs::create_dir_all(&cache).map_err(|error| {
+                Error::io(
+                    t!("core_modpack_022", arg1 = cache.display()).to_string(),
+                    error,
+                )
+            })?;
             download_pack(&file, &path)?;
             let pack = read_path(&path)?;
             let instance_id = unique_instance_id(&root, &instance_base(&pack, &title));
-            let _ = sender.send(InstallEvent::Log(format!(
-                "整合包：{}，Minecraft {}，Fabric {}",
-                pack.name, pack.minecraft, pack.fabric_loader
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!(
+                    "core_modpack_023",
+                    arg1 = pack.name,
+                    arg2 = pack.minecraft,
+                    arg3 = pack.fabric_loader
+                )
+                .to_string(),
+            ));
             forward(
                 install::spawn_install_pack(root, deps, list_dir, source, pack, instance_id),
                 sender,
@@ -356,12 +375,18 @@ pub fn spawn_install_file(
             let fallback = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
-                .unwrap_or("整合包");
-            let instance_id = unique_instance_id(&root, &instance_base(&pack, fallback));
-            let _ = sender.send(InstallEvent::Log(format!(
-                "整合包：{}，Minecraft {}，Fabric {}",
-                pack.name, pack.minecraft, pack.fabric_loader
-            )));
+                .map(str::to_string)
+                .unwrap_or_else(|| t!("core_modpack_024").to_string());
+            let instance_id = unique_instance_id(&root, &instance_base(&pack, &fallback));
+            let _ = sender.send(InstallEvent::Log(
+                t!(
+                    "core_modpack_025",
+                    arg1 = pack.name,
+                    arg2 = pack.minecraft,
+                    arg3 = pack.fabric_loader
+                )
+                .to_string(),
+            ));
             forward(
                 install::spawn_install_pack(root, deps, list_dir, source, pack, instance_id),
                 sender,
@@ -386,41 +411,44 @@ fn forward(receiver: Receiver<InstallEvent>, sender: Sender<InstallEvent>) {
 
 fn download_pack(file: &crate::modrinth::File, path: &Path) -> Result<()> {
     if file.size > MAX_PACK_BYTES {
-        return Err(Error::invalid("整合包文件过大"));
+        return Err(Error::invalid(t!("core_modpack_026").to_string()));
     }
     let client = crate::http::blocking_client(Duration::from_secs(600))?;
     let response = client
         .get(&file.url)
         .send()
-        .map_err(|error| Error::network(format!("下载整合包失败：{error}")))?;
+        .map_err(|error| Error::network(t!("core_modpack_027", error = error).to_string()))?;
     if !response.status().is_success() {
-        return Err(Error::network(format!(
-            "下载整合包失败：HTTP {}",
-            response.status()
-        )));
+        return Err(Error::network(
+            t!("core_modpack_028", arg1 = response.status()).to_string(),
+        ));
     }
     let bytes = response
         .bytes()
-        .map_err(|error| Error::network(format!("读取整合包失败：{error}")))?;
+        .map_err(|error| Error::network(t!("core_modpack_029", error = error).to_string()))?;
     if bytes.len() as u64 > MAX_PACK_BYTES {
-        return Err(Error::invalid("整合包文件过大"));
+        return Err(Error::invalid(t!("core_modpack_030").to_string()));
     }
     if let Some(expected) = file.hashes.sha1.as_deref() {
         use sha1::Digest as _;
         let actual = hex::encode(sha1::Sha1::digest(&bytes));
         if !actual.eq_ignore_ascii_case(expected) {
-            return Err(Error::network("整合包 SHA-1 校验失败".to_string()));
+            return Err(Error::network(t!("core_modpack_031").to_string()));
         }
     }
     if let Some(expected) = file.hashes.sha512.as_deref() {
         use sha2::Digest as _;
         let actual = hex::encode(sha2::Sha512::digest(&bytes));
         if !actual.eq_ignore_ascii_case(expected) {
-            return Err(Error::network("整合包 SHA-512 校验失败".to_string()));
+            return Err(Error::network(t!("core_modpack_032").to_string()));
         }
     }
-    crate::fsutil::write_atomic(path, &bytes, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))
+    crate::fsutil::write_atomic(path, &bytes, false).map_err(|error| {
+        Error::io(
+            t!("core_modpack_033", arg1 = path.display()).to_string(),
+            error,
+        )
+    })
 }
 
 fn safe_file_stem(value: &str) -> String {
@@ -482,9 +510,13 @@ pub fn write_metadata(root: &Path, instance: &str, pack: &Pack) -> Result<()> {
     };
     let path = root.join("versions").join(instance).join(METADATA);
     let body = serde_json::to_vec_pretty(&metadata)
-        .map_err(|error| Error::internal(format!("无法记录整合包信息：{error}")))?;
-    crate::fsutil::write_atomic(&path, &body, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))
+        .map_err(|error| Error::internal(t!("core_modpack_034", error = error).to_string()))?;
+    crate::fsutil::write_atomic(&path, &body, false).map_err(|error| {
+        Error::io(
+            t!("core_modpack_035", arg1 = path.display()).to_string(),
+            error,
+        )
+    })
 }
 
 // ---- export --------------------------------------------------------------
@@ -519,18 +551,15 @@ pub fn spawn_export(root: PathBuf, instance: String, path: PathBuf) -> Receiver<
 fn export_instance(root: &Path, instance: &str, output: &Path) -> Result<usize> {
     let version_dir = root.join("versions").join(instance);
     if !version_dir.is_dir() {
-        return Err(Error::missing(format!(
-            "实例目录不存在：{}",
-            version_dir.display()
-        )));
+        return Err(Error::missing(
+            t!("core_modpack_036", arg1 = version_dir.display()).to_string(),
+        ));
     }
     let metadata =
         read_metadata(&version_dir).unwrap_or_else(|| derive_metadata(&version_dir, instance));
     let metadata = metadata?;
     if metadata.minecraft.is_empty() || metadata.fabric_loader.is_empty() {
-        return Err(Error::invalid(
-            "只能导出 Fabric 实例：版本文件里没有 Minecraft / fabric-loader 信息".to_string(),
-        ));
+        return Err(Error::invalid(t!("core_modpack_037").to_string()));
     }
 
     let index = serde_json::json!({
@@ -546,21 +575,37 @@ fn export_instance(root: &Path, instance: &str, output: &Path) -> Result<usize> 
         }
     });
     let index = serde_json::to_vec_pretty(&index)
-        .map_err(|error| Error::internal(format!("无法生成整合包索引：{error}")))?;
+        .map_err(|error| Error::internal(t!("core_modpack_038", error = error).to_string()))?;
 
     if let Some(parent) = output.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| Error::io(format!("无法创建 {}", parent.display()), error))?;
+        std::fs::create_dir_all(parent).map_err(|error| {
+            Error::io(
+                t!("core_modpack_039", arg1 = parent.display()).to_string(),
+                error,
+            )
+        })?;
     }
-    let file = File::create(output)
-        .map_err(|error| Error::io(format!("无法创建 {}", output.display()), error))?;
+    let file = File::create(output).map_err(|error| {
+        Error::io(
+            t!("core_modpack_040", arg1 = output.display()).to_string(),
+            error,
+        )
+    })?;
     let mut zip = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
-    zip.start_file(INDEX, options)
-        .map_err(|error| Error::io("无法写入整合包索引", std::io::Error::other(error)))?;
-    zip.write_all(&index)
-        .map_err(|error| Error::io("无法写入整合包索引", std::io::Error::other(error)))?;
+    zip.start_file(INDEX, options).map_err(|error| {
+        Error::io(
+            t!("core_modpack_041").to_string(),
+            std::io::Error::other(error),
+        )
+    })?;
+    zip.write_all(&index).map_err(|error| {
+        Error::io(
+            t!("core_modpack_042").to_string(),
+            std::io::Error::other(error),
+        )
+    })?;
 
     let mut count = 0usize;
     let mut files = Vec::new();
@@ -571,15 +616,23 @@ fn export_instance(root: &Path, instance: &str, output: &Path) -> Result<usize> 
             continue;
         };
         let name = format!("overrides/{}", slash_path(&relative));
-        zip.start_file(name, options)
-            .map_err(|error| Error::io("无法写入整合包条目", std::io::Error::other(error)))?;
-        std::io::copy(&mut input, &mut zip)
-            .map_err(|error| Error::io(format!("无法读取 {}", source.display()), error))?;
+        zip.start_file(name, options).map_err(|error| {
+            Error::io(
+                t!("core_modpack_043").to_string(),
+                std::io::Error::other(error),
+            )
+        })?;
+        std::io::copy(&mut input, &mut zip).map_err(|error| {
+            Error::io(
+                t!("core_modpack_044", arg1 = source.display()).to_string(),
+                error,
+            )
+        })?;
         count += 1;
     }
     zip.finish().map_err(|error| {
         Error::io(
-            format!("无法完成 {}", output.display()),
+            t!("core_modpack_045", arg1 = output.display()).to_string(),
             std::io::Error::other(error),
         )
     })?;
@@ -590,15 +643,20 @@ fn read_metadata(version_dir: &Path) -> Option<Result<PackMetadata>> {
     let text = std::fs::read_to_string(version_dir.join(METADATA)).ok()?;
     Some(
         serde_json::from_str(&text)
-            .map_err(|error| Error::invalid(format!("整合包信息损坏：{error}"))),
+            .map_err(|error| Error::invalid(t!("core_modpack_046", error = error).to_string())),
     )
 }
 
 fn derive_metadata(version_dir: &Path, instance: &str) -> Result<PackMetadata> {
-    let text = std::fs::read_to_string(version_dir.join(format!("{instance}.json")))
-        .map_err(|error| Error::io(format!("无法读取 {instance}.json"), error))?;
+    let text =
+        std::fs::read_to_string(version_dir.join(format!("{instance}.json"))).map_err(|error| {
+            Error::io(
+                t!("core_modpack_047", instance = instance).to_string(),
+                error,
+            )
+        })?;
     let value: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("版本文件无法解析：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_modpack_048", error = error).to_string()))?;
     let id = value
         .get("id")
         .and_then(|value| value.as_str())
@@ -629,8 +687,12 @@ fn derive_metadata(version_dir: &Path, instance: &str) -> Result<PackMetadata> {
 }
 
 fn collect_export_files(dir: &Path, prefix: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    let entries = std::fs::read_dir(dir)
-        .map_err(|error| Error::io(format!("无法读取 {}", dir.display()), error))?;
+    let entries = std::fs::read_dir(dir).map_err(|error| {
+        Error::io(
+            t!("core_modpack_049", arg1 = dir.display()).to_string(),
+            error,
+        )
+    })?;
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name();

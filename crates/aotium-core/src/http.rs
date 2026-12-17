@@ -40,7 +40,7 @@ pub fn async_client() -> Result<reqwest::Client> {
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
         .build()
-        .map_err(|error| Error::internal(format!("无法创建 HTTP 客户端：{error}")))
+        .map_err(|error| Error::internal(t!("core_http_001", error = error).to_string()))
 }
 
 /// The client used by the Java runtime downloader.
@@ -53,7 +53,7 @@ pub fn blocking_client(total: Duration) -> Result<reqwest::blocking::Client> {
         .connect_timeout(Duration::from_secs(15))
         .timeout(total)
         .build()
-        .map_err(|error| Error::internal(format!("无法创建 HTTP 客户端：{error}")))
+        .map_err(|error| Error::internal(t!("core_http_002", error = error).to_string()))
 }
 
 /// Stream one URL into `dest`, reporting progress as it goes.
@@ -74,17 +74,22 @@ pub fn download_to_file(
     expected: u64,
     mut progress: impl FnMut(u64, u64, f64),
 ) -> Result<()> {
-    let mut response = client
-        .get(url)
-        .send()
-        .map_err(|error| Error::network(format!("无法访问 {url}：{error}")))?;
+    let mut response = client.get(url).send().map_err(|error| {
+        Error::network(t!("core_http_003", url = url, error = error).to_string())
+    })?;
     let status = response.status();
     if !status.is_success() {
-        return Err(Error::network(format!("{url} → HTTP {status}")));
+        return Err(Error::network(
+            t!("core_http_013", url = url, status = status).to_string(),
+        ));
     }
     let total = response.content_length().unwrap_or(expected);
-    let mut file = File::create(dest)
-        .map_err(|error| Error::io(format!("无法写入 {}", dest.display()), error))?;
+    let mut file = File::create(dest).map_err(|error| {
+        Error::io(
+            t!("core_http_004", arg1 = dest.display()).to_string(),
+            error,
+        )
+    })?;
 
     let started = Instant::now();
     let mut last = Instant::now();
@@ -93,12 +98,12 @@ pub fn download_to_file(
     loop {
         let read = response
             .read(&mut buffer)
-            .map_err(|error| Error::network(format!("下载中断：{error}")))?;
+            .map_err(|error| Error::network(t!("core_http_005", error = error).to_string()))?;
         if read == 0 {
             break;
         }
         file.write_all(&buffer[..read])
-            .map_err(|error| Error::io("无法写入下载结果", error))?;
+            .map_err(|error| Error::io(t!("core_http_006").to_string(), error))?;
         done += read as u64;
         if last.elapsed() >= PROGRESS_INTERVAL {
             let elapsed = started.elapsed().as_secs_f64().max(0.001);
@@ -111,7 +116,7 @@ pub fn download_to_file(
     let elapsed = started.elapsed().as_secs_f64().max(0.001);
     progress(done, total.max(done), done as f64 / elapsed);
     file.flush()
-        .map_err(|error| Error::io("无法写入下载结果", error))
+        .map_err(|error| Error::io(t!("core_http_007").to_string(), error))
 }
 
 /// GET `url` and return its body as text (async).
@@ -120,21 +125,23 @@ pub fn download_to_file(
 /// text document and parse it". Three modules carried their own copy of this
 /// request — and of the wording for its two failures — so it lives here once.
 pub async fn get_text_async(client: &reqwest::Client, url: &str, what: &str) -> Result<String> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| Error::network(format!("{what}：无法访问 {url}：{error}")))?;
+    let response = client.get(url).send().await.map_err(|error| {
+        Error::network(t!("core_http_008", what = what, url = url, error = error).to_string())
+    })?;
     if !response.status().is_success() {
-        return Err(Error::network(format!(
-            "{what}：{url} → HTTP {}",
-            response.status()
-        )));
+        return Err(Error::network(
+            t!(
+                "core_http_009",
+                what = what,
+                url = url,
+                arg1 = response.status()
+            )
+            .to_string(),
+        ));
     }
-    response
-        .text()
-        .await
-        .map_err(|error| Error::network(format!("{what}：读取响应失败：{error}")))
+    response.text().await.map_err(|error| {
+        Error::network(t!("core_http_010", what = what, error = error).to_string())
+    })
 }
 
 /// The blocking flavour, for workers that already run on their own thread.
@@ -158,10 +165,14 @@ pub fn get_text_blocking(
     match outcome {
         Ok((status, text)) if status.is_success() => Ok(text),
         Ok((status, _)) => {
-            on_status(format!("{url} → HTTP {status}"));
-            Err(Error::network(format!("{what} 返回 HTTP {status}")))
+            on_status(t!("core_http_013", url = url, status = status).to_string());
+            Err(Error::network(
+                t!("core_http_011", what = what, status = status).to_string(),
+            ))
         }
-        Err(error) => Err(Error::network(format!("无法访问 {what}：{error}"))),
+        Err(error) => Err(Error::network(
+            t!("core_http_012", what = what, error = error).to_string(),
+        )),
     }
 }
 

@@ -120,16 +120,18 @@ impl Launcher {
                     );
                 }
                 UiRequest::OpenBrowser(url) => match open_browser(&url) {
-                    Ok(()) => self.state.log(format!("已在浏览器打开 {url}")),
-                    Err(error) => self.state.log(format!("打开浏览器失败：{error}")),
+                    Ok(()) => self.state.log(t!("gui_runtime_001", url = url).to_string()),
+                    Err(error) => self
+                        .state
+                        .log(t!("gui_runtime_002", error = error).to_string()),
                 },
                 UiRequest::OpenFolder(path) => match open_folder(&path) {
                     Ok(()) => self
                         .state
-                        .log(format!("已在文件管理器打开 {}", path.display())),
-                    Err(error) => self
-                        .state
-                        .log(format!("打开文件夹 {} 失败：{error}", path.display())),
+                        .log(t!("gui_runtime_003", arg1 = path.display()).to_string()),
+                    Err(error) => self.state.log(
+                        t!("gui_runtime_004", arg1 = path.display(), error = error).to_string(),
+                    ),
                 },
                 UiRequest::Audio(command) => self.send_audio(command, cx),
             }
@@ -369,7 +371,7 @@ impl Launcher {
                     // same sidecar and mods directory.
                     if self.shell.tasks.running(TaskKind::ModInstall) {
                         self.state.pages.mods.installing = false;
-                        self.state.log("已有模组安装在进行，忽略新的安装请求");
+                        self.state.log(t!("gui_runtime_005").to_string());
                         continue;
                     }
                     let rx = modrinth::spawn_install(version_dir, game_version, *version, title);
@@ -413,7 +415,7 @@ impl Launcher {
                 Effect::InstallModpack { version, title } => {
                     if self.shell.tasks.running(TaskKind::PackInstall) {
                         self.state.pages.modpacks.installing = false;
-                        self.state.log("已有整合包安装在进行，忽略新的请求");
+                        self.state.log(t!("gui_runtime_006").to_string());
                         continue;
                     }
                     let rx = aotium_core::modpack::spawn_install_url(
@@ -435,7 +437,7 @@ impl Launcher {
                 Effect::ImportModpack { path } => {
                     if self.shell.tasks.running(TaskKind::PackInstall) {
                         self.state.pages.modpacks.installing = false;
-                        self.state.log("已有整合包安装在进行，忽略新的请求");
+                        self.state.log(t!("gui_runtime_007").to_string());
                         continue;
                     }
                     let rx = aotium_core::modpack::spawn_install_file(
@@ -593,7 +595,8 @@ impl Launcher {
                 // Give up on this change instead of retrying every frame; the
                 // next edit tries again.
                 self.settings.saved = self.state.config.settings.clone();
-                self.state.log(format!("配置写入失败：{error}"));
+                self.state
+                    .log(t!("gui_runtime_008", error = error).to_string());
             }
         }
     }
@@ -628,8 +631,9 @@ impl Launcher {
             Ok(()) => false,
             Err(error) => {
                 self.shell.log_file = None;
-                eprintln!("日志文件写入失败：{error}");
-                self.state.log(format!("日志文件写入失败：{error}"));
+                eprintln!("{}", t!("gui_runtime_009", error = error));
+                self.state
+                    .log(t!("gui_runtime_010", error = error).to_string());
                 true
             }
         }
@@ -792,20 +796,24 @@ fn game_done(event: &launch::GameEvent) -> bool {
 }
 
 /// The token is a password for as long as it lives, so both outputs say so.
-const TOKEN_WARNING: &str = "启动命令含账户令牌，等同于密码；不要发给别人，用完清掉";
+fn token_warning() -> String {
+    t!("gui_runtime_011").to_string()
+}
 
 fn deliver_command(launcher: &mut Launcher, event: launch::CommandEvent) {
     match event {
         launch::CommandEvent::Ready(command) => {
-            launcher.state.feed.status = "启动命令已复制".to_string();
+            launcher.state.feed.status = t!("gui_runtime_012").to_string();
             launcher.state.request_ui(UiRequest::Copy {
                 text: launch::format_command(&command),
-                warning: Some(TOKEN_WARNING.to_string()),
+                warning: Some(token_warning()),
             });
         }
         launch::CommandEvent::Failed(reason) => {
-            launcher.state.feed.status = "启动命令组装失败".to_string();
-            launcher.state.log(format!("无法组装启动命令：{reason}"));
+            launcher.state.feed.status = t!("gui_runtime_013").to_string();
+            launcher
+                .state
+                .log(t!("gui_runtime_014", reason = reason).to_string());
         }
     }
 }
@@ -813,14 +821,21 @@ fn deliver_command(launcher: &mut Launcher, event: launch::CommandEvent) {
 fn deliver_script(launcher: &mut Launcher, event: launch::ScriptEvent) {
     match event {
         launch::ScriptEvent::Ready(path) => {
-            launcher.state.feed.status = "启动脚本已导出".to_string();
-            launcher
-                .state
-                .log(format!("已导出 {}，警告：{TOKEN_WARNING}", path.display()));
+            launcher.state.feed.status = t!("gui_runtime_015").to_string();
+            launcher.state.log(
+                t!(
+                    "gui_runtime_016",
+                    arg1 = path.display(),
+                    TOKEN_WARNING = token_warning()
+                )
+                .to_string(),
+            );
         }
         launch::ScriptEvent::Failed(reason) => {
-            launcher.state.feed.status = "启动脚本导出失败".to_string();
-            launcher.state.log(format!("无法导出启动脚本：{reason}"));
+            launcher.state.feed.status = t!("gui_runtime_017").to_string();
+            launcher
+                .state
+                .log(t!("gui_runtime_018", reason = reason).to_string());
         }
     }
 }
@@ -982,8 +997,12 @@ fn deliver_clipboard(
         // The warning and the confirmation are one line on purpose: a separate
         // line would print before the copy it is about.
         Ok(tool) => match warning {
-            Some(warning) => launcher.state.log(format!("已复制，警告：{warning}")),
-            None => launcher.state.log(format!("已复制（{tool}）")),
+            Some(warning) => launcher
+                .state
+                .log(t!("gui_runtime_019", warning = warning).to_string()),
+            None => launcher
+                .state
+                .log(t!("gui_runtime_020", tool = tool).to_string()),
         },
         Err(error) => launcher.state.log(error),
     }
@@ -1018,7 +1037,7 @@ impl Launcher {
             return;
         };
         if let Err(error) = commands.send(command) {
-            let message = format!("音频线程不可用：{error}");
+            let message = t!("gui_runtime_021", error = error).to_string();
             self.state.log(message);
             self.views.music.audio = None;
             cx.notify();

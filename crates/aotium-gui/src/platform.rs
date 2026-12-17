@@ -93,7 +93,7 @@ pub(crate) fn copy_to_clipboard(text: &str) -> Result<String, String> {
             return Ok(program.to_string());
         }
     }
-    Err("没有可用的剪贴板工具（wl-copy / xclip / xsel / pbcopy）".to_string())
+    Err(t!("gui_platform_001").to_string())
 }
 
 pub(crate) fn open_folder(path: &Path) -> Result<(), String> {

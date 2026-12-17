@@ -32,12 +32,12 @@ impl VersionFilter {
         VersionFilter::Old,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            VersionFilter::All => "全部",
-            VersionFilter::Release => "正式版",
-            VersionFilter::Snapshot => "快照",
-            VersionFilter::Old => "旧版",
+            VersionFilter::All => t!("core_app_download_001").to_string(),
+            VersionFilter::Release => t!("core_app_download_002").to_string(),
+            VersionFilter::Snapshot => t!("core_app_download_003").to_string(),
+            VersionFilter::Old => t!("core_app_download_004").to_string(),
         }
     }
 
@@ -109,22 +109,32 @@ impl InstallSummary {
     fn elapsed_label(&self) -> String {
         let secs = self.elapsed.as_secs();
         if secs < 60 {
-            format!("{:.1} 秒", self.elapsed.as_secs_f64())
+            t!(
+                "core_app_download_005",
+                arg1 = format!("{:.1}", self.elapsed.as_secs_f64())
+            )
+            .to_string()
         } else if secs < 3600 {
-            format!("{} 分 {} 秒", secs / 60, secs % 60)
+            t!("core_app_download_006", arg1 = secs / 60, arg2 = secs % 60).to_string()
         } else {
-            format!("{} 小时 {} 分", secs / 3600, (secs % 3600) / 60)
+            t!(
+                "core_app_download_007",
+                arg1 = secs / 3600,
+                arg2 = (secs % 3600) / 60
+            )
+            .to_string()
         }
     }
 
     /// One line for the result page: time, bytes and average download speed.
     pub fn text(&self) -> String {
-        format!(
-            "用时 {}，共 {}，平均 {}/s",
-            self.elapsed_label(),
-            crate::discover::human_size(self.bytes),
-            crate::discover::human_size(self.average_bytes_per_sec()),
+        t!(
+            "core_app_download_008",
+            arg1 = self.elapsed_label(),
+            arg2 = crate::discover::human_size(self.bytes),
+            arg3 = crate::discover::human_size(self.average_bytes_per_sec())
         )
+        .to_string()
     }
 }
 
@@ -140,12 +150,13 @@ pub struct RepairSummary {
 impl RepairSummary {
     /// One line for the result page.
     pub fn text(&self) -> String {
-        format!(
-            "检查 {} 个文件，修复 {} 个，用时 {:.1} 秒",
-            self.checked,
-            self.repaired,
-            self.elapsed.as_secs_f64()
+        t!(
+            "core_app_download_009",
+            arg1 = self.checked,
+            arg2 = self.repaired,
+            arg3 = format!("{:.1}", self.elapsed.as_secs_f64())
         )
+        .to_string()
     }
 }
 
@@ -325,7 +336,7 @@ impl App {
     // ---- download ----
 
     /// Label for the active download source.
-    pub fn source_label(&self) -> &'static str {
+    pub fn source_label(&self) -> String {
         self.env.source.label()
     }
 
@@ -343,8 +354,8 @@ impl App {
             return;
         }
         self.env.source = source;
-        self.log(format!("下载源：{}", source.label()));
-        self.feed.status = format!("下载源：{}", source.label());
+        self.log(t!("core_app_download_010", arg1 = source.label()).to_string());
+        self.feed.status = t!("core_app_download_011", arg1 = source.label()).to_string();
     }
 
     /// Switch to the other download source.
@@ -370,9 +381,9 @@ impl App {
         }
         Some(Blocked {
             reason: if self.pages.aria2.build.is_some() {
-                format!("还没装 aria2c {}", crate::aria2::VERSION)
+                t!("core_app_download_012", arg1 = crate::aria2::VERSION).to_string()
             } else {
-                "还没装 aria2c（无此平台构建）".to_string()
+                t!("core_app_download_013").to_string()
             },
             on: BlockedOn::Aria2,
         })
@@ -390,7 +401,7 @@ impl App {
             return None;
         }
         Some(Blocked {
-            reason: format!("还没装 JDK {}", crate::java::FEATURE),
+            reason: t!("core_app_download_014", arg1 = crate::java::FEATURE).to_string(),
             on: BlockedOn::Java,
         })
     }
@@ -404,7 +415,7 @@ impl App {
             return None;
         }
         Some(Blocked {
-            reason: format!("还没装 TinyRemapper {}", crate::tinyremapper::VERSION),
+            reason: t!("core_app_download_015", arg1 = crate::tinyremapper::VERSION).to_string(),
             on: BlockedOn::TinyRemapper,
         })
     }
@@ -420,7 +431,7 @@ impl App {
         // must not hide it behind a fresh picker.
         if self.machine.install_running {
             self.nav.screen = Screen::Download;
-            self.feed.status = "下载任务进行中，请等待完成".to_string();
+            self.feed.status = t!("core_app_download_016").to_string();
             return;
         }
         // Nothing can be installed without the JDK that runs it or the tool
@@ -463,8 +474,8 @@ impl App {
             self.pages.download.stage = DownloadStage::LoadingVersions;
             self.pages.download.fetching = true;
             self.request(Effect::FetchVersions);
-            self.feed.status = "下载：正在获取版本列表".to_string();
-            self.log("打开下载界面");
+            self.feed.status = t!("core_app_download_017").to_string();
+            self.log(t!("core_app_download_018").to_string());
         }
     }
 
@@ -506,7 +517,7 @@ impl App {
         // kind the user left the picker on.
         self.config.settings.download_filter = filter;
         self.pages.download.apply_filter();
-        self.feed.status = format!("下载：{} 版本", filter.label());
+        self.feed.status = t!("core_app_download_019", arg1 = filter.label()).to_string();
     }
 
     /// Open or close the group drawn at `drawn`.
@@ -545,7 +556,7 @@ impl App {
 
     pub fn start_install(&mut self) {
         if self.machine.install_running {
-            self.feed.status = "已有安装正在进行".to_string();
+            self.feed.status = t!("core_app_download_020").to_string();
             return;
         }
         // The picker cannot be reached without the engine, but a front-end (or a
@@ -576,8 +587,20 @@ impl App {
         self.pages.download.started = Some(Instant::now());
         self.pages.download.error = None;
         self.nav.screen = Screen::Download;
-        self.feed.status = format!("安装 {version}，{}", loader.display_label());
-        self.log(format!("开始安装 {version}（{}）", loader.display_label()));
+        self.feed.status = t!(
+            "core_app_download_021",
+            version = version,
+            arg1 = loader.display_label()
+        )
+        .to_string();
+        self.log(
+            t!(
+                "core_app_download_022",
+                version = version,
+                arg1 = loader.display_label()
+            )
+            .to_string(),
+        );
         self.request(Effect::Install { version, loader });
     }
 
@@ -588,7 +611,7 @@ impl App {
     /// guards the slot they share, so a repair cannot start beside an install.
     pub fn start_repair(&mut self, dir: String) {
         if self.machine.install_running {
-            self.feed.status = "已有下载任务正在进行".to_string();
+            self.feed.status = t!("core_app_download_023").to_string();
             self.log(self.feed.status.clone());
             return;
         }
@@ -598,7 +621,7 @@ impl App {
             .iter()
             .any(|version| version.dir == dir)
         {
-            self.feed.status = format!("版本 {dir} 已不在列表中，无法修复");
+            self.feed.status = t!("core_app_download_024", dir = dir).to_string();
             self.log(self.feed.status.clone());
             return;
         }
@@ -611,8 +634,8 @@ impl App {
         self.pages.download.started = Some(Instant::now());
         self.pages.download.error = None;
         self.nav.screen = Screen::Download;
-        self.feed.status = format!("正在检查 {dir} 的文件完整性…");
-        self.log(format!("开始检查并修复 {dir}"));
+        self.feed.status = t!("core_app_download_025", dir = dir).to_string();
+        self.log(t!("core_app_download_026", dir = dir).to_string());
         self.request(Effect::Repair { dir });
     }
 
@@ -645,7 +668,12 @@ impl App {
                 self.pages.download.stage = DownloadStage::Done;
                 self.pages.download.error = None;
                 self.reload();
-                self.feed.status = format!("修复完成：{version}，{}", summary.text());
+                self.feed.status = t!(
+                    "core_app_download_027",
+                    version = version,
+                    arg1 = summary.text()
+                )
+                .to_string();
                 self.log(self.feed.status.clone());
             }
             crate::repair::Event::Failed(message) => {
@@ -654,8 +682,8 @@ impl App {
                 self.pages.download.repair = None;
                 self.pages.download.stage = DownloadStage::Failed;
                 self.pages.download.error = Some(message.clone());
-                self.feed.status = "修复失败".to_string();
-                self.log(format!("修复失败：{message}"));
+                self.feed.status = t!("core_app_download_028").to_string();
+                self.log(t!("core_app_download_029", message = message).to_string());
             }
         }
     }
@@ -672,11 +700,11 @@ impl App {
                 if self.machine.install_running {
                     return;
                 }
-                self.log(format!("版本列表：{} 个", versions.len()));
+                self.log(t!("core_app_download_030", arg1 = versions.len()).to_string());
                 self.pages.download.all = versions;
                 self.pages.download.stage = DownloadStage::Picking;
                 self.pages.download.apply_filter();
-                self.feed.status = "下载：选择版本与 Loader".to_string();
+                self.feed.status = t!("core_app_download_031").to_string();
             }
             InstallEvent::Log(line) => {
                 // Only the text: `start_install` already moved the stage, and the
@@ -703,13 +731,19 @@ impl App {
                 self.pages.download.summary = Some(summary);
                 self.pages.download.stage = DownloadStage::Done;
                 self.reload();
-                self.log(format!(
-                    "清单已生成：{version}{}，{text}",
-                    loader
-                        .as_ref()
-                        .map_or_else(String::new, |loader| format!(" + {loader}"))
-                ));
-                self.feed.status = format!("清单已生成：{version}，{text}");
+                self.log(
+                    t!(
+                        "core_app_download_032",
+                        version = version,
+                        arg1 = loader
+                            .as_ref()
+                            .map_or_else(String::new, |loader| format!(" + {loader}")),
+                        text = text
+                    )
+                    .to_string(),
+                );
+                self.feed.status =
+                    t!("core_app_download_033", version = version, text = text).to_string();
             }
             InstallEvent::Failed(message) => {
                 self.pages.download.fetching = false;
@@ -718,8 +752,8 @@ impl App {
                 self.pages.download.summary = None;
                 self.pages.download.stage = DownloadStage::Failed;
                 self.pages.download.error = Some(message.clone());
-                self.feed.status = "下载失败".to_string();
-                self.log(format!("下载失败：{message}"));
+                self.feed.status = t!("core_app_download_034").to_string();
+                self.log(t!("core_app_download_035", message = message).to_string());
             }
         }
     }

@@ -41,9 +41,9 @@ impl App {
         self.pages.modpacks.list.begin_search();
         let query = self.pages.modpacks.list.query.clone();
         self.feed.status = if query.trim().is_empty() {
-            "整合包：正在获取热门 Fabric 整合包".to_string()
+            t!("core_app_modpacks_001").to_string()
         } else {
-            format!("整合包：正在搜索「{query}」")
+            t!("core_app_modpacks_002", query = query).to_string()
         };
         self.request(Effect::SearchModpacks { query });
     }
@@ -59,7 +59,7 @@ impl App {
         if !self.pages.modpacks.list.begin_versions(&project_id) {
             return;
         }
-        self.feed.status = "整合包：正在读取版本".to_string();
+        self.feed.status = t!("core_app_modpacks_003").to_string();
         self.request(Effect::FetchModpackVersions { project_id });
     }
 
@@ -71,7 +71,7 @@ impl App {
     /// versions are read from its `.mrpack`; no instance needs to be selected.
     pub fn install_selected_modpack(&mut self) {
         if self.machine.install_running || self.pages.modpacks.installing {
-            self.feed.status = "已有下载任务正在进行".to_string();
+            self.feed.status = t!("core_app_modpacks_004").to_string();
             self.log(self.feed.status.clone());
             return;
         }
@@ -82,11 +82,11 @@ impl App {
             return;
         }
         let Some(version) = self.pages.modpacks.list.selected_version().cloned() else {
-            self.feed.status = "整合包：先选择一个可安装版本".to_string();
+            self.feed.status = t!("core_app_modpacks_005").to_string();
             return;
         };
         if version.pack_file().is_none() {
-            self.feed.status = "整合包：这个版本没有 .mrpack 文件".to_string();
+            self.feed.status = t!("core_app_modpacks_006").to_string();
             return;
         }
         let title = self
@@ -98,12 +98,23 @@ impl App {
             .unwrap_or_else(|| version.name.clone());
         self.pages.modpacks.installing = true;
         self.pages.modpacks.list.error = None;
-        self.pages.modpacks.message = Some(format!("正在安装 {title} {}…", version.version_number));
+        self.pages.modpacks.message = Some(
+            t!(
+                "core_app_modpacks_007",
+                title = title,
+                arg1 = version.version_number
+            )
+            .to_string(),
+        );
         self.begin_pack_install();
-        self.log(format!(
-            "安装整合包 {title} {}（仅 Fabric）",
-            version.version_number
-        ));
+        self.log(
+            t!(
+                "core_app_modpacks_008",
+                title = title,
+                arg1 = version.version_number
+            )
+            .to_string(),
+        );
         self.request(Effect::InstallModpack {
             version: Box::new(version),
             title,
@@ -113,7 +124,7 @@ impl App {
     /// Import a local `.mrpack` chosen from the File menu.
     pub fn import_modpack(&mut self, path: PathBuf) {
         if self.machine.install_running || self.pages.modpacks.installing {
-            self.feed.status = "已有下载任务正在进行".to_string();
+            self.feed.status = t!("core_app_modpacks_009").to_string();
             self.log(self.feed.status.clone());
             return;
         }
@@ -124,21 +135,21 @@ impl App {
         }
         self.pages.modpacks.installing = true;
         self.pages.modpacks.list.error = None;
-        self.pages.modpacks.message = Some("正在导入整合包…".to_string());
+        self.pages.modpacks.message = Some(t!("core_app_modpacks_010").to_string());
         self.begin_pack_install();
-        self.log(format!("导入整合包 {}", path.display()));
+        self.log(t!("core_app_modpacks_011", arg1 = path.display()).to_string());
         self.request(Effect::ImportModpack { path });
     }
 
     /// Export the selected instance as a `.mrpack` to `path`.
     pub fn export_modpack(&mut self, path: PathBuf) {
         let Some(version) = self.selected_version().cloned() else {
-            self.feed.status = "没有选中的版本".to_string();
+            self.feed.status = t!("core_app_modpacks_012").to_string();
             self.log(self.feed.status.clone());
             return;
         };
-        self.feed.status = format!("正在导出 {} 为整合包…", version.dir);
-        self.log(format!("导出整合包：{}", version.dir));
+        self.feed.status = t!("core_app_modpacks_013", arg1 = version.dir).to_string();
+        self.log(t!("core_app_modpacks_014", arg1 = version.dir).to_string());
         self.request(Effect::ExportModpack {
             dir: version.dir,
             path,
@@ -155,7 +166,7 @@ impl App {
         self.pages.download.started = Some(Instant::now());
         self.pages.download.error = None;
         self.nav.screen = Screen::Download;
-        self.feed.status = "整合包：准备下载…".to_string();
+        self.feed.status = t!("core_app_modpacks_015").to_string();
     }
 
     pub fn handle_pack_search_event(&mut self, event: modrinth::PackSearchEvent) {
@@ -163,7 +174,7 @@ impl App {
             modrinth::PackSearchEvent::Loaded(hits) => {
                 self.pages.modpacks.list.finish_search(hits);
                 let found = self.pages.modpacks.list.hits.len();
-                self.feed.status = format!("整合包：{found} 个 Fabric 整合包");
+                self.feed.status = t!("core_app_modpacks_016", found = found).to_string();
                 self.log(self.feed.status.clone());
                 if let Some(hit) = self.pages.modpacks.list.hits.first().cloned() {
                     self.load_modpack_versions(hit.project_id);
@@ -171,8 +182,8 @@ impl App {
             }
             modrinth::PackSearchEvent::Failed(reason) => {
                 self.pages.modpacks.list.fail_search(reason.clone());
-                self.feed.status = "整合包搜索失败".to_string();
-                self.log(format!("整合包搜索失败：{reason}"));
+                self.feed.status = t!("core_app_modpacks_017").to_string();
+                self.log(t!("core_app_modpacks_018", reason = reason).to_string());
             }
         }
     }
@@ -188,15 +199,16 @@ impl App {
                     return;
                 }
                 self.pages.modpacks.list.finish_versions(versions);
-                self.feed.status = format!(
-                    "整合包：{} 个可安装版本",
-                    self.pages.modpacks.list.versions.len()
-                );
+                self.feed.status = t!(
+                    "core_app_modpacks_019",
+                    arg1 = self.pages.modpacks.list.versions.len()
+                )
+                .to_string();
             }
             modrinth::PackVersionsEvent::Failed(reason) => {
                 self.pages.modpacks.list.fail_versions(reason.clone());
-                self.feed.status = "整合包版本读取失败".to_string();
-                self.log(format!("整合包版本读取失败：{reason}"));
+                self.feed.status = t!("core_app_modpacks_020").to_string();
+                self.log(t!("core_app_modpacks_021", reason = reason).to_string());
             }
         }
     }
@@ -208,7 +220,7 @@ impl App {
         ) {
             self.pages.modpacks.installing = false;
             if matches!(event, InstallEvent::Finished { .. }) {
-                self.pages.modpacks.message = Some("整合包安装完成".to_string());
+                self.pages.modpacks.message = Some(t!("core_app_modpacks_022").to_string());
             }
         }
         self.handle_install_event(event);
@@ -217,12 +229,19 @@ impl App {
     pub fn handle_modpack_export_event(&mut self, event: crate::modpack::ExportEvent) {
         match event {
             crate::modpack::ExportEvent::Finished { path, files } => {
-                self.feed.status = "整合包已导出".to_string();
-                self.log(format!("已导出整合包 {}（{files} 个文件）", path.display()));
+                self.feed.status = t!("core_app_modpacks_023").to_string();
+                self.log(
+                    t!(
+                        "core_app_modpacks_024",
+                        arg1 = path.display(),
+                        files = files
+                    )
+                    .to_string(),
+                );
             }
             crate::modpack::ExportEvent::Failed(reason) => {
-                self.feed.status = "整合包导出失败".to_string();
-                self.log(format!("无法导出整合包：{reason}"));
+                self.feed.status = t!("core_app_modpacks_025").to_string();
+                self.log(t!("core_app_modpacks_026", reason = reason).to_string());
             }
         }
     }

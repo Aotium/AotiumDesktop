@@ -13,18 +13,18 @@ impl App {
         // Training owns the version directory and its `latest.log`; a second
         // game started now would fight the training run over both.
         if self.pages.aot.training.is_some() {
-            self.feed.status = "AOT 训练正在进行，结束前不能启动游戏".to_string();
-            self.log("AOT 训练正在进行：训练和游戏共用同一个版本目录和日志，等训练结束再启动");
+            self.feed.status = t!("core_app_launching_001").to_string();
+            self.log(t!("core_app_launching_002").to_string());
             return;
         }
         // A second launch request while the first refresh is still running must not
         // queue another refresh and later start a second game.
         if self.machine.refreshing.is_some() {
-            self.feed.status = "正在刷新登录令牌，请稍候".to_string();
+            self.feed.status = t!("core_app_launching_003").to_string();
             return;
         }
         let Some(version) = self.selected_version().cloned() else {
-            self.log("没有选中的版本");
+            self.log(t!("core_app_launching_004").to_string());
             return;
         };
 
@@ -33,11 +33,8 @@ impl App {
         // only after a network round-trip, and the raw "No such file" says
         // nothing about what to do.
         if !version.has_profile {
-            self.feed.status = "版本文件不完整".to_string();
-            self.log(format!(
-                "启动失败：versions/{0}/{0}.json 不存在（安装可能中断），请右键卸载后重新下载",
-                version.dir
-            ));
+            self.feed.status = t!("core_app_launching_005").to_string();
+            self.log(t!("core_app_launching_006", arg1 = version.dir).to_string());
             return;
         }
 
@@ -47,9 +44,11 @@ impl App {
         if let Some(runtimes) = self.config.launch_options.runtimes.clone() {
             let version_dir = self.env.root.join("versions").join(&version.dir);
             match launch::aot_status(&version_dir, &version.dir, &runtimes) {
-                Some(Ok(detail)) => self.log(format!("AOT 缓存：有效（{detail}）")),
+                Some(Ok(detail)) => {
+                    self.log(t!("core_app_launching_007", detail = detail).to_string())
+                }
                 Some(Err(reason)) => {
-                    self.log(format!("AOT 缓存：无效（{reason}），本次不使用"));
+                    self.log(t!("core_app_launching_008", reason = reason).to_string());
                 }
                 None => {}
             }
@@ -61,8 +60,8 @@ impl App {
             Account::SignedIn { file, .. } => {
                 let file = file.clone();
                 self.machine.pending = Some(PendingLaunch::Play);
-                self.feed.status = "刷新登录令牌…".to_string();
-                self.log(format!("启动前刷新 {} 的令牌", version.dir));
+                self.feed.status = t!("core_app_launching_009").to_string();
+                self.log(t!("core_app_launching_010", arg1 = version.dir).to_string());
                 self.machine.refreshing = Some(file.clone());
                 self.request(Effect::RefreshSession(file));
             }
@@ -70,13 +69,13 @@ impl App {
             // refresh (and no network round trip before a single-player world).
             Account::Offline { name, .. } => {
                 let name = name.clone();
-                self.log("使用离线身份启动（进服务器会被拒绝）");
+                self.log(t!("core_app_launching_011").to_string());
                 self.start_game(launch::Credentials::offline(&name));
             }
             // No account at all: do not invent "Player". Ask which way to sign
             // in instead, so the first launch is never a silently fake identity.
             Account::SignedOut => {
-                self.log("没有账户：先选一种登录方式");
+                self.log(t!("core_app_launching_012").to_string());
                 self.open_login();
             }
         }
@@ -92,7 +91,7 @@ impl App {
         let Some((dir, credentials)) = self.command_target() else {
             return;
         };
-        self.feed.status = "正在组装启动命令…".to_string();
+        self.feed.status = t!("core_app_launching_013").to_string();
         self.request(Effect::PrepareLaunchCommand { dir, credentials });
     }
 
@@ -110,7 +109,7 @@ impl App {
         if path.extension().is_none() {
             path.set_extension(launch::SCRIPT_EXT);
         }
-        self.feed.status = "正在导出启动脚本…".to_string();
+        self.feed.status = t!("core_app_launching_014").to_string();
         self.request(Effect::ExportLaunchScript {
             dir,
             credentials,
@@ -125,18 +124,15 @@ impl App {
     /// refused instead — it would only get as far as the server list.
     fn command_target(&mut self) -> Option<(String, launch::Credentials)> {
         if self.machine.refreshing.is_some() {
-            self.feed.status = "正在刷新登录令牌，请稍候".to_string();
+            self.feed.status = t!("core_app_launching_015").to_string();
             return None;
         }
         let Some(version) = self.selected_version().cloned() else {
-            self.log("没有选中的版本");
+            self.log(t!("core_app_launching_016").to_string());
             return None;
         };
         if !version.has_profile {
-            self.log(format!(
-                "无法组装命令：versions/{0}/{0}.json 不存在（安装可能中断）",
-                version.dir
-            ));
+            self.log(t!("core_app_launching_017", arg1 = version.dir).to_string());
             return None;
         }
         match &self.library.account {
@@ -144,10 +140,8 @@ impl App {
                 match launch::Credentials::from_account_file_if_fresh(file) {
                     Ok(credentials) => Some((version.dir, credentials)),
                     Err(error) => {
-                        self.feed.status = "令牌不可用".to_string();
-                        self.log(format!(
-                            "无法组装命令：{error}；先启动一次游戏或在账户页重新登录"
-                        ));
+                        self.feed.status = t!("core_app_launching_018").to_string();
+                        self.log(t!("core_app_launching_019", error = error).to_string());
                         None
                     }
                 }
@@ -156,7 +150,7 @@ impl App {
                 Some((version.dir, launch::Credentials::offline(name)))
             }
             Account::SignedOut => {
-                self.log("没有账户：先选一种登录方式");
+                self.log(t!("core_app_launching_020").to_string());
                 self.open_login();
                 None
             }
@@ -186,9 +180,9 @@ impl App {
                 refreshed,
             } => {
                 if refreshed {
-                    self.log(format!("令牌已刷新并写回凭据（{username}）"));
+                    self.log(t!("core_app_launching_021", username = username).to_string());
                 } else {
-                    self.log(format!("登录状态仍然有效（{username}）"));
+                    self.log(t!("core_app_launching_022", username = username).to_string());
                 }
                 // Re-read the account list: the refresh rotated the stored token.
                 self.library.accounts = accounts::list(&self.env.accounts_dir);
@@ -205,11 +199,11 @@ impl App {
                 }
             }
             SessionEvent::NeedsSignIn { username, reason } => {
-                self.feed.status = "需要重新登录".to_string();
-                self.log(format!("登录已失效（{reason}）"));
+                self.feed.status = t!("core_app_launching_023").to_string();
+                self.log(t!("core_app_launching_024", reason = reason).to_string());
                 match pending {
                     PendingLaunch::TrainAot { dir } => {
-                        self.log("训练改用离线身份：训练期间无法进入正版服务器");
+                        self.log(t!("core_app_launching_025").to_string());
                         let name = if username.is_empty() {
                             "Player".to_string()
                         } else {
@@ -219,7 +213,7 @@ impl App {
                     }
                     PendingLaunch::Play => {
                         if !username.is_empty() {
-                            self.log("到账户页重新登录；现在用离线身份启动".to_string());
+                            self.log(t!("core_app_launching_026").to_string());
                         }
                         self.launch_offline_or_login(username);
                     }
@@ -229,14 +223,16 @@ impl App {
                 // A network hiccup must not block playing, but only a token that
                 // is still valid is a fallback. An expired one would start the
                 // game as `msa` and then 401 at the first server join.
-                self.log(format!("刷新失败（{reason}），检查已保存的令牌"));
+                self.log(t!("core_app_launching_027", reason = reason).to_string());
                 let fallback = match &pending_file {
                     Some(file) => launch::Credentials::from_account_file_if_fresh(file),
-                    None => Err(crate::error::Error::invalid("没有账户文件")),
+                    None => Err(crate::error::Error::invalid(
+                        t!("core_app_launching_028").to_string(),
+                    )),
                 };
                 match fallback {
                     Ok(credentials) => {
-                        self.log("已保存的令牌仍然有效，直接使用");
+                        self.log(t!("core_app_launching_029").to_string());
                         match pending {
                             PendingLaunch::Play => self.start_game(credentials),
                             PendingLaunch::TrainAot { dir } => {
@@ -245,10 +241,10 @@ impl App {
                         }
                     }
                     Err(error) => {
-                        self.log(format!("已保存的令牌不可用：{error}"));
+                        self.log(t!("core_app_launching_030", error = error).to_string());
                         match pending {
                             PendingLaunch::TrainAot { dir } => {
-                                self.log("训练改用离线身份：训练期间无法进入正版服务器");
+                                self.log(t!("core_app_launching_031").to_string());
                                 let name = if username.is_empty() {
                                     "Player".to_string()
                                 } else {
@@ -271,7 +267,7 @@ impl App {
     /// user back to the identity list instead of launching as a placeholder.
     fn launch_offline_or_login(&mut self, name: String) {
         if name.is_empty() {
-            self.log("没有可用的玩家名：先选一种登录方式");
+            self.log(t!("core_app_launching_032").to_string());
             self.open_login();
         } else {
             self.start_game(launch::Credentials::offline(&name));
@@ -286,24 +282,31 @@ impl App {
     /// the front-end never freezes on it.
     pub fn start_game(&mut self, credentials: launch::Credentials) {
         if self.pages.aot.training.is_some() {
-            self.feed.status = "AOT 训练正在进行，结束前不能启动游戏".to_string();
-            self.log("AOT 训练正在进行，已取消这次启动");
+            self.feed.status = t!("core_app_launching_033").to_string();
+            self.log(t!("core_app_launching_034").to_string());
             return;
         }
         let Some(version) = self.selected_version().cloned() else {
-            self.log("没有选中的版本");
+            self.log(t!("core_app_launching_035").to_string());
             return;
         };
 
         // Say what is about to happen before anything can fail: a launch that
         // dies in `prepare` should still show which session it tried.
         let session = if credentials.user_type == "msa" {
-            format!("正版会话（{}）", credentials.username)
+            t!("core_app_launching_036", arg1 = credentials.username).to_string()
         } else {
-            format!("离线（{}）", credentials.username)
+            t!("core_app_launching_037", arg1 = credentials.username).to_string()
         };
-        self.log(format!("准备启动 {}，{session}", version.dir));
-        self.feed.status = format!("正在准备启动 {}…", version.dir);
+        self.log(
+            t!(
+                "core_app_launching_038",
+                arg1 = version.dir,
+                session = session
+            )
+            .to_string(),
+        );
+        self.feed.status = t!("core_app_launching_039", arg1 = version.dir).to_string();
         self.request(Effect::Launch {
             dir: version.dir,
             credentials,
@@ -318,18 +321,18 @@ impl App {
                 self.log(line);
             }
             GameEvent::Started { dir, pid } => {
-                self.feed.status = format!("已启动 {dir}");
-                self.log(format!("游戏进程已启动（pid {pid}）"));
+                self.feed.status = t!("core_app_launching_040", dir = dir).to_string();
+                self.log(t!("core_app_launching_041", pid = pid).to_string());
             }
             GameEvent::Failed { reason } => {
-                self.feed.status = "启动失败".to_string();
-                self.log(format!("启动失败：{reason}"));
+                self.feed.status = t!("core_app_launching_042").to_string();
+                self.log(t!("core_app_launching_043", reason = reason).to_string());
             }
             GameEvent::Exited { dir, pid, status } => match status {
                 Ok(status) => self.handle_game_exit(&dir, pid, status),
                 Err(error) => {
-                    self.feed.status = format!("{dir} 的退出状态未知");
-                    self.log(format!("无法等待游戏进程：{error}"));
+                    self.feed.status = t!("core_app_launching_044", dir = dir).to_string();
+                    self.log(t!("core_app_launching_045", error = error).to_string());
                 }
             },
         }
@@ -345,20 +348,16 @@ impl App {
         self.machine.size_cache = None;
         match status.code() {
             Some(0) => {
-                self.feed.status = format!("{dir} 已退出");
-                self.log(format!("{dir}（pid {pid}）已退出"));
+                self.feed.status = t!("core_app_launching_046", dir = dir).to_string();
+                self.log(t!("core_app_launching_047", dir = dir, pid = pid).to_string());
             }
             Some(code) => {
-                self.feed.status = format!("{dir} 异常退出（{code}）");
-                self.log(format!(
-                    "{dir} 异常退出（退出码 {code}），崩溃日志在 versions/{dir}/logs/latest.log"
-                ));
+                self.feed.status = t!("core_app_launching_048", dir = dir, code = code).to_string();
+                self.log(t!("core_app_launching_049", dir = dir, code = code).to_string());
             }
             None => {
-                self.feed.status = format!("{dir} 被信号终止");
-                self.log(format!(
-                    "{dir} 被信号终止，崩溃日志在 versions/{dir}/logs/latest.log"
-                ));
+                self.feed.status = t!("core_app_launching_050", dir = dir).to_string();
+                self.log(t!("core_app_launching_051", dir = dir).to_string());
             }
         }
     }

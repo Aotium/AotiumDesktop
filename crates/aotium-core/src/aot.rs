@@ -163,7 +163,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
         let _ = sender.send(Event::Skipped {
             version: version.to_string(),
-            reason: "没有图形显示，无法启动游戏训练 AOT".to_string(),
+            reason: t!("core_aot_001").to_string(),
         });
         return Ok(());
     }
@@ -178,7 +178,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         None => {
             let _ = sender.send(Event::Preparing {
                 version: version.to_string(),
-                message: "正在安装 Java 28 EA JDK…".to_string(),
+                message: t!("core_aot_002").to_string(),
             });
             java::ensure_feature(runtimes, proxy)?
         }
@@ -194,8 +194,12 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
 
     let training_jar = version_dir.join(format!("{version}.jar"));
     let agent = version_dir.join(format!("{version}.aot-agent.jar"));
-    fs::write(&agent, PRELOADER)
-        .map_err(|error| Error::io(format!("无法写入 {}", agent.display()), error))?;
+    fs::write(&agent, PRELOADER).map_err(|error| {
+        Error::io(
+            t!("core_aot_003", arg1 = agent.display()).to_string(),
+            error,
+        )
+    })?;
 
     let prepared = launch::prepare_with_java(
         root,
@@ -211,8 +215,12 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     let work_rel = Path::new(".aotium-aot").join(aot_work_name(&version_dir));
     let work_abs = prepared.cwd.join(&work_rel);
     let _ = fs::remove_dir_all(&work_abs);
-    fs::create_dir_all(&work_abs)
-        .map_err(|error| Error::io(format!("无法创建 {}", work_abs.display()), error))?;
+    fs::create_dir_all(&work_abs).map_err(|error| {
+        Error::io(
+            t!("core_aot_004", arg1 = work_abs.display()).to_string(),
+            error,
+        )
+    })?;
     let staging_rel = work_rel.join("session.aot.new");
     let staging_config_rel = work_rel.join("session.aot.new.config");
     let class_log_rel = work_rel.join("class.log");
@@ -252,7 +260,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     // also have to carry; see `AOT_JVM_OPTIONS` in `launch::aot_cache`.
     crate::launch::ensure_aot_jvm_options(&mut args);
     if cancel.load(Ordering::Relaxed) {
-        return Err(Error::process("启动器退出，AOT 训练已取消"));
+        return Err(Error::process(t!("core_aot_005").to_string()));
     }
     let mut command = Command::new(&prepared.exe);
     command
@@ -266,7 +274,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     isolate_process(&mut command);
     let mut child = command
         .spawn()
-        .map_err(|error| Error::process(format!("无法启动 AOT 训练：{error}")))?;
+        .map_err(|error| Error::process(t!("core_aot_006", error = error).to_string()))?;
     // The game's own log file is the marker source for modern versions, but
     // 1.0–1.5.2 do not write one at all: their progress only shows up on
     // stdout, which has to be drained.
@@ -299,7 +307,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     loop {
         if cancel.load(Ordering::Relaxed) {
             terminate_and_reap(&mut child);
-            return Err(Error::process("启动器退出，AOT 训练已取消"));
+            return Err(Error::process(t!("core_aot_007").to_string()));
         }
         let loaded = class_log_tail.count(&class_log);
         if menu_seen.is_none()
@@ -324,7 +332,11 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) => {}
-            Err(error) => return Err(Error::process(format!("无法等待 AOT 训练进程：{error}"))),
+            Err(error) => {
+                return Err(Error::process(
+                    t!("core_aot_008", error = error).to_string(),
+                ))
+            }
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -336,9 +348,9 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     if !staging_config.is_file() {
         let detail = aot_failure_detail(&aot_log);
         let _ = fs::remove_file(&class_log);
-        return Err(Error::process(format!(
-            "训练结束但没有生成 AOT 配置（{detail}）"
-        )));
+        return Err(Error::process(
+            t!("core_aot_009", detail = detail).to_string(),
+        ));
     }
     // Start a fresh assembly log for the second JVM.
     let _ = fs::remove_file(&aot_log);
@@ -375,7 +387,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     isolate_process(&mut assembly);
     let mut assembler = assembly
         .spawn()
-        .map_err(|error| Error::process(format!("无法启动 AOT 缓存组装：{error}")))?;
+        .map_err(|error| Error::process(t!("core_aot_010", error = error).to_string()))?;
     let started = Instant::now();
     let mut last_assembly_report = started;
     loop {
@@ -384,7 +396,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
             let _ = fs::remove_file(&staging);
             let _ = fs::remove_file(&staging_config);
             let _ = fs::remove_file(&class_log);
-            return Err(Error::process("启动器退出，AOT 训练已取消"));
+            return Err(Error::process(t!("core_aot_011").to_string()));
         }
         let now = Instant::now();
         if now - last_assembly_report >= ASSEMBLY_REPORT {
@@ -396,15 +408,18 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         }
         if now - started > ASSEMBLY_TIMEOUT {
             terminate_and_reap(&mut assembler);
-            return Err(Error::process(format!(
-                "组装 AOT 缓存超过 {} 分钟，已停止训练",
-                ASSEMBLY_TIMEOUT.as_secs() / 60
-            )));
+            return Err(Error::process(
+                t!("core_aot_012", arg1 = ASSEMBLY_TIMEOUT.as_secs() / 60).to_string(),
+            ));
         }
         match assembler.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) => {}
-            Err(error) => return Err(Error::process(format!("无法等待 AOT 组装进程：{error}"))),
+            Err(error) => {
+                return Err(Error::process(
+                    t!("core_aot_013", error = error).to_string(),
+                ))
+            }
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -416,23 +431,32 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         let _ = fs::remove_file(&class_log);
         // Keep the small assembly log: it is the only record of why the child
         // failed, and the previous cache is still intact next to it.
-        return Err(Error::process(format!(
-            "训练结束但没有生成 AOT 缓存（{detail}）"
-        )));
+        return Err(Error::process(
+            t!("core_aot_014", detail = detail).to_string(),
+        ));
     }
     // Replace the old cache only now that the new one is complete. The meta is
     // written after the rename so a reader never sees it point at a missing
     // file.
     let _ = fs::remove_file(&cache);
-    fs::rename(&staging, &cache)
-        .map_err(|error| Error::io(format!("无法替换 {}", cache.display()), error))?;
+    fs::rename(&staging, &cache).map_err(|error| {
+        Error::io(
+            t!("core_aot_015", arg1 = cache.display()).to_string(),
+            error,
+        )
+    })?;
     let _ = fs::remove_dir_all(&work_abs);
 
     // The class path check compares the jar the JVM sees with the one it was
     // trained on, so the size is recorded. Launch refuses a cache whose jar has
     // changed since, instead of letting the JVM reject it silently.
     let unsigned_jar_size = fs::metadata(&training_jar)
-        .map_err(|error| Error::io(format!("无法读取 {}", training_jar.display()), error))?
+        .map_err(|error| {
+            Error::io(
+                t!("core_aot_016", arg1 = training_jar.display()).to_string(),
+                error,
+            )
+        })?
         .len();
     let meta = serde_json::json!({
         "java_major": java.major,
@@ -444,8 +468,12 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         "classpath_relative": true,
     });
     let body = serde_json::to_vec(&meta).map_err(|error| Error::internal(error.to_string()))?;
-    crate::fsutil::write_atomic(&meta_path, &body, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", meta_path.display()), error))?;
+    crate::fsutil::write_atomic(&meta_path, &body, false).map_err(|error| {
+        Error::io(
+            t!("core_aot_017", arg1 = meta_path.display()).to_string(),
+            error,
+        )
+    })?;
 
     let _ = sender.send(Event::Finished {
         version: version.to_string(),
@@ -797,7 +825,7 @@ fn isolate_process(command: &mut Command) {
 /// game that exited normally.
 fn aot_failure_detail(path: &Path) -> String {
     let Ok(text) = fs::read_to_string(path) else {
-        return "没有组装日志".to_string();
+        return t!("core_aot_018").to_string();
     };
     let lines: Vec<&str> = text.lines().collect();
     lines
@@ -813,7 +841,7 @@ fn aot_failure_detail(path: &Path) -> String {
                 .find(|line| line.contains("Child process failed"))
         })
         .map(|line| line.trim().to_string())
-        .unwrap_or_else(|| "游戏或组装进程异常退出".to_string())
+        .unwrap_or_else(|| t!("core_aot_019").to_string())
 }
 
 /// The tiny Java agent that force-loads every classpath class during training.

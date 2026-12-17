@@ -47,10 +47,10 @@ impl Source {
     /// Every source, in the order the picker's switch draws them.
     pub const ALL: [Source; 2] = [Source::Mojang, Source::Bmclapi];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Source::Bmclapi => "BMCLAPI",
-            Source::Mojang => "官方源",
+            Source::Bmclapi => "BMCLAPI".to_string(),
+            Source::Mojang => t!("core_install_001").to_string(),
         }
     }
 
@@ -84,11 +84,11 @@ pub enum Loader {
 pub const LOADERS: [Loader; 3] = [Loader::None, Loader::Fabric, Loader::Ornithe];
 
 impl Loader {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Loader::None => "无",
-            Loader::Fabric => "Fabric",
-            Loader::Ornithe => "Ornithe",
+            Loader::None => t!("core_install_002").to_string(),
+            Loader::Fabric => "Fabric".to_string(),
+            Loader::Ornithe => "Ornithe".to_string(),
         }
     }
 
@@ -97,10 +97,10 @@ impl Loader {
     /// A Fabric install always brings Fabric API with it, so that row names
     /// both; an Ornithe install brings the Standard Libraries. Vanilla is just
     /// the version, whatever the release is.
-    pub fn display_label(self) -> &'static str {
+    pub fn display_label(self) -> String {
         match self {
-            Loader::Fabric => "Fabric Loader & API",
-            Loader::Ornithe => "Ornithe & OSL",
+            Loader::Fabric => "Fabric Loader & API".to_string(),
+            Loader::Ornithe => "Ornithe & OSL".to_string(),
             Loader::None => self.label(),
         }
     }
@@ -187,25 +187,25 @@ pub fn spawn_versions(
             match crate::http::async_client() {
                 Ok(http) => match crate::ornithe::refresh_supported(&http).await {
                     Ok(count) => {
-                        let _ =
-                            sender.send(InstallEvent::Log(format!("Ornithe：{count} 个版本可用")));
+                        let _ = sender.send(InstallEvent::Log(
+                            t!("core_install_003", count = count).to_string(),
+                        ));
                     }
                     Err(error) => {
-                        let _ = sender.send(InstallEvent::Log(format!(
-                            "Ornithe 版本列表获取失败（{error}）—— 不提供 Ornithe 选项"
-                        )));
+                        let _ = sender.send(InstallEvent::Log(
+                            t!("core_install_004", error = error).to_string(),
+                        ));
                     }
                 },
                 Err(error) => {
-                    let _ = sender.send(InstallEvent::Log(format!(
-                        "Ornithe 版本列表获取失败（{error}）—— 不提供 Ornithe 选项"
-                    )));
+                    let _ = sender.send(InstallEvent::Log(
+                        t!("core_install_005", error = error).to_string(),
+                    ));
                 }
             }
-            let versions = client
-                .versions()
-                .await
-                .map_err(|error| Error::network(format!("获取版本列表失败: {error}")))?;
+            let versions = client.versions().await.map_err(|error| {
+                Error::network(t!("core_install_006", error = error).to_string())
+            })?;
             let listed: Vec<RemoteVersion> = versions
                 .into_iter()
                 .map(|entry| RemoteVersion {
@@ -335,7 +335,10 @@ fn set_language(root: &std::path::Path, dir: &str, language: &str) -> Result<()>
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => {
-            return Err(Error::io(format!("无法读取 {}", path.display()), error));
+            return Err(Error::io(
+                t!("core_install_007", arg1 = path.display()).to_string(),
+                error,
+            ));
         }
     };
     let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
@@ -360,8 +363,12 @@ fn set_language(root: &std::path::Path, dir: &str, language: &str) -> Result<()>
     }
     let mut body = lines.join("\n");
     body.push('\n');
-    crate::fsutil::write_atomic(&path, body.as_bytes(), false)
-        .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))
+    crate::fsutil::write_atomic(&path, body.as_bytes(), false).map_err(|error| {
+        Error::io(
+            t!("core_install_008", arg1 = path.display()).to_string(),
+            error,
+        )
+    })
 }
 
 /// Latest loader build for one Minecraft version.
@@ -377,20 +384,28 @@ async fn resolve_loader_version(
     let versions = manifest::fetch_fabric_manifest(client.downloader(), client.mirror())
         .await
         .map_err(|error| {
-            Error::network(format!(
-                "获取 {} 版本列表失败: {error}",
-                loader.display_name()
-            ))
+            Error::network(
+                t!(
+                    "core_install_009",
+                    arg1 = loader.display_name(),
+                    error = error
+                )
+                .to_string(),
+            )
         })?;
     versions
         .loader
         .first()
         .map(|entry| entry.version.clone())
         .ok_or_else(|| {
-            Error::missing(format!(
-                "{} 没有适用于 {mc_version} 的版本",
-                loader.display_name()
-            ))
+            Error::missing(
+                t!(
+                    "core_install_010",
+                    arg1 = loader.display_name(),
+                    mc_version = mc_version
+                )
+                .to_string(),
+            )
         })
 }
 
@@ -398,7 +413,7 @@ async fn resolve_loader_version(
 fn describe(error: &MdtError) -> Error {
     match error {
         MdtError::VersionNotFound(version) => {
-            Error::missing(format!("镜像里没有版本 {version}（换一个镜像或检查拼写）"))
+            Error::missing(t!("core_install_011", version = version).to_string())
         }
         other => Error::network(other.to_string()),
     }
@@ -424,7 +439,7 @@ fn build_client(
             transferred,
         })
         .build()
-        .map_err(|error| Error::internal(format!("无法创建下载客户端：{error}")))
+        .map_err(|error| Error::internal(t!("core_install_012", error = error).to_string()))
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -435,7 +450,7 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         .worker_threads(2)
         .enable_all()
         .build()
-        .map_err(|error| Error::internal(format!("无法创建异步运行时: {error}")))
+        .map_err(|error| Error::internal(t!("core_install_013", error = error).to_string()))
 }
 
 fn spawn_worker<F>(work: F) -> Receiver<InstallEvent>
@@ -494,13 +509,23 @@ impl ProgressReporter for Reporter {
             0.0
         };
         let largest = largest.map_or_else(String::new, |(name, size)| {
-            format!("，最大 {} ({name})", crate::discover::human_size(size))
+            t!(
+                "core_install_014",
+                arg1 = crate::discover::human_size(size),
+                name = name
+            )
+            .to_string()
         });
-        self.send(InstallEvent::Log(format!(
-            "元数据：{downloaded} 个文件，{}，{}/s{largest}",
-            crate::discover::human_size(total_bytes),
-            crate::discover::human_size(per_second as u64),
-        )));
+        self.send(InstallEvent::Log(
+            t!(
+                "core_install_015",
+                downloaded = downloaded,
+                arg1 = crate::discover::human_size(total_bytes),
+                arg2 = crate::discover::human_size(per_second as u64),
+                largest = largest
+            )
+            .to_string(),
+        ));
     }
 
     fn finish(&self) {}

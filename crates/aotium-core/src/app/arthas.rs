@@ -54,7 +54,7 @@ impl App {
         let proxy = self.config.settings.github_proxy.clone();
         self.pages.arthas.fetching = true;
         self.pages.arthas.latest_error = None;
-        self.log("Arthas：正在检查 Aotium/Arthas 最新版本");
+        self.log(t!("core_app_arthas_001").to_string());
         self.request(Effect::FetchArthasLatest { proxy });
     }
 
@@ -72,11 +72,8 @@ impl App {
         };
         let proxy = self.config.settings.github_proxy.clone();
         self.pages.arthas.dep.begin();
-        self.feed.status = format!("Arthas {}：开始下载", release.version);
-        self.log(format!(
-            "Arthas {}（Aotium/Arthas Releases）",
-            release.version
-        ));
+        self.feed.status = t!("core_app_arthas_002", arg1 = release.version).to_string();
+        self.log(t!("core_app_arthas_003", arg1 = release.version).to_string());
         self.request(Effect::InstallArthas { proxy, release });
     }
 
@@ -91,22 +88,26 @@ impl App {
                 let installed = self.pages.arthas.dep.installed.clone();
                 if let Some(installed) = installed {
                     if release.is_newer_than(&installed) {
-                        self.log(format!(
-                            "Arthas：发现新版本 {}（已安装 {installed}）",
-                            release.version
-                        ));
+                        self.log(
+                            t!(
+                                "core_app_arthas_004",
+                                arg1 = release.version,
+                                installed = installed
+                            )
+                            .to_string(),
+                        );
                     } else {
-                        self.log(format!("Arthas：{} 已是最新", release.version));
+                        self.log(t!("core_app_arthas_005", arg1 = release.version).to_string());
                     }
                 } else {
-                    self.log(format!("Arthas：最新版本 {}", release.version));
+                    self.log(t!("core_app_arthas_006", arg1 = release.version).to_string());
                 }
                 self.pages.arthas.latest = Some(release);
             }
             LatestEvent::Failed(message) => {
                 self.pages.arthas.fetching = false;
                 self.pages.arthas.latest_error = Some(message.clone());
-                self.log(format!("Arthas 更新检测失败：{message}"));
+                self.log(t!("core_app_arthas_007", message = message).to_string());
             }
         }
     }
@@ -118,21 +119,33 @@ impl App {
             InstallEvent::Log(line) => self.log(line),
             InstallEvent::Progress { done, total, speed } => {
                 self.pages.arthas.dep.progress = (done, total, speed);
-                self.feed.status = format!("Arthas：{}", self.pages.arthas.dep.progress_text());
+                self.feed.status = t!(
+                    "core_app_arthas_008",
+                    arg1 = self.pages.arthas.dep.progress_text()
+                )
+                .to_string();
             }
             InstallEvent::Installed { version, path } => {
                 self.pages
                     .arthas
                     .dep
                     .mark_installed(version.clone(), path.clone());
-                self.pages.arthas.dep.message = Some(format!("Arthas {version} 已安装"));
-                self.feed.status = format!("Arthas {version} 已安装");
-                self.log(format!("Arthas {version} → {}", path.display()));
+                self.pages.arthas.dep.message =
+                    Some(t!("core_app_arthas_009", version = version).to_string());
+                self.feed.status = t!("core_app_arthas_010", version = version).to_string();
+                self.log(
+                    t!(
+                        "core_app_arthas_013",
+                        version = version,
+                        arg1 = path.display()
+                    )
+                    .to_string(),
+                );
             }
             InstallEvent::Failed(message) => {
                 self.pages.arthas.dep.mark_failed(message.clone());
-                self.feed.status = "Arthas 下载失败".to_string();
-                self.log(format!("Arthas 下载失败：{message}"));
+                self.feed.status = t!("core_app_arthas_011").to_string();
+                self.log(t!("core_app_arthas_012", message = message).to_string());
             }
         }
     }

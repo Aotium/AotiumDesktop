@@ -62,7 +62,12 @@ impl Account {
 
     /// Header label: `Steve (1)，官方启动器`.
     pub fn label(&self) -> String {
-        format!("{}，{}", self.name(), self.application)
+        t!(
+            "core_accounts_001",
+            arg1 = self.name(),
+            arg2 = self.application
+        )
+        .to_string()
     }
 }
 
@@ -203,7 +208,8 @@ pub fn list(dir: &Path) -> Vec<Account> {
                 application: doc
                     .get("application")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("未知身份")
+                    .map(str::to_string)
+                    .unwrap_or_else(|| t!("core_accounts_002").to_string())
                     .to_string(),
                 // Written by `save_offline`; absent from every session file.
                 offline: doc

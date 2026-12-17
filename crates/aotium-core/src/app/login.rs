@@ -80,17 +80,17 @@ impl LoginUi {
 /// work everywhere the game does not validate the argument).
 pub fn offline_name_problem(name: &str, allow_any: bool) -> Option<String> {
     if name.is_empty() {
-        return Some("请输入用户名".to_string());
+        return Some(t!("core_app_login_001").to_string());
     }
     if allow_any {
         return None;
     }
     let length = name.chars().count();
     if !(3..=16).contains(&length) {
-        return Some("原版用户名是 3–16 个字符（勾选后可输入其他名字）".to_string());
+        return Some(t!("core_app_login_002").to_string());
     }
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Some("原版用户名只能用字母、数字和下划线（勾选后可输入其他名字）".to_string());
+        return Some(t!("core_app_login_003").to_string());
     }
     None
 }
@@ -106,7 +106,7 @@ impl App {
         // The saved ids are shown on the custom-app-id screen and are cheap to
         // read, so the list is current the moment that screen opens.
         self.reload_app_ids();
-        self.feed.status = "登录：选择身份".to_string();
+        self.feed.status = t!("core_app_login_004").to_string();
     }
 
     /// `data/credentials/launchers/azure_app_ids.toml`, derived from the account directory
@@ -142,13 +142,13 @@ impl App {
         self.reload_app_ids();
         self.pages.login.step = LoginStep::AppId;
         self.pages.login.offline_error = None;
-        self.feed.status = "登录：自定义 app id".to_string();
+        self.feed.status = t!("core_app_login_005").to_string();
     }
 
     pub fn close_login(&mut self) {
         self.nav.leave_login();
         if matches!(self.pages.login.step, LoginStep::Waiting { .. }) {
-            self.log("已取消登录（浏览器里仍可能显示旧代码）");
+            self.log(t!("core_app_login_006").to_string());
         }
     }
 
@@ -156,7 +156,7 @@ impl App {
     pub fn back_to_login_choice(&mut self) {
         self.pages.login.step = LoginStep::Choose;
         self.pages.login.offline_error = None;
-        self.feed.status = "登录：选择身份".to_string();
+        self.feed.status = t!("core_app_login_007").to_string();
     }
 
     /// Confirm the identity choice on the first screen.
@@ -166,7 +166,7 @@ impl App {
             2 => {
                 self.pages.login.step = LoginStep::OfflineName;
                 self.pages.login.offline_error = None;
-                self.feed.status = "登录：输入离线用户名".to_string();
+                self.feed.status = t!("core_app_login_008").to_string();
             }
             _ => {
                 if let Some(identity) = self.pages.login.identity() {
@@ -187,8 +187,8 @@ impl App {
             Some(identity) => self.start_login(identity),
             None => {
                 self.feed.status = match self.pages.login.app_ids_error.clone() {
-                    Some(error) => format!("{error}；也可以直接输入 app id"),
-                    None => "请输入 app id，或选一个现有凭据".to_string(),
+                    Some(error) => t!("core_app_login_009", error = error).to_string(),
+                    None => t!("core_app_login_010").to_string(),
                 };
             }
         }
@@ -210,9 +210,9 @@ impl App {
         self.pages.login.offline_any = !self.pages.login.offline_any;
         self.pages.login.offline_error = None;
         self.feed.status = if self.pages.login.offline_any {
-            "离线：可以输入任意用户名".to_string()
+            t!("core_app_login_011").to_string()
         } else {
-            "离线：用户名要符合原版规则".to_string()
+            t!("core_app_login_012").to_string()
         };
     }
 
@@ -232,7 +232,7 @@ impl App {
         let (file, copy) = match accounts::save_offline(&self.env.accounts_dir, &name) {
             Ok(saved) => saved,
             Err(error) => {
-                let problem = format!("无法写入账户文件：{error}");
+                let problem = t!("core_app_login_013", error = error).to_string();
                 self.pages.login.offline_error = Some(problem.clone());
                 self.feed.status = problem.clone();
                 self.log(problem);
@@ -251,9 +251,9 @@ impl App {
             player: name.clone(),
             application: "Offline".to_string(),
         };
-        self.feed.status = format!("离线登录：{name}");
-        self.log(format!("离线登录：{name}（没有会话，进服务器会被拒绝）"));
-        self.log(format!("账户已保存到 {}", file.display()));
+        self.feed.status = t!("core_app_login_014", name = name).to_string();
+        self.log(t!("core_app_login_015", name = name).to_string());
+        self.log(t!("core_app_login_016", arg1 = file.display()).to_string());
         if let Some(index) = self
             .library
             .accounts
@@ -286,8 +286,8 @@ impl App {
             user_code: String::new(),
             url: String::new(),
         };
-        self.feed.status = format!("登录：{label}");
-        self.log(format!("开始登录：{label}"));
+        self.feed.status = t!("core_app_login_017", label = label).to_string();
+        self.log(t!("core_app_login_018", label = label).to_string());
         self.request(Effect::Login(identity));
     }
 
@@ -295,7 +295,7 @@ impl App {
     pub fn handle_login_event(&mut self, event: LoginEvent) {
         match event {
             LoginEvent::DeviceCode { user_code, url } => {
-                self.log(format!("打开 {url} 并输入 {user_code}"));
+                self.log(t!("core_app_login_019", url = url, user_code = user_code).to_string());
                 self.pages.login.step = LoginStep::Waiting { user_code, url };
             }
             LoginEvent::Succeeded {
@@ -326,16 +326,23 @@ impl App {
                     player: shown.clone(),
                     application: application.clone(),
                 };
-                self.feed.status = format!("登录成功：{shown}");
-                self.log(format!("登录成功：{shown}，{application}"));
-                self.log(format!("凭据已保存到 {}", file.display()));
+                self.feed.status = t!("core_app_login_020", shown = shown).to_string();
+                self.log(
+                    t!(
+                        "core_app_login_021",
+                        shown = shown,
+                        application = application
+                    )
+                    .to_string(),
+                );
+                self.log(t!("core_app_login_022", arg1 = file.display()).to_string());
                 if let Some((index, _)) = saved {
                     self.pages.accounts_ui.selected = index;
                 }
             }
             LoginEvent::Failed(message) => {
-                self.feed.status = "登录失败".to_string();
-                self.log(format!("登录失败：{message}"));
+                self.feed.status = t!("core_app_login_023").to_string();
+                self.log(t!("core_app_login_024", message = message).to_string());
                 self.pages.login.step = LoginStep::Failed(message);
             }
         }

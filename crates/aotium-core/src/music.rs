@@ -27,10 +27,10 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Kind::Records => "唱片",
-            Kind::Bgm => "背景音乐",
+            Kind::Records => t!("core_music_001").to_string(),
+            Kind::Bgm => t!("core_music_002").to_string(),
         }
     }
 
@@ -119,23 +119,22 @@ pub fn scan(game: &Path, version: &str, kind: Kind) -> Result<Library> {
         .join("indexes")
         .join(format!("{index}.json"));
     let text = std::fs::read_to_string(&index_path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => Error::missing(format!(
-            "没有资源索引 {}：这个版本的资源还没下载完",
-            index_path.display()
-        )),
-        _ => Error::io(format!("读取资源索引 {}", index_path.display()), error),
+        std::io::ErrorKind::NotFound => {
+            Error::missing(t!("core_music_003", arg1 = index_path.display()).to_string())
+        }
+        _ => Error::io(
+            t!("core_music_004", arg1 = index_path.display()).to_string(),
+            error,
+        ),
     })?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
-        Error::invalid(format!(
-            "资源索引 {} 解析失败：{error}",
-            index_path.display()
-        ))
+        Error::invalid(t!("core_music_005", arg1 = index_path.display(), error = error).to_string())
     })?;
     let objects = json
         .get("objects")
         .and_then(serde_json::Value::as_object)
         .ok_or_else(|| {
-            Error::invalid(format!("资源索引 {} 里没有 objects", index_path.display()))
+            Error::invalid(t!("core_music_006", arg1 = index_path.display()).to_string())
         })?;
 
     // Legacy indexes (< 1.7) are also copied out under their own names; when the
@@ -196,10 +195,15 @@ pub fn scan(game: &Path, version: &str, kind: Kind) -> Result<Library> {
     }
 
     if tracks.is_empty() {
-        return Err(Error::missing(format!(
-            "版本 {version} 的索引 {index} 里没有{}",
-            kind.label()
-        )));
+        return Err(Error::missing(
+            t!(
+                "core_music_007",
+                version = version,
+                index = index,
+                arg1 = kind.label()
+            )
+            .to_string(),
+        ));
     }
     tracks.sort_by(|a, b| {
         group_rank(kind, &a.group)
@@ -229,12 +233,16 @@ fn asset_index(game: &Path, version: &str) -> Result<String> {
         let path = game.join("versions").join(&dir).join(format!("{dir}.json"));
         let text = std::fs::read_to_string(&path).map_err(|error| match error.kind() {
             std::io::ErrorKind::NotFound => {
-                Error::missing(format!("版本 {dir} 没有 {} ", path.display()))
+                Error::missing(t!("core_music_008", dir = dir, arg1 = path.display()).to_string())
             }
-            _ => Error::io(format!("读取 {}", path.display()), error),
+            _ => Error::io(
+                t!("core_music_009", arg1 = path.display()).to_string(),
+                error,
+            ),
         })?;
-        let json: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|error| Error::invalid(format!("{} 解析失败：{error}", path.display())))?;
+        let json: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
+            Error::invalid(t!("core_music_010", arg1 = path.display(), error = error).to_string())
+        })?;
         let named = |key: &str| {
             json.get(key)
                 .and_then(|value| {
@@ -257,15 +265,15 @@ fn asset_index(game: &Path, version: &str) -> Result<String> {
         {
             Some(parent) => dir = parent.to_string(),
             None => {
-                return Err(Error::invalid(format!(
-                    "版本 {version} 的 json 里没有 assetIndex，也没有可继承的父版本"
-                )))
+                return Err(Error::invalid(
+                    t!("core_music_011", version = version).to_string(),
+                ))
             }
         }
     }
-    Err(Error::invalid(format!(
-        "版本 {version} 的继承链成环，找不到资源索引"
-    )))
+    Err(Error::invalid(
+        t!("core_music_012", version = version).to_string(),
+    ))
 }
 
 /// `minecraft/sounds/records/one_more_day.ogg` → `One More Day`.
@@ -293,26 +301,26 @@ fn title(name: &str) -> String {
 /// The place a track belongs to, as the game's folder layout spells it.
 fn group(kind: Kind, name: &str) -> String {
     match kind {
-        Kind::Records => "唱片".to_string(),
+        Kind::Records => t!("core_music_013").to_string(),
         Kind::Bgm => {
             let path = name.strip_prefix("minecraft/sounds/music/").unwrap_or(name);
             let mut places: Vec<&str> = path.split('/').collect();
             // Drop the file name; what is left is the place.
             places.pop();
             if places.is_empty() {
-                return "菜单".to_string();
+                return t!("core_music_014").to_string();
             }
             if places.first() == Some(&"game") {
                 places.remove(0);
             }
             if places.is_empty() {
-                return "主世界".to_string();
+                return t!("core_music_015").to_string();
             }
             places
                 .iter()
                 .map(|place| place_label(place))
                 .collect::<Vec<_>>()
-                .join("，")
+                .join(t!("core_music_016").as_ref())
         }
     }
 }
@@ -320,18 +328,18 @@ fn group(kind: Kind, name: &str) -> String {
 /// The Chinese label of one folder level; unknown ones keep their own name.
 fn place_label(place: &str) -> String {
     let label = match place {
-        "menu" => "菜单",
-        "creative" => "创造模式",
-        "nether" => "下界",
-        "end" => "末地",
-        "swamp" => "沼泽",
-        "water" => "水下",
-        "under_water" => "水下",
-        "crimson_forest" => "绯红森林",
-        "warped_forest" => "诡异森林",
-        "nether_wastes" => "下界荒地",
-        "soulsand_valley" => "灵魂沙峡谷",
-        "basalt_deltas" => "玄武岩三角洲",
+        "menu" => t!("core_music_017").to_string(),
+        "creative" => t!("core_music_018").to_string(),
+        "nether" => t!("core_music_019").to_string(),
+        "end" => t!("core_music_020").to_string(),
+        "swamp" => t!("core_music_021").to_string(),
+        "water" => t!("core_music_022").to_string(),
+        "under_water" => t!("core_music_023").to_string(),
+        "crimson_forest" => t!("core_music_024").to_string(),
+        "warped_forest" => t!("core_music_025").to_string(),
+        "nether_wastes" => t!("core_music_026").to_string(),
+        "soulsand_valley" => t!("core_music_027").to_string(),
+        "basalt_deltas" => t!("core_music_028").to_string(),
         _ => return title(place),
     };
     label.to_string()
@@ -342,11 +350,19 @@ fn group_rank(kind: Kind, group: &str) -> usize {
     if kind == Kind::Records {
         return 0;
     }
-    const ORDER: [&str; 7] = ["主世界", "创造模式", "下界", "末地", "沼泽", "水下", "菜单"];
-    ORDER
+    let order = [
+        t!("core_music_029").to_string(),
+        t!("core_music_030").to_string(),
+        t!("core_music_031").to_string(),
+        t!("core_music_032").to_string(),
+        t!("core_music_033").to_string(),
+        t!("core_music_034").to_string(),
+        t!("core_music_035").to_string(),
+    ];
+    order
         .iter()
-        .position(|place| group.starts_with(place))
-        .unwrap_or(ORDER.len())
+        .position(|place| group.starts_with(place.as_str()))
+        .unwrap_or(order.len())
 }
 
 /// The length of a Vorbis file, read from the last Ogg page's granule position.

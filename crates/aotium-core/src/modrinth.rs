@@ -458,10 +458,14 @@ impl<'a> Installer<'a> {
         let mut queue = std::collections::VecDeque::from([(root, title, 0usize)]);
         while let Some((version, title, depth)) = queue.pop_front() {
             if depth > MAX_DEPENDENCY_DEPTH {
-                self.log(format!(
-                    "依赖层级超过 {MAX_DEPENDENCY_DEPTH}，停止解析 {}",
-                    version.name
-                ));
+                self.log(
+                    t!(
+                        "core_modrinth_001",
+                        MAX_DEPENDENCY_DEPTH = MAX_DEPENDENCY_DEPTH,
+                        arg1 = version.name
+                    )
+                    .to_string(),
+                );
                 continue;
             }
             let key = if version.project_id.is_empty() {
@@ -478,44 +482,56 @@ impl<'a> Installer<'a> {
                 match dependency.dependency_type.as_str() {
                     "required" => {
                         let Some(dep) = self.resolve(dependency).await? else {
-                            self.log(format!(
-                                "{}：外部依赖 {} 无法自动安装",
-                                version.name,
-                                dependency
-                                    .file_name
-                                    .as_deref()
-                                    .or(dependency.project_id.as_deref())
-                                    .unwrap_or("（未命名）")
-                            ));
+                            self.log(
+                                t!(
+                                    "core_modrinth_024",
+                                    arg1 = version.name,
+                                    arg2 = dependency
+                                        .file_name
+                                        .as_deref()
+                                        .or(dependency.project_id.as_deref())
+                                        .map(str::to_string)
+                                        .unwrap_or_else(|| t!("core_modrinth_002").to_string())
+                                )
+                                .to_string(),
+                            );
                             continue;
                         };
                         if !dep.is_client_compatible() {
-                            self.log(format!(
-                                "{}：依赖 {} 仅服务端，跳过",
-                                version.name, dep.name
-                            ));
+                            self.log(
+                                t!("core_modrinth_003", arg1 = version.name, arg2 = dep.name)
+                                    .to_string(),
+                            );
                             continue;
                         }
                         queue.push_back((dep.clone(), dep.name.clone(), depth + 1));
                     }
-                    "optional" => self.log(format!(
-                        "{}：可选依赖未自动安装（{}）",
-                        version.name,
-                        dependency
-                            .project_id
-                            .as_deref()
-                            .or(dependency.file_name.as_deref())
-                            .unwrap_or("未命名")
-                    )),
-                    "incompatible" => self.log(format!(
-                        "{}：标记了不兼容依赖 {}，请留意",
-                        version.name,
-                        dependency
-                            .project_id
-                            .as_deref()
-                            .or(dependency.file_name.as_deref())
-                            .unwrap_or("未命名")
-                    )),
+                    "optional" => self.log(
+                        t!(
+                            "core_modrinth_025",
+                            arg1 = version.name,
+                            arg2 = dependency
+                                .project_id
+                                .as_deref()
+                                .or(dependency.file_name.as_deref())
+                                .map(str::to_string)
+                                .unwrap_or_else(|| t!("core_modrinth_004").to_string())
+                        )
+                        .to_string(),
+                    ),
+                    "incompatible" => self.log(
+                        t!(
+                            "core_modrinth_026",
+                            arg1 = version.name,
+                            arg2 = dependency
+                                .project_id
+                                .as_deref()
+                                .or(dependency.file_name.as_deref())
+                                .map(str::to_string)
+                                .unwrap_or_else(|| t!("core_modrinth_005").to_string())
+                        )
+                        .to_string(),
+                    ),
                     // `embedded` is already inside the jar.
                     _ => {}
                 }
@@ -546,13 +562,14 @@ impl<'a> Installer<'a> {
 
     async fn install_one(&mut self, version: &Version, title: &str) -> Result<()> {
         let Some(file) = version.primary_file() else {
-            return Err(Error::invalid(format!("{} 没有可下载的 jar", version.name)));
+            return Err(Error::invalid(
+                t!("core_modrinth_006", arg1 = version.name).to_string(),
+            ));
         };
         let Some(filename) = safe_file_name(&file.filename) else {
-            return Err(Error::invalid(format!(
-                "模组文件名不合法：{}",
-                file.filename
-            )));
+            return Err(Error::invalid(
+                t!("core_modrinth_007", arg1 = file.filename).to_string(),
+            ));
         };
         let target = self.mods_dir.join(&filename);
         let existing = self.tracked.iter().position(|entry| {
@@ -560,30 +577,52 @@ impl<'a> Installer<'a> {
         });
 
         if existing.is_none() && version.project_id == FABRIC_API_PROJECT && self.has_fabric_api() {
-            self.log("Fabric API 已随游戏安装存在，跳过");
+            self.log(t!("core_modrinth_008").to_string());
             self.skipped += 1;
             return Ok(());
         }
         if existing.is_none() && target.is_file() {
-            self.log(format!("mods/{filename} 已存在（不是启动器安装的），跳过"));
+            self.log(t!("core_modrinth_009", filename = filename).to_string());
             self.skipped += 1;
             return Ok(());
         }
         if let Some(index) = existing {
             let entry = &self.tracked[index];
             if entry.filename == filename && entry.version_id == version.id && target.is_file() {
-                self.log(format!("{title} {} 已安装，跳过", version.version_number));
+                self.log(
+                    t!(
+                        "core_modrinth_010",
+                        title = title,
+                        arg1 = version.version_number
+                    )
+                    .to_string(),
+                );
                 self.skipped += 1;
                 return Ok(());
             }
         }
 
-        self.log(format!("下载 {title} {}", version.version_number));
+        self.log(
+            t!(
+                "core_modrinth_011",
+                title = title,
+                arg1 = version.version_number
+            )
+            .to_string(),
+        );
         let bytes = self.download(file).await?;
-        std::fs::create_dir_all(&self.mods_dir)
-            .map_err(|error| Error::io(format!("无法创建 {}", self.mods_dir.display()), error))?;
-        crate::fsutil::write_atomic(&target, &bytes, false)
-            .map_err(|error| Error::io(format!("无法写入 {}", target.display()), error))?;
+        std::fs::create_dir_all(&self.mods_dir).map_err(|error| {
+            Error::io(
+                t!("core_modrinth_012", arg1 = self.mods_dir.display()).to_string(),
+                error,
+            )
+        })?;
+        crate::fsutil::write_atomic(&target, &bytes, false).map_err(|error| {
+            Error::io(
+                t!("core_modrinth_013", arg1 = target.display()).to_string(),
+                error,
+            )
+        })?;
 
         let new_entry = TrackedMod {
             project_id: version.project_id.clone(),
@@ -605,10 +644,15 @@ impl<'a> Installer<'a> {
         self.tracked.push(new_entry.clone());
         write_sidecar(&self.version_dir, &self.tracked)?;
         self.installed += 1;
-        self.log(format!(
-            "已安装 {title} {}（mods/{filename}）",
-            version.version_number
-        ));
+        self.log(
+            t!(
+                "core_modrinth_014",
+                title = title,
+                arg1 = version.version_number,
+                filename = filename
+            )
+            .to_string(),
+        );
         let _ = self.sender.send(InstallEvent::Installed(new_entry));
         Ok(())
     }
@@ -632,55 +676,69 @@ impl<'a> Installer<'a> {
             .timeout(Duration::from_secs(300))
             .send()
             .await
-            .map_err(|error| Error::network(format!("下载 {} 失败：{error}", file.filename)))?;
-        let response = success(response, "Modrinth 文件").await?;
+            .map_err(|error| {
+                Error::network(
+                    t!("core_modrinth_015", arg1 = file.filename, error = error).to_string(),
+                )
+            })?;
+        let response = success(response, t!("core_modrinth_016").as_ref()).await?;
         if response
             .content_length()
             .is_some_and(|length| length > MAX_FILE_BYTES)
         {
-            return Err(Error::invalid(format!(
-                "{} 超出模组大小限制",
-                file.filename
-            )));
+            return Err(Error::invalid(
+                t!("core_modrinth_017", arg1 = file.filename).to_string(),
+            ));
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| Error::network(format!("读取 {} 失败：{error}", file.filename)))?;
+        let bytes = response.bytes().await.map_err(|error| {
+            Error::network(t!("core_modrinth_018", arg1 = file.filename, error = error).to_string())
+        })?;
         if bytes.len() as u64 > MAX_FILE_BYTES {
-            return Err(Error::invalid(format!(
-                "{} 超出模组大小限制",
-                file.filename
-            )));
+            return Err(Error::invalid(
+                t!("core_modrinth_019", arg1 = file.filename).to_string(),
+            ));
         }
         if file.size > 0 && bytes.len() as u64 != file.size {
-            return Err(Error::integrity(format!(
-                "{} 大小不符：期望 {}，实际 {}",
-                file.filename,
-                file.size,
-                bytes.len()
-            )));
+            return Err(Error::integrity(
+                t!(
+                    "core_modrinth_020",
+                    arg1 = file.filename,
+                    arg2 = file.size,
+                    arg3 = bytes.len()
+                )
+                .to_string(),
+            ));
         }
         if let Some(expected) = file.hashes.sha1.as_deref() {
             use sha1::Digest;
             let actual = hex::encode(sha1::Sha1::digest(&bytes));
             if actual != expected.to_ascii_lowercase() {
-                return Err(Error::integrity(format!(
-                    "{} SHA-1 不符：期望 {expected}，实际 {actual}",
-                    file.filename
-                )));
+                return Err(Error::integrity(
+                    t!(
+                        "core_modrinth_021",
+                        arg1 = file.filename,
+                        expected = expected,
+                        actual = actual
+                    )
+                    .to_string(),
+                ));
             }
         } else if let Some(expected) = file.hashes.sha512.as_deref() {
             use sha2::Digest;
             let actual = hex::encode(sha2::Sha512::digest(&bytes));
             if actual != expected.to_ascii_lowercase() {
-                return Err(Error::integrity(format!(
-                    "{} SHA-512 不符：期望 {expected}，实际 {actual}",
-                    file.filename
-                )));
+                return Err(Error::integrity(
+                    t!(
+                        "core_modrinth_022",
+                        arg1 = file.filename,
+                        expected = expected,
+                        actual = actual
+                    )
+                    .to_string(),
+                ));
             }
         } else {
-            self.log(format!("{} 没有可用校验值，按下载内容写入", file.filename));
+            self.log(t!("core_modrinth_023", arg1 = file.filename).to_string());
         }
         Ok(bytes.to_vec())
     }

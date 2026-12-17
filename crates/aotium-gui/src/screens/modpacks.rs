@@ -53,7 +53,7 @@ impl Launcher {
                     .p(px(space::MD))
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("正在搜索…"),
+                    .child(t!("gui_screens_modpacks_001").to_string()),
             );
         } else if packs.list.hits.is_empty() {
             results = results.child(
@@ -61,7 +61,7 @@ impl Launcher {
                     .p(px(space::MD))
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("没有找到整合包"),
+                    .child(t!("gui_screens_modpacks_002").to_string()),
             );
         }
         if let Some(error) = &packs.list.error {
@@ -112,7 +112,7 @@ impl Launcher {
 
         let left = panel(
             colors,
-            &format!("整合包 ({})", packs.list.hits.len()),
+            t!("gui_screens_modpacks_003", arg1 = packs.list.hits.len()).to_string(),
             div()
                 .v_flex()
                 .size_full()
@@ -130,7 +130,7 @@ impl Launcher {
             .min_h(px(0.0))
             .child(panel(
                 colors,
-                "所选整合包",
+                &t!("gui_screens_modpacks_004"),
                 self.modpacks_detail(colors, &packs, cx),
                 true,
             ));
@@ -152,7 +152,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("只支持 Fabric 整合包。"),
+                    .child(t!("gui_screens_modpacks_005").to_string()),
             )
             .child(
                 div()
@@ -176,7 +176,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let Some(hit) = packs.selected_hit() else {
-            return detail_empty(colors, "从左侧选择一个整合包").into_any_element();
+            return detail_empty(colors, &t!("gui_screens_modpacks_006")).into_any_element();
         };
 
         let mut body = div()
@@ -193,7 +193,12 @@ impl Launcher {
             colors,
             hit.title.clone(),
             hit.description.clone(),
-            format!("{}，{} 次下载", hit.author, hit.downloads),
+            t!(
+                "gui_screens_modpacks_007",
+                arg1 = hit.author,
+                arg2 = hit.downloads
+            )
+            .to_string(),
         ));
 
         if packs.list.loading_versions {
@@ -201,7 +206,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("正在读取适用版本…"),
+                    .child(t!("gui_screens_modpacks_008").to_string()),
             );
         } else if packs.list.versions.is_empty() {
             body = body.child(
@@ -209,15 +214,20 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(if packs.list.versions_for.is_some() {
-                        "没有可安装版本"
+                        t!("gui_screens_modpacks_009").to_string()
                     } else {
-                        "选择整合包后读取版本"
+                        t!("gui_screens_modpacks_010").to_string()
                     }),
             );
         }
         for (index, version) in packs.list.versions.iter().enumerate() {
             let picked = index == packs.list.version_pick;
-            let label = format!("{}，{}", version.version_number, version.version_type);
+            let label = t!(
+                "gui_screens_modpacks_011",
+                arg1 = version.version_number,
+                arg2 = version.version_type
+            )
+            .to_string();
             let date = version
                 .date_published
                 .get(..10)
@@ -257,11 +267,11 @@ impl Launcher {
                     packs
                         .message
                         .clone()
-                        .unwrap_or_else(|| "正在安装…".to_string()),
+                        .unwrap_or_else(|| t!("gui_screens_modpacks_012").to_string()),
                 )
                 .into_any_element()
         } else if !packs.list.versions.is_empty() {
-            primary_button("安装所选整合包", cx, |this, cx| {
+            primary_button(&t!("gui_screens_modpacks_013"), cx, |this, cx| {
                 this.state.install_selected_modpack();
                 this.refresh(cx);
             })
@@ -288,7 +298,9 @@ impl Launcher {
         let fresh = self.views.modpacks.search.is_new();
         let state = self.views.modpacks.search.get_or_create(
             cx,
-            |cx| InputState::new(window, cx).placeholder("搜索整合包"),
+            |cx| {
+                InputState::new(window, cx).placeholder(t!("gui_screens_modpacks_014").to_string())
+            },
             |this: &mut Launcher, state: Entity<InputState>, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {

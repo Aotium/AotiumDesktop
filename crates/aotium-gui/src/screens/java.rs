@@ -31,31 +31,37 @@ impl Launcher {
             let update = java.update_count() > 0;
             let busy = java.stage == JavaStage::Downloading;
             let (label, can_click) = match (runtime.is_some(), installed, update) {
-                (false, _, _) => ("下载", false),
-                (true, false, _) => ("下载", true),
-                (true, true, true) => ("更新", true),
-                (true, true, false) => ("更新", false),
+                (false, _, _) => (t!("gui_screens_java_001").to_string(), false),
+                (true, false, _) => (t!("gui_screens_java_002").to_string(), true),
+                (true, true, true) => (t!("gui_screens_java_003").to_string(), true),
+                (true, true, false) => (t!("gui_screens_java_004").to_string(), false),
             };
             let update_action = installed;
 
-            let mut card = DependencyCard::new(colors, &format!("JDK {} EA", crate::java::FEATURE));
+            let mut card = DependencyCard::new(
+                colors,
+                &t!("gui_screens_java_040", arg1 = crate::java::FEATURE),
+            );
             if installed {
-                card = card.chip("已装", colors.status_success);
+                card = card.chip(&t!("gui_screens_java_005"), colors.status_success);
             }
             if installed && update {
-                card = card.chip("可更新", colors.status_warning);
+                card = card.chip(&t!("gui_screens_java_006"), colors.status_warning);
             }
             if let Some(runtime) = &runtime {
-                card = card.caption(format!(
-                    "{}，{}",
-                    runtime.version(),
-                    discover::human_size(runtime.size)
-                ));
+                card = card.caption(
+                    t!(
+                        "gui_screens_java_007",
+                        arg1 = runtime.version(),
+                        arg2 = discover::human_size(runtime.size)
+                    )
+                    .to_string(),
+                );
             } else {
                 card = card.caption(if show_loading || java.stage == JavaStage::Loading {
-                    "正在查询…"
+                    t!("gui_screens_java_008").to_string()
                 } else {
-                    "没有可下载的 Java"
+                    t!("gui_screens_java_009").to_string()
                 });
             }
             let progress = java.progress_text();
@@ -85,30 +91,31 @@ impl Launcher {
             let busy = aria2.dep.downloading;
             let update = aria2.update_available();
             let (label, can_click) = match (build.is_some(), installed.is_some(), update) {
-                (false, _, _) => ("下载", false),
-                (true, false, _) => ("下载", true),
-                (true, true, true) => ("更新", true),
-                (true, true, false) => ("更新", false),
+                (false, _, _) => (t!("gui_screens_java_010").to_string(), false),
+                (true, false, _) => (t!("gui_screens_java_011").to_string(), true),
+                (true, true, true) => (t!("gui_screens_java_012").to_string(), true),
+                (true, true, false) => (t!("gui_screens_java_013").to_string(), false),
             };
 
             let mut card = DependencyCard::new(colors, "aria2c");
             if installed.is_some() {
-                card = card.chip("已装", colors.status_success);
+                card = card.chip(&t!("gui_screens_java_014"), colors.status_success);
             }
             if installed.is_some() && update {
-                card = card.chip("可更新", colors.status_warning);
+                card = card.chip(&t!("gui_screens_java_015"), colors.status_warning);
             }
             if let Some(version) = installed {
                 card = card.summary_version(version);
             }
             card = card.caption(match build {
-                Some(build) => format!(
-                    "{}，{}，{}",
-                    aria2::VERSION,
-                    build.target.label(),
-                    discover::human_size(build.size)
-                ),
-                None => format!("{}，无平台构建", aria2::VERSION),
+                Some(build) => t!(
+                    "gui_screens_java_016",
+                    arg1 = aria2::VERSION,
+                    arg2 = build.target.label(),
+                    arg3 = discover::human_size(build.size)
+                )
+                .to_string(),
+                None => t!("gui_screens_java_017", arg1 = aria2::VERSION).to_string(),
             });
             let progress = aria2.dep.progress_text();
             if !progress.is_empty() {
@@ -132,25 +139,28 @@ impl Launcher {
             let busy = tr.dep.downloading;
             let update = tr.update_available();
             let (label, can_click) = match (installed.is_some(), update) {
-                (false, _) => ("下载", true),
-                (true, true) => ("更新", true),
-                (true, false) => ("更新", false),
+                (false, _) => (t!("gui_screens_java_018").to_string(), true),
+                (true, true) => (t!("gui_screens_java_019").to_string(), true),
+                (true, false) => (t!("gui_screens_java_020").to_string(), false),
             };
 
             let mut card = DependencyCard::new(colors, "TinyRemapper");
             if installed.is_some() {
-                card = card.chip("已装", colors.status_success);
+                card = card.chip(&t!("gui_screens_java_021"), colors.status_success);
             }
             if installed.is_some() && update {
-                card = card.chip("可更新", colors.status_warning);
+                card = card.chip(&t!("gui_screens_java_022"), colors.status_warning);
             }
             // The version already opens the caption line; repeating it in the
             // title row made the narrow column overflow the window edge.
-            card = card.caption(format!(
-                "{}，通用 JAR，{}",
-                tinyremapper::VERSION,
-                discover::human_size(tinyremapper::SIZE)
-            ));
+            card = card.caption(
+                t!(
+                    "gui_screens_java_023",
+                    arg1 = tinyremapper::VERSION,
+                    arg2 = discover::human_size(tinyremapper::SIZE)
+                )
+                .to_string(),
+            );
             let progress = tr.dep.progress_text();
             if !progress.is_empty() {
                 card = card.progress(&progress, aotium_core::app::fraction(tr.dep.progress));
@@ -178,11 +188,11 @@ impl Launcher {
             let update = ar.update_available();
             let needs_check = ar.latest.is_none();
             let label = if needs_check {
-                "检查更新"
+                t!("gui_screens_java_024").to_string()
             } else if installed.is_none() {
-                "安装"
+                t!("gui_screens_java_025").to_string()
             } else {
-                "更新"
+                t!("gui_screens_java_026").to_string()
             };
             let can_click = !busy
                 && !fetching
@@ -192,42 +202,50 @@ impl Launcher {
                     true
                 };
             let detail = match (&installed, &ar.latest) {
-                (Some(installed), Some(latest)) if update => {
-                    format!(
-                        "{installed} → {}，{}",
-                        latest.version,
-                        discover::human_size(latest.size)
-                    )
-                }
-                (Some(installed), Some(latest)) => {
-                    format!("{installed}，{}", discover::human_size(latest.size))
-                }
+                (Some(installed), Some(latest)) if update => t!(
+                    "gui_screens_java_027",
+                    installed = installed,
+                    arg1 = latest.version,
+                    arg2 = discover::human_size(latest.size)
+                )
+                .to_string(),
+                (Some(installed), Some(latest)) => t!(
+                    "gui_screens_java_028",
+                    installed = installed,
+                    arg1 = discover::human_size(latest.size)
+                )
+                .to_string(),
                 (Some(installed), None) => installed.clone(),
-                (None, Some(latest)) => {
-                    format!("{}，{}", latest.version, discover::human_size(latest.size))
-                }
-                (None, None) => "未安装".to_string(),
+                (None, Some(latest)) => t!(
+                    "gui_screens_java_029",
+                    arg1 = latest.version,
+                    arg2 = discover::human_size(latest.size)
+                )
+                .to_string(),
+                (None, None) => t!("gui_screens_java_030").to_string(),
             };
 
             let mut card = DependencyCard::new(colors, "Arthas");
             if installed.is_some() {
-                card = card.chip("已装", colors.status_success);
+                card = card.chip(&t!("gui_screens_java_031"), colors.status_success);
             } else {
-                card = card.chip("未安装", colors.text_secondary);
+                card = card.chip(&t!("gui_screens_java_032"), colors.text_secondary);
             }
             if installed.is_some() && update {
-                card = card.chip("可更新", colors.status_warning);
+                card = card.chip(&t!("gui_screens_java_033"), colors.status_warning);
             }
-            card = card.caption("诊断工具，附加后开 WebUI").caption(detail);
+            card = card
+                .caption(t!("gui_screens_java_034").to_string())
+                .caption(detail);
             let progress = ar.dep.progress_text();
             if !progress.is_empty() {
                 card = card.progress(&progress, aotium_core::app::fraction(ar.dep.progress));
             }
             if fetching {
-                card = card.note("正在检查更新…");
+                card = card.note(t!("gui_screens_java_035").to_string());
             }
             if let Some(error) = &ar.latest_error {
-                card = card.error(format!("检测失败：{error}"));
+                card = card.error(t!("gui_screens_java_036", error = error).to_string());
             }
             if let Some(message) = &ar.dep.message {
                 card = card.note(message.clone());
@@ -257,8 +275,8 @@ impl Launcher {
                     .min_h(px(0.0))
                     .gap(px(space::MD))
                     .overflow_y_scroll()
-                    .child(screen_title(colors, "依赖"))
-                    .child(section_header(colors, "必需品"))
+                    .child(screen_title(colors, &t!("gui_screens_java_037")))
+                    .child(section_header(colors, &t!("gui_screens_java_038")))
                     .child(
                         div()
                             .h_flex()
@@ -287,7 +305,7 @@ impl Launcher {
                                     .child(tiny_remapper_card.h_full()),
                             ),
                     )
-                    .child(section_header(colors, "可选的"))
+                    .child(section_header(colors, &t!("gui_screens_java_039")))
                     .child(
                         div()
                             .h_flex()

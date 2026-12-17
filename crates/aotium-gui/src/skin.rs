@@ -170,7 +170,7 @@ impl Launcher {
             };
             let dir = self.paths.cache.join("skins");
             let cache = dir.join(format!("{uuid}.png"));
-            let cape_cache = dir.join(format!("{uuid}-披风.png"));
+            let cape_cache = dir.join(t!("gui_skin_001", uuid = uuid).to_string());
 
             // One render thread per account: it owns the renderer and the built
             // model, so later rotations are cheap and the UI never waits on the
@@ -235,7 +235,8 @@ impl Launcher {
                         }
                         SkinEvent::FetchDone => this.chrome.skin.fetching = false,
                         SkinEvent::Failed(error) => {
-                            this.state.log(format!("皮肤预览：{error}"));
+                            this.state
+                                .log(t!("gui_skin_002", error = error).to_string());
                             cx.notify();
                         }
                     }
@@ -334,9 +335,9 @@ fn render_worker(jobs: Receiver<Job>, events: UnboundedSender<SkinEvent>) {
                     match Renderer::new() {
                         Ok(created) => renderer = Some(created),
                         Err(error) => {
-                            let _ = events.unbounded_send(SkinEvent::Failed(format!(
-                                "无法创建渲染器：{error}"
-                            )));
+                            let _ = events.unbounded_send(SkinEvent::Failed(
+                                t!("gui_skin_003", error = error).to_string(),
+                            ));
                             continue;
                         }
                     }
@@ -451,7 +452,7 @@ fn fingerprint(skin: &[u8], cape: Option<&[u8]>) -> u64 {
 fn build_character(gpu: &Renderer, skin: &[u8], cape: Option<&[u8]>) -> Result<Character, String> {
     let body = gpu
         .load_body_from_memory(skin, skin_type(skin))
-        .map_err(|error| format!("皮肤贴图无法识别：{error}"))?;
+        .map_err(|error| t!("gui_skin_004", error = error).to_string())?;
     let mut character = Character::from_body(body);
     // The cape is a separate 64×32 atlas. A broken one must not cost the player
     // their body, so a cape that fails to load is simply left off.
@@ -469,7 +470,7 @@ fn render(gpu: &Renderer, character: &Character, yaw: f32) -> Result<Arc<RenderI
     camera.yaw = yaw;
     let mut image = gpu
         .render(character, &camera, WIDTH, HEIGHT)
-        .map_err(|error| format!("渲染皮肤失败：{error}"))?;
+        .map_err(|error| t!("gui_skin_005", error = error).to_string())?;
     // GPUI's atlas is BGRA; eidolon reads back RGBA.
     for pixel in image.pixels_mut() {
         pixel.0.swap(0, 2);

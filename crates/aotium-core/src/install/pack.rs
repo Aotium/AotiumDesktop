@@ -18,8 +18,12 @@ pub(super) fn preserve_instance(
         return Ok(None);
     }
     let staging = root.join(".aotium-staging");
-    std::fs::create_dir_all(&staging)
-        .map_err(|error| Error::io(format!("无法创建 {}", staging.display()), error))?;
+    std::fs::create_dir_all(&staging).map_err(|error| {
+        Error::io(
+            t!("core_install_pack_001", arg1 = staging.display()).to_string(),
+            error,
+        )
+    })?;
     let mut backup = staging.join(standard_id);
     let mut suffix = 2;
     while backup.exists() {
@@ -28,11 +32,12 @@ pub(super) fn preserve_instance(
     }
     std::fs::rename(&original, &backup).map_err(|error| {
         Error::io(
-            format!(
-                "无法暂存已有实例 {} 到 {}",
-                original.display(),
-                backup.display()
-            ),
+            t!(
+                "core_install_pack_002",
+                arg1 = original.display(),
+                arg2 = backup.display()
+            )
+            .to_string(),
             error,
         )
     })?;
@@ -47,18 +52,19 @@ pub(super) fn restore_instance(preserved: Option<PreservedInstance>) -> Result<(
     if preserved.original.exists() {
         std::fs::remove_dir_all(&preserved.original).map_err(|error| {
             Error::io(
-                format!("无法移除临时实例 {}", preserved.original.display()),
+                t!("core_install_pack_003", arg1 = preserved.original.display()).to_string(),
                 error,
             )
         })?;
     }
     std::fs::rename(&preserved.backup, &preserved.original).map_err(|error| {
         Error::io(
-            format!(
-                "无法恢复实例 {} 从 {}",
-                preserved.original.display(),
-                preserved.backup.display()
-            ),
+            t!(
+                "core_install_pack_004",
+                arg1 = preserved.original.display(),
+                arg2 = preserved.backup.display()
+            )
+            .to_string(),
             error,
         )
     })
@@ -82,24 +88,32 @@ pub(super) fn rename_plan(
     let old_dir = root.join("versions").join(&old_id);
     let new_dir = root.join("versions").join(new_id);
     if new_dir.exists() {
-        return Err(Error::busy(format!(
-            "实例目录已存在：{}",
-            new_dir.display()
-        )));
+        return Err(Error::busy(
+            t!("core_install_pack_005", arg1 = new_dir.display()).to_string(),
+        ));
     }
     std::fs::rename(&old_dir, &new_dir).map_err(|error| {
         Error::io(
-            format!("无法把 {} 移动到 {}", old_dir.display(), new_dir.display()),
+            t!(
+                "core_install_pack_006",
+                arg1 = old_dir.display(),
+                arg2 = new_dir.display()
+            )
+            .to_string(),
             error,
         )
     })?;
 
     let old_json = new_dir.join(format!("{old_id}.json"));
     let new_json = new_dir.join(format!("{new_id}.json"));
-    let text = std::fs::read_to_string(&old_json)
-        .map_err(|error| Error::io(format!("无法读取 {}", old_json.display()), error))?;
+    let text = std::fs::read_to_string(&old_json).map_err(|error| {
+        Error::io(
+            t!("core_install_pack_007", arg1 = old_json.display()).to_string(),
+            error,
+        )
+    })?;
     let mut profile: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("版本文件无法解析：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_install_pack_008", error = error).to_string()))?;
     if let Some(object) = profile.as_object_mut() {
         object.insert(
             "id".to_string(),
@@ -116,9 +130,13 @@ pub(super) fn rename_plan(
         }
     }
     let body = serde_json::to_vec_pretty(&profile)
-        .map_err(|error| Error::internal(format!("无法写入版本文件：{error}")))?;
-    crate::fsutil::write_atomic(&new_json, &body, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", new_json.display()), error))?;
+        .map_err(|error| Error::internal(t!("core_install_pack_009", error = error).to_string()))?;
+    crate::fsutil::write_atomic(&new_json, &body, false).map_err(|error| {
+        Error::io(
+            t!("core_install_pack_010", arg1 = new_json.display()).to_string(),
+            error,
+        )
+    })?;
     if old_json != new_json {
         let _ = std::fs::remove_file(&old_json);
     }
@@ -155,7 +173,12 @@ pub(super) fn rename_plan(
             if from.is_dir() && !to.exists() {
                 std::fs::rename(&from, &to).map_err(|error| {
                     Error::io(
-                        format!("无法把 {} 移动到 {}", from.display(), to.display()),
+                        t!(
+                            "core_install_pack_011",
+                            arg1 = from.display(),
+                            arg2 = to.display()
+                        )
+                        .to_string(),
                         error,
                     )
                 })?;
@@ -200,11 +223,19 @@ pub(super) fn install_overrides(
     for file in &pack.overrides {
         let target = dir.join(&file.path);
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| Error::io(format!("无法创建 {}", parent.display()), error))?;
+            std::fs::create_dir_all(parent).map_err(|error| {
+                Error::io(
+                    t!("core_install_pack_012", arg1 = parent.display()).to_string(),
+                    error,
+                )
+            })?;
         }
-        std::fs::write(&target, &file.data)
-            .map_err(|error| Error::io(format!("无法写入 {}", target.display()), error))?;
+        std::fs::write(&target, &file.data).map_err(|error| {
+            Error::io(
+                t!("core_install_pack_013", arg1 = target.display()).to_string(),
+                error,
+            )
+        })?;
         if target
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("jar"))

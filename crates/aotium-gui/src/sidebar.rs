@@ -25,15 +25,15 @@ impl Page {
         Page::Mods,
     ];
 
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Page::Home => "主页",
-            Page::Accounts => "账户",
-            Page::Download => "下载",
-            Page::Runtimes => "依赖",
-            Page::Music => "音乐",
-            Page::Mods => "Modrinth",
-            Page::Settings => "设置",
+            Page::Home => t!("gui_sidebar_001").to_string(),
+            Page::Accounts => t!("gui_sidebar_002").to_string(),
+            Page::Download => t!("gui_sidebar_003").to_string(),
+            Page::Runtimes => t!("gui_sidebar_004").to_string(),
+            Page::Music => t!("gui_sidebar_005").to_string(),
+            Page::Mods => "Modrinth".to_string(),
+            Page::Settings => t!("gui_sidebar_006").to_string(),
         }
     }
 

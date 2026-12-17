@@ -14,35 +14,35 @@ use super::*;
 /// row, hover, focus and click handling and only asks for the label, so the
 /// text can stay at the body size the design tokens define.
 fn item(
-    label: &'static str,
+    label: impl Into<String>,
     weak: WeakEntity<Launcher>,
     action: impl Fn(&mut Launcher) + 'static,
 ) -> PopupMenuItem {
-    PopupMenuItem::element(move |_, _| div().text_size(px(font::BODY)).child(label)).on_click(
-        move |_, _, app| {
+    let label = label.into();
+    PopupMenuItem::element(move |_, _| div().text_size(px(font::BODY)).child(label.clone()))
+        .on_click(move |_, _, app| {
             let _ = weak.update(app, |this, cx| {
                 action(this);
                 this.refresh(cx);
             });
-        },
-    )
+        })
 }
 
 /// Like [`item`], for an action that needs the window (creating a text field,
 /// for instance).
 fn window_item(
-    label: &'static str,
+    label: impl Into<String>,
     weak: WeakEntity<Launcher>,
     action: impl Fn(&mut Launcher, &mut Window, &mut Context<Launcher>) + 'static,
 ) -> PopupMenuItem {
-    PopupMenuItem::element(move |_, _| div().text_size(px(font::BODY)).child(label)).on_click(
-        move |_, window, app| {
+    let label = label.into();
+    PopupMenuItem::element(move |_, _| div().text_size(px(font::BODY)).child(label.clone()))
+        .on_click(move |_, window, app| {
             let _ = weak.update(app, |this, cx| {
                 action(this, window, cx);
                 this.refresh(cx);
             });
-        },
-    )
+        })
 }
 
 /// Point the selection at `dir`, or say why it cannot be acted on.
@@ -63,20 +63,23 @@ fn select_row(this: &mut Launcher, dir: &str, action: &str) -> bool {
             true
         }
         None => {
-            this.state.log(format!("{dir} 无法{action}"));
+            this.state
+                .log(t!("gui_menu_001", dir = dir, action = action).to_string());
             false
         }
     }
 }
 
 pub(crate) fn download_menu_item(weak: WeakEntity<Launcher>) -> PopupMenuItem {
-    item("下载游戏…", weak, |this| this.state.open_download())
+    item(t!("gui_menu_002").to_string(), weak, |this| {
+        this.state.open_download()
+    })
 }
 
 /// Select the row the menu was opened on, then launch it, like a double click.
 pub(crate) fn launch_menu_item(weak: WeakEntity<Launcher>, dir: String) -> PopupMenuItem {
-    item("启动", weak, move |this| {
-        if !select_row(this, &dir, "启动") {
+    item(t!("gui_menu_003").to_string(), weak, move |this| {
+        if !select_row(this, &dir, t!("gui_menu_004").as_ref()) {
             return;
         }
         this.state.request_launch();
@@ -84,7 +87,9 @@ pub(crate) fn launch_menu_item(weak: WeakEntity<Launcher>, dir: String) -> Popup
 }
 
 pub(crate) fn refresh_menu_item(weak: WeakEntity<Launcher>) -> PopupMenuItem {
-    item("刷新", weak, |this| this.state.reload())
+    item(t!("gui_menu_005").to_string(), weak, |this| {
+        this.state.reload()
+    })
 }
 
 /// Show the instance folder in the desktop's file manager.
@@ -93,8 +98,8 @@ pub(crate) fn refresh_menu_item(weak: WeakEntity<Launcher>) -> PopupMenuItem {
 /// confirm: the menu already opened on one row, and the answer is a window the
 /// launcher does not own.
 pub(crate) fn open_folder_menu_item(weak: WeakEntity<Launcher>, dir: String) -> PopupMenuItem {
-    item("打开文件夹", weak, move |this| {
-        if !select_row(this, &dir, "打开文件夹") {
+    item(t!("gui_menu_006").to_string(), weak, move |this| {
+        if !select_row(this, &dir, t!("gui_menu_007").as_ref()) {
             return;
         }
         this.state.request_open_folder();
@@ -106,11 +111,15 @@ pub(crate) fn open_folder_menu_item(weak: WeakEntity<Launcher>, dir: String) -> 
 /// The editor is inline: the list keeps its layout and the row's label is
 /// replaced by an input, so nothing covers the instance underneath.
 pub(crate) fn rename_menu_item(weak: WeakEntity<Launcher>, dir: String) -> PopupMenuItem {
-    window_item("重命名", weak, move |this, window, cx| {
-        if select_row(this, &dir, "重命名") {
-            this.begin_rename(dir.clone(), window, cx);
-        }
-    })
+    window_item(
+        t!("gui_menu_008").to_string(),
+        weak,
+        move |this, window, cx| {
+            if select_row(this, &dir, t!("gui_menu_009").as_ref()) {
+                this.begin_rename(dir.clone(), window, cx);
+            }
+        },
+    )
 }
 
 /// Check the instance and re-download only the files that are wrong.
@@ -118,8 +127,8 @@ pub(crate) fn rename_menu_item(weak: WeakEntity<Launcher>, dir: String) -> Popup
 /// The item belongs to the row menu only: the empty-space menu has no instance
 /// to repair, which is why this is not added to the list backdrop.
 pub(crate) fn repair_menu_item(weak: WeakEntity<Launcher>, dir: String) -> PopupMenuItem {
-    item("修复…", weak, move |this| {
-        if !select_row(this, &dir, "修复") {
+    item(t!("gui_menu_010").to_string(), weak, move |this| {
+        if !select_row(this, &dir, t!("gui_menu_011").as_ref()) {
             return;
         }
         this.state.start_repair(dir.clone());
@@ -127,8 +136,8 @@ pub(crate) fn repair_menu_item(weak: WeakEntity<Launcher>, dir: String) -> Popup
 }
 
 pub(crate) fn uninstall_menu_item(weak: WeakEntity<Launcher>, dir: String) -> PopupMenuItem {
-    item("卸载", weak, move |this| {
-        if !select_row(this, &dir, "卸载") {
+    item(t!("gui_menu_012").to_string(), weak, move |this| {
+        if !select_row(this, &dir, t!("gui_menu_013").as_ref()) {
             return;
         }
         this.state.request_uninstall();

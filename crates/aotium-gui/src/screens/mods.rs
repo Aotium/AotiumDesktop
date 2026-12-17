@@ -32,7 +32,7 @@ impl Launcher {
                 .list
                 .error
                 .clone()
-                .unwrap_or_else(|| "没有可用的实例".to_string());
+                .unwrap_or_else(|| t!("gui_screens_mods_001").to_string());
             let body = div()
                 .v_flex()
                 .gap(px(space::MD))
@@ -47,12 +47,16 @@ impl Launcher {
                     div()
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_secondary))
-                        .child("先在主页装一个实例。"),
+                        .child(t!("gui_screens_mods_002").to_string()),
                 )
-                .child(div().h_flex().child(button("返回主页", cx, |this, cx| {
-                    this.state.show_main();
-                    this.refresh(cx);
-                })));
+                .child(div().h_flex().child(button(
+                    &t!("gui_screens_mods_003"),
+                    cx,
+                    |this, cx| {
+                        this.state.show_main();
+                        this.refresh(cx);
+                    },
+                )));
             return div()
                 .v_flex()
                 .flex_1()
@@ -66,16 +70,20 @@ impl Launcher {
                         .child(screen_title(colors, "Modrinth"))
                         .child(modrinth_tabs(&mods, colors, cx)),
                 )
-                .child(div().w(px(520.0)).child(panel_fit(colors, "不可用", body)))
+                .child(div().w(px(520.0)).child(panel_fit(
+                    colors,
+                    &t!("gui_screens_mods_004"),
+                    body,
+                )))
                 .child(div().flex_1())
                 .child(footer_bar(colors, &status))
                 .into_any_element();
         }
 
         let query = if mods.list.query.trim().is_empty() {
-            "热门模组"
+            t!("gui_screens_mods_005").to_string()
         } else {
-            "搜索结果"
+            t!("gui_screens_mods_006").to_string()
         };
         let toolbar = div()
             .v_flex()
@@ -101,7 +109,7 @@ impl Launcher {
                     .p(px(space::MD))
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("正在搜索…"),
+                    .child(t!("gui_screens_mods_007").to_string()),
             );
         } else if mods.list.hits.is_empty() {
             results = results.child(
@@ -109,7 +117,7 @@ impl Launcher {
                     .p(px(space::MD))
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("没有找到模组"),
+                    .child(t!("gui_screens_mods_008").to_string()),
             );
         }
         for (index, hit) in mods.list.hits.iter().enumerate() {
@@ -155,7 +163,7 @@ impl Launcher {
 
         let left = panel(
             colors,
-            &format!("{} ({})", query, mods.list.hits.len()),
+            format!("{} ({})", query, mods.list.hits.len()),
             div()
                 .v_flex()
                 .size_full()
@@ -173,7 +181,7 @@ impl Launcher {
             .min_h(px(0.0))
             .child(panel(
                 colors,
-                "所选模组",
+                &t!("gui_screens_mods_009"),
                 self.mods_detail(colors, &mods, cx),
                 true,
             ));
@@ -195,7 +203,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child(format!("Minecraft {}，Fabric", mods.game_version)),
+                    .child(t!("gui_screens_mods_010", arg1 = mods.game_version).to_string()),
             )
             .child(
                 div()
@@ -220,13 +228,13 @@ impl Launcher {
                         cx,
                         LogPane::Mods,
                         "mods-log",
-                        "活动",
+                        &t!("gui_screens_mods_011"),
                         &self.state.feed.log,
                         &mut self.views.mods.log,
                     )))
                     .child(div().w(px(layout::DETAILS)).h_full().child(panel(
                         colors,
-                        &format!("已安装 ({})", mods.installed.len()),
+                        &t!("gui_screens_mods_012", arg1 = mods.installed.len()),
                         self.mods_installed(colors, &mods, cx),
                         true,
                     ))),
@@ -247,7 +255,7 @@ impl Launcher {
             .instances
             .get(mods.instance_pick)
             .map(aotium_core::app::FabricInstance::label)
-            .unwrap_or_else(|| "无可用实例".to_string());
+            .unwrap_or_else(|| t!("gui_screens_mods_013").to_string());
         let mut picker = div().relative().flex_shrink_0().w_full().child(
             div()
                 .id("mods-instance-picker")
@@ -270,7 +278,7 @@ impl Launcher {
                     div()
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_secondary))
-                        .child("安装到"),
+                        .child(t!("gui_screens_mods_014").to_string()),
                 )
                 .child(
                     div()
@@ -307,7 +315,7 @@ impl Launcher {
                         .py(px(space::SM))
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_secondary))
-                        .child("先在主页装个实例"),
+                        .child(t!("gui_screens_mods_015").to_string()),
                 );
             }
             for (index, instance) in mods.instances.iter().enumerate() {
@@ -366,22 +374,23 @@ impl Launcher {
             .overflow_y_scroll();
 
         let Some(hit) = mods.selected_hit() else {
-            return detail_empty(colors, "从左侧选择一个模组").into_any_element();
+            return detail_empty(colors, &t!("gui_screens_mods_016")).into_any_element();
         };
         body = body.child(detail_header(
             colors,
             hit.title.clone(),
             hit.description.clone(),
-            format!(
-                "{}，{} 下载，{}",
-                hit.author,
-                hit.downloads,
-                if hit.environment.is_empty() {
-                    "环境未标注".to_string()
+            t!(
+                "gui_screens_mods_029",
+                arg1 = hit.author,
+                arg2 = hit.downloads,
+                arg3 = if hit.environment.is_empty() {
+                    t!("gui_screens_mods_017").to_string()
                 } else {
                     hit.environment.join(" / ")
                 }
-            ),
+            )
+            .to_string(),
         ));
 
         if mods.list.loading_versions {
@@ -389,7 +398,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("正在读取适用版本…"),
+                    .child(t!("gui_screens_mods_018").to_string()),
             );
         } else if mods.list.versions.is_empty() {
             body = body.child(
@@ -397,9 +406,9 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(if mods.list.versions_for.is_some() {
-                        "没有适用的版本"
+                        t!("gui_screens_mods_019").to_string()
                     } else {
-                        "选左侧结果读版本"
+                        t!("gui_screens_mods_020").to_string()
                     }),
             );
         } else {
@@ -423,7 +432,7 @@ impl Launcher {
                     "mod-version",
                     index,
                     number,
-                    format!("{kind}，{size}"),
+                    t!("gui_screens_mods_021", kind = kind, size = size).to_string(),
                     font::BODY,
                     picked,
                     focused,
@@ -438,9 +447,9 @@ impl Launcher {
 
         let can_install = mods.selected_version().is_some() && !mods.installing;
         let button_label = if mods.installing {
-            "安装中…"
+            t!("gui_screens_mods_022").to_string()
         } else {
-            "安装"
+            t!("gui_screens_mods_023").to_string()
         };
         let scroll = div().relative().flex_1().min_h(px(0.0)).child(body).child(
             div().absolute().inset_0().child(
@@ -501,7 +510,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("还没有安装模组"),
+                    .child(t!("gui_screens_mods_024").to_string()),
             );
         }
         for (index, entry) in mods.installed.iter().rev().enumerate() {
@@ -559,7 +568,7 @@ impl Launcher {
                                     .child(entry.filename.clone()),
                             ),
                     )
-                    .child(button("移除", cx, move |this, cx| {
+                    .child(button(&t!("gui_screens_mods_025"), cx, move |this, cx| {
                         this.state.remove_mod(&filename);
                         this.refresh(cx);
                     })),
@@ -583,7 +592,7 @@ impl Launcher {
         let fresh = self.views.mods.search.is_new();
         let state = self.views.mods.search.get_or_create(
             cx,
-            |cx| InputState::new(window, cx).placeholder("搜索模组，如 sodium"),
+            |cx| InputState::new(window, cx).placeholder(t!("gui_screens_mods_026").to_string()),
             |this: &mut Launcher, state: Entity<InputState>, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {
@@ -648,8 +657,11 @@ pub(super) fn modrinth_tabs(
         colors,
         "modrinth-tab",
         &[
-            (ModrinthTab::Mods, "模组"),
-            (ModrinthTab::Modpacks, "整合包"),
+            (ModrinthTab::Mods, t!("gui_screens_mods_027").to_string()),
+            (
+                ModrinthTab::Modpacks,
+                t!("gui_screens_mods_028").to_string(),
+            ),
         ],
         mods.tab,
         cx,

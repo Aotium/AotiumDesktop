@@ -124,7 +124,11 @@ pub(super) fn titlebar_button(
 /// with a one pixel gap, because that second pass would otherwise fill the gap
 /// between two stems. One device pixel is the whole point here, so it is neither
 /// a spacing nor a border token.
-pub(super) fn titlebar_label(colors: &'static color::Palette, text: &str) -> impl IntoElement {
+pub(super) fn titlebar_label(
+    colors: &'static color::Palette,
+    text: impl AsRef<str>,
+) -> impl IntoElement {
+    let text = text.as_ref();
     let letters: Vec<String> = text.chars().map(|letter| letter.to_string()).collect();
     div()
         .h_flex()
@@ -147,12 +151,13 @@ pub(super) fn titlebar_label(colors: &'static color::Palette, text: &str) -> imp
 /// what Alt+F presses.
 pub(super) fn titlebar_menu(
     id: &'static str,
-    label: &'static str,
+    label: impl AsRef<str>,
     colors: &'static color::Palette,
     open: bool,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
 ) -> Stateful<Div> {
+    let label = label.as_ref().to_string();
     div()
         .id(id)
         .h_full()
@@ -172,11 +177,12 @@ pub(super) fn titlebar_menu(
 /// One row of an open title bar menu.
 pub(super) fn titlebar_menu_row(
     id: &'static str,
-    label: &'static str,
+    label: impl AsRef<str>,
     colors: &'static color::Palette,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
 ) -> impl IntoElement {
+    let label = label.as_ref().to_string();
     div()
         .id(id)
         .h_flex()
@@ -217,21 +223,21 @@ pub(super) fn titlebar_menu_popup(
         TitlebarMenu::File => popup
             .child(titlebar_menu_row(
                 "titlebar-menu-import-pack",
-                "导入整合包(I)…",
+                &t!("gui_titlebar_001"),
                 colors,
                 cx,
                 |this, cx| this.import_modpack(cx),
             ))
             .child(titlebar_menu_row(
                 "titlebar-menu-export-pack",
-                "导出整合包(E)…",
+                &t!("gui_titlebar_002"),
                 colors,
                 cx,
                 |this, cx| this.export_modpack(cx),
             ))
             .child(titlebar_menu_row(
                 "titlebar-menu-open-data",
-                "数据目录(O)…",
+                &t!("gui_titlebar_003"),
                 colors,
                 cx,
                 |this, cx| this.open_data_folder(cx),
@@ -239,7 +245,7 @@ pub(super) fn titlebar_menu_popup(
         TitlebarMenu::Run => popup
             .child(titlebar_menu_row(
                 "titlebar-menu-copy-command",
-                "复制命令(C)…",
+                &t!("gui_titlebar_004"),
                 colors,
                 cx,
                 |this, cx| {
@@ -250,7 +256,7 @@ pub(super) fn titlebar_menu_popup(
             ))
             .child(titlebar_menu_row(
                 "titlebar-menu-export-script",
-                "导出脚本(E)…",
+                &t!("gui_titlebar_005"),
                 colors,
                 cx,
                 |this, cx| {
@@ -260,14 +266,14 @@ pub(super) fn titlebar_menu_popup(
             )),
         TitlebarMenu::Debug => popup.child(titlebar_menu_row(
             "titlebar-menu-arthas",
-            "附加 Arthas(A)…",
+            &t!("gui_titlebar_006"),
             colors,
             cx,
             |this, cx| this.attach_arthas(cx),
         )),
         TitlebarMenu::Help => popup.child(titlebar_menu_row(
             "titlebar-menu-about",
-            "关于(A)…",
+            &t!("gui_titlebar_007"),
             colors,
             cx,
             |this, cx| this.open_about(cx),

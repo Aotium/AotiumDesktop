@@ -60,8 +60,9 @@ pub(crate) fn normalize_at(path: &Path) -> Result<bool> {
 }
 
 fn normalize_with(path: &Path, strip_class_path: bool) -> Result<bool> {
-    let archive = zip::ZipArchive::new(BufReader::new(open(path)?))
-        .map_err(|error| Error::invalid(format!("无法解析 {}: {error}", path.display())))?;
+    let archive = zip::ZipArchive::new(BufReader::new(open(path)?)).map_err(|error| {
+        Error::invalid(t!("core_jar_001", arg1 = path.display(), error = error).to_string())
+    })?;
     if !needs_normalizing(archive, strip_class_path)? {
         return Ok(false);
     }
@@ -78,22 +79,22 @@ fn needs_normalizing(
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
-            .map_err(|error| Error::invalid(format!("无法读取 jar 条目: {error}")))?;
+            .map_err(|error| Error::invalid(t!("core_jar_002", error = error).to_string()))?;
         let name = entry
             .name()
-            .map_err(|error| Error::invalid(format!("无法读取 jar 条目名: {error}")))?
+            .map_err(|error| Error::invalid(t!("core_jar_003", error = error).to_string()))?
             .into_owned();
         if !names.insert(name.clone()) {
-            return Err(Error::invalid(format!("jar 含重复条目：{name}")));
+            return Err(Error::invalid(t!("core_jar_004", name = name).to_string()));
         }
         if is_signature_entry(&name) || is_index_list(&name) {
             rewrite = true;
         }
         if name.eq_ignore_ascii_case("META-INF/MANIFEST.MF") {
             let mut text = String::new();
-            entry
-                .read_to_string(&mut text)
-                .map_err(|error| Error::invalid(format!("无法读取 {name}: {error}")))?;
+            entry.read_to_string(&mut text).map_err(|error| {
+                Error::invalid(t!("core_jar_005", name = name, error = error).to_string())
+            })?;
             check_manifest(&text, strip_class_path)?;
             if needs_cleaning(&text, strip_class_path) {
                 rewrite = true;
@@ -122,23 +123,24 @@ fn write_normalized(
     strip_class_path: bool,
     namespace: Option<&str>,
 ) -> Result<()> {
-    let mut archive = zip::ZipArchive::new(BufReader::new(open(source)?))
-        .map_err(|error| Error::invalid(format!("无法解析 {}: {error}", source.display())))?;
+    let mut archive = zip::ZipArchive::new(BufReader::new(open(source)?)).map_err(|error| {
+        Error::invalid(t!("core_jar_006", arg1 = source.display(), error = error).to_string())
+    })?;
     let output = File::create(tmp)
-        .map_err(|error| Error::io(format!("无法写入 {}", tmp.display()), error))?;
+        .map_err(|error| Error::io(t!("core_jar_007", arg1 = tmp.display()).to_string(), error))?;
     let mut writer = zip::ZipWriter::new(output);
     let mut names = std::collections::HashSet::new();
     let mut saw_manifest = false;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
-            .map_err(|error| Error::invalid(format!("无法读取 jar 条目: {error}")))?;
+            .map_err(|error| Error::invalid(t!("core_jar_008", error = error).to_string()))?;
         let name = entry
             .name()
-            .map_err(|error| Error::invalid(format!("无法读取 jar 条目名: {error}")))?
+            .map_err(|error| Error::invalid(t!("core_jar_009", error = error).to_string()))?
             .into_owned();
         if !names.insert(name.clone()) {
-            return Err(Error::invalid(format!("jar 含重复条目：{name}")));
+            return Err(Error::invalid(t!("core_jar_010", name = name).to_string()));
         }
         if is_signature_entry(&name) || is_index_list(&name) {
             continue;
@@ -148,32 +150,33 @@ fn write_normalized(
         if name.eq_ignore_ascii_case("META-INF/MANIFEST.MF") {
             saw_manifest = true;
             let mut text = String::new();
-            entry
-                .read_to_string(&mut text)
-                .map_err(|error| Error::invalid(format!("无法读取 {name}: {error}")))?;
+            entry.read_to_string(&mut text).map_err(|error| {
+                Error::invalid(t!("core_jar_011", name = name, error = error).to_string())
+            })?;
             check_manifest(&text, strip_class_path)?;
             let mut manifest = cleaned_manifest(&text, strip_class_path);
             if let Some(namespace) = namespace {
                 manifest = stamped_manifest(&manifest, namespace);
             }
-            writer
-                .start_file(&name, options)
-                .map_err(|error| Error::invalid(format!("无法写入 jar 条目 {name}: {error}")))?;
-            writer
-                .write_all(manifest.as_bytes())
-                .map_err(|error| Error::invalid(format!("无法写入 jar 条目 {name}: {error}")))?;
+            writer.start_file(&name, options).map_err(|error| {
+                Error::invalid(t!("core_jar_012", name = name, error = error).to_string())
+            })?;
+            writer.write_all(manifest.as_bytes()).map_err(|error| {
+                Error::invalid(t!("core_jar_013", name = name, error = error).to_string())
+            })?;
             continue;
         }
         if entry.is_dir() {
-            writer
-                .add_directory(&name, options)
-                .map_err(|error| Error::invalid(format!("无法写入 jar 目录 {name}: {error}")))?;
+            writer.add_directory(&name, options).map_err(|error| {
+                Error::invalid(t!("core_jar_014", name = name, error = error).to_string())
+            })?;
         } else {
-            writer
-                .start_file(&name, options)
-                .map_err(|error| Error::invalid(format!("无法写入 jar 条目 {name}: {error}")))?;
-            io::copy(&mut entry, &mut writer)
-                .map_err(|error| Error::invalid(format!("无法复制 jar 条目 {name}: {error}")))?;
+            writer.start_file(&name, options).map_err(|error| {
+                Error::invalid(t!("core_jar_015", name = name, error = error).to_string())
+            })?;
+            io::copy(&mut entry, &mut writer).map_err(|error| {
+                Error::invalid(t!("core_jar_016", name = name, error = error).to_string())
+            })?;
         }
     }
     // A jar without a manifest (the test fixtures, and some hand-built mods)
@@ -185,15 +188,15 @@ fn write_normalized(
                     "META-INF/MANIFEST.MF",
                     zip::write::SimpleFileOptions::default(),
                 )
-                .map_err(|error| Error::invalid(format!("无法写入 manifest: {error}")))?;
+                .map_err(|error| Error::invalid(t!("core_jar_017", error = error).to_string()))?;
             writer
                 .write_all(stamped_manifest("Manifest-Version: 1.0\n", namespace).as_bytes())
-                .map_err(|error| Error::invalid(format!("无法写入 manifest: {error}")))?;
+                .map_err(|error| Error::invalid(t!("core_jar_018", error = error).to_string()))?;
         }
     }
-    writer
-        .finish()
-        .map_err(|error| Error::invalid(format!("无法完成 {}: {error}", tmp.display())))?;
+    writer.finish().map_err(|error| {
+        Error::invalid(t!("core_jar_019", arg1 = tmp.display(), error = error).to_string())
+    })?;
     Ok(())
 }
 
@@ -202,10 +205,12 @@ fn write_normalized(
 /// and gets one remove-then-rename.
 fn publish(tmp: &Path, path: &Path) -> Result<()> {
     if fs::rename(tmp, path).is_err() {
-        fs::remove_file(path)
-            .map_err(|error| Error::io(format!("无法替换 {}", path.display()), error))?;
-        fs::rename(tmp, path)
-            .map_err(|error| Error::io(format!("无法重命名 {}", path.display()), error))?;
+        fs::remove_file(path).map_err(|error| {
+            Error::io(t!("core_jar_020", arg1 = path.display()).to_string(), error)
+        })?;
+        fs::rename(tmp, path).map_err(|error| {
+            Error::io(t!("core_jar_021", arg1 = path.display()).to_string(), error)
+        })?;
     }
     Ok(())
 }
@@ -308,50 +313,62 @@ fn stamped_manifest(manifest: &str, namespace: &str) -> String {
 /// and `META-INF/` is skipped, exactly like the downloader MDT used to run.
 /// The first hostile entry aborts the whole extraction.
 pub(crate) fn extract_natives(jar: &Path, into: &Path) -> Result<usize> {
-    let mut archive = zip::ZipArchive::new(BufReader::new(open(jar)?))
-        .map_err(|error| Error::invalid(format!("无法解析 {}: {error}", jar.display())))?;
+    let mut archive = zip::ZipArchive::new(BufReader::new(open(jar)?)).map_err(|error| {
+        Error::invalid(t!("core_jar_022", arg1 = jar.display(), error = error).to_string())
+    })?;
     fs::create_dir_all(into)
-        .map_err(|error| Error::io(format!("无法创建 {}", into.display()), error))?;
+        .map_err(|error| Error::io(t!("core_jar_023", arg1 = into.display()).to_string(), error))?;
     let mut written = 0usize;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
-            .map_err(|error| Error::invalid(format!("无法读取 jar 条目: {error}")))?;
+            .map_err(|error| Error::invalid(t!("core_jar_024", error = error).to_string()))?;
         let name = entry
             .name()
-            .map_err(|error| Error::invalid(format!("无法读取 jar 条目名: {error}")))?
+            .map_err(|error| Error::invalid(t!("core_jar_025", error = error).to_string()))?
             .into_owned();
         if entry.is_dir() || name.starts_with("META-INF/") {
             continue;
         }
         let Some(relative) = entry.enclosed_name() else {
-            return Err(Error::invalid(format!(
-                "解压 {} 时发现越界路径：{name}",
-                jar.display()
-            )));
+            return Err(Error::invalid(
+                t!("core_jar_026", arg1 = jar.display(), name = name).to_string(),
+            ));
         };
         let target = into.join(relative);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| Error::io(format!("无法创建 {}", parent.display()), error))?;
+            fs::create_dir_all(parent).map_err(|error| {
+                Error::io(
+                    t!("core_jar_027", arg1 = parent.display()).to_string(),
+                    error,
+                )
+            })?;
         }
         if fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_symlink()) {
-            return Err(Error::invalid(format!(
-                "{} 是符号链接，拒绝写入",
-                target.display()
-            )));
+            return Err(Error::invalid(
+                t!("core_jar_028", arg1 = target.display()).to_string(),
+            ));
         }
-        let mut output = File::create(&target)
-            .map_err(|error| Error::io(format!("无法写入 {}", target.display()), error))?;
-        io::copy(&mut entry, &mut output)
-            .map_err(|error| Error::io(format!("无法写入 {}", target.display()), error))?;
+        let mut output = File::create(&target).map_err(|error| {
+            Error::io(
+                t!("core_jar_029", arg1 = target.display()).to_string(),
+                error,
+            )
+        })?;
+        io::copy(&mut entry, &mut output).map_err(|error| {
+            Error::io(
+                t!("core_jar_030", arg1 = target.display()).to_string(),
+                error,
+            )
+        })?;
         written += 1;
     }
     Ok(written)
 }
 
 fn open(path: &Path) -> Result<File> {
-    File::open(path).map_err(|error| Error::io(format!("无法读取 {}", path.display()), error))
+    File::open(path)
+        .map_err(|error| Error::io(t!("core_jar_031", arg1 = path.display()).to_string(), error))
 }
 
 /// Entries a signed jar uses to carry its signature blocks.
@@ -395,9 +412,9 @@ fn manifest_class_path(manifest: &str) -> Option<&str> {
 fn check_manifest(manifest: &str, strip_class_path: bool) -> Result<()> {
     if let Some(value) = manifest_class_path(manifest) {
         if !strip_class_path {
-            return Err(Error::invalid(format!(
-                "manifest 声明了 Class-Path，拒绝归一化：{value}"
-            )));
+            return Err(Error::invalid(
+                t!("core_jar_032", value = value).to_string(),
+            ));
         }
     }
     Ok(())

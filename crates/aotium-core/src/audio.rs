@@ -102,9 +102,9 @@ fn open_device(events: &Sender<Event>) -> Result<MixerDeviceSink, String> {
             .unwrap_or_else(|poison| poison.into_inner())
             .accept(&message, Instant::now());
         if accepted {
-            let _ = reporter.send(Event::DeviceWarning(format!(
-                "音频流警告（播放继续）：{message}"
-            )));
+            let _ = reporter.send(Event::DeviceWarning(
+                t!("core_audio_001", message = message).to_string(),
+            ));
         }
     };
     let first = DeviceSinkBuilder::from_default_device()
@@ -171,7 +171,9 @@ fn run(commands: Receiver<Command>, events: Sender<Event>) {
                         }
                         Err(error) => {
                             playing = false;
-                            let _ = events.send(Event::Failed(format!("音频设备打不开：{error}")));
+                            let _ = events.send(Event::Failed(
+                                t!("core_audio_002", error = error).to_string(),
+                            ));
                             continue;
                         }
                     }
@@ -181,8 +183,9 @@ fn run(commands: Receiver<Command>, events: Sender<Event>) {
                     Ok(file) => file,
                     Err(error) => {
                         playing = false;
-                        let _ = events
-                            .send(Event::Failed(format!("打不开 {}：{error}", path.display())));
+                        let _ = events.send(Event::Failed(
+                            t!("core_audio_003", arg1 = path.display(), error = error).to_string(),
+                        ));
                         continue;
                     }
                 };
@@ -195,10 +198,9 @@ fn run(commands: Receiver<Command>, events: Sender<Event>) {
                     Ok(decoder) => decoder,
                     Err(error) => {
                         playing = false;
-                        let _ = events.send(Event::Failed(format!(
-                            "解码 {} 失败：{error}",
-                            path.display()
-                        )));
+                        let _ = events.send(Event::Failed(
+                            t!("core_audio_004", arg1 = path.display(), error = error).to_string(),
+                        ));
                         continue;
                     }
                 };
@@ -232,7 +234,9 @@ fn run(commands: Receiver<Command>, events: Sender<Event>) {
                             let _ = events.send(Event::Progress(current.get_pos()));
                         }
                         Err(error) => {
-                            let _ = events.send(Event::Failed(format!("跳转失败：{error}")));
+                            let _ = events.send(Event::Failed(
+                                t!("core_audio_005", error = error).to_string(),
+                            ));
                         }
                     }
                 }

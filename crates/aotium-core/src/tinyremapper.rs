@@ -138,13 +138,19 @@ pub fn spawn_install(deps: PathBuf) -> Receiver<Event> {
 
 fn install(deps: &Path, sender: &Sender<Event>) -> Result<()> {
     let dir = install_dir(deps);
-    fs::create_dir_all(&dir)
-        .map_err(|error| Error::io(format!("无法创建 {}", dir.display()), error))?;
+    fs::create_dir_all(&dir).map_err(|error| {
+        Error::io(
+            t!("core_tinyremapper_001", arg1 = dir.display()).to_string(),
+            error,
+        )
+    })?;
     let work = dir.join(".incoming.jar");
     let _ = fs::remove_file(&work);
 
     let client = crate::http::blocking_client(Duration::from_secs(10 * 60))?;
-    let _ = sender.send(Event::Log(format!("TinyRemapper：{}", shorten(URL))));
+    let _ = sender.send(Event::Log(
+        t!("core_tinyremapper_002", arg1 = shorten(URL)).to_string(),
+    ));
     if let Err(error) = fetch(&client, URL, &work, sender) {
         let _ = fs::remove_file(&work);
         return Err(error);
@@ -159,14 +165,15 @@ fn install(deps: &Path, sender: &Sender<Event>) -> Result<()> {
     // over later.
     let Some(version) = probe(&work) else {
         let _ = fs::remove_file(&work);
-        return Err(Error::invalid(
-            "下载结果不是 TinyRemapper（清单里没有 Implementation-Version 或 Main-Class）",
-        ));
+        return Err(Error::invalid(t!("core_tinyremapper_003").to_string()));
     };
     let target = jar(deps);
     fs::rename(&work, &target).map_err(|error| {
         let _ = fs::remove_file(&work);
-        Error::io(format!("无法写入 {}", target.display()), error)
+        Error::io(
+            t!("core_tinyremapper_004", arg1 = target.display()).to_string(),
+            error,
+        )
     })?;
     let _ = sender.send(Event::Installed {
         version,

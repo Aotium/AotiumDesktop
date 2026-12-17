@@ -50,12 +50,12 @@ pub enum SidebarMode {
 
 impl SidebarMode {
     /// What the settings page calls this mode.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Full => "图标 + 文字",
-            Self::Compact => "仅图标",
-            Self::Hover => "悬停展开",
-            Self::Overlay => "悬停覆盖",
+            Self::Full => t!("core_settings_001").to_string(),
+            Self::Compact => t!("core_settings_002").to_string(),
+            Self::Hover => t!("core_settings_003").to_string(),
+            Self::Overlay => t!("core_settings_004").to_string(),
         }
     }
 }
@@ -149,10 +149,7 @@ pub fn load(path: &Path) -> (Settings, Option<String>) {
         Err(error) => {
             return (
                 Settings::default(),
-                Some(format!(
-                    "无法读取 {}: {error}，使用默认设置",
-                    path.display()
-                )),
+                Some(t!("core_settings_005", arg1 = path.display(), error = error).to_string()),
             )
         }
     };
@@ -171,11 +168,14 @@ pub fn load(path: &Path) -> (Settings, Option<String>) {
     match toml::from_str::<Settings>(&text) {
         Ok(settings) if settings.version > Settings::CURRENT_VERSION => (
             Settings::default(),
-            Some(format!(
-                "{} 来自更新的版本（schema {}），已忽略并使用默认设置",
-                path.display(),
-                settings.version
-            )),
+            Some(
+                t!(
+                    "core_settings_006",
+                    arg1 = path.display(),
+                    arg2 = settings.version
+                )
+                .to_string(),
+            ),
         ),
         Ok(mut settings) => {
             if legacy_compact && settings.sidebar_mode == SidebarMode::Full {
@@ -185,10 +185,7 @@ pub fn load(path: &Path) -> (Settings, Option<String>) {
         }
         Err(error) => (
             Settings::default(),
-            Some(format!(
-                "{} 解析失败: {error}，使用默认设置",
-                path.display()
-            )),
+            Some(t!("core_settings_007", arg1 = path.display(), error = error).to_string()),
         ),
     }
 }
@@ -204,34 +201,31 @@ impl Settings {
         if self.version < Settings::CURRENT_VERSION {
             // Every field so far means the same thing in every version; record
             // the upgrade so the next save writes the new number.
-            notes.push(format!(
-                "配置从 schema {} 升级到 {}",
-                self.version,
-                Settings::CURRENT_VERSION
-            ));
+            notes.push(
+                t!(
+                    "core_settings_008",
+                    arg1 = self.version,
+                    arg2 = Settings::CURRENT_VERSION
+                )
+                .to_string(),
+            );
             self.version = Settings::CURRENT_VERSION;
         }
         if self.memory_mb == 0 {
             self.memory_mb = Settings::default().memory_mb;
-            notes.push("memory_mb 为 0，已用默认值".to_string());
+            notes.push(t!("core_settings_009").to_string());
         } else if self.memory_mb > Settings::MAX_MEMORY_MB {
             self.memory_mb = Settings::MAX_MEMORY_MB;
-            notes.push(format!(
-                "memory_mb 过大，已限制为 {}",
-                Settings::MAX_MEMORY_MB
-            ));
+            notes.push(t!("core_settings_010", arg1 = Settings::MAX_MEMORY_MB).to_string());
         } else if self.memory_mb < Settings::MIN_MEMORY_MB {
             self.memory_mb = Settings::MIN_MEMORY_MB;
-            notes.push(format!(
-                "memory_mb 过小，已提高到 {}",
-                Settings::MIN_MEMORY_MB
-            ));
+            notes.push(t!("core_settings_011", arg1 = Settings::MIN_MEMORY_MB).to_string());
         }
         match normalize_accent_hex(&self.accent) {
             Some(accent) => self.accent = accent,
             None => {
                 self.accent = Settings::DEFAULT_ACCENT.to_string();
-                notes.push("accent 不是 #RRGGBB，已用默认主题色".to_string());
+                notes.push(t!("core_settings_012").to_string());
             }
         }
         for (label, value) in [
@@ -240,19 +234,33 @@ impl Settings {
         ] {
             if *value == 0 {
                 *value = Settings::default().window_width;
-                notes.push(format!("{label} 为 0，已用默认值"));
+                notes.push(t!("core_settings_013", label = label).to_string());
             } else if *value > Settings::MAX_WINDOW {
                 *value = Settings::MAX_WINDOW;
-                notes.push(format!("{label} 过大，已限制为 {}", Settings::MAX_WINDOW));
+                notes.push(
+                    t!(
+                        "core_settings_014",
+                        label = label,
+                        arg1 = Settings::MAX_WINDOW
+                    )
+                    .to_string(),
+                );
             } else if *value < Settings::MIN_WINDOW {
                 *value = Settings::MIN_WINDOW;
-                notes.push(format!("{label} 过小，已提高到 {}", Settings::MIN_WINDOW));
+                notes.push(
+                    t!(
+                        "core_settings_015",
+                        label = label,
+                        arg1 = Settings::MIN_WINDOW
+                    )
+                    .to_string(),
+                );
             }
         }
         if notes.is_empty() {
             (self, None)
         } else {
-            (self, Some(notes.join("；")))
+            (self, Some(notes.join(t!("core_settings_016").as_ref())))
         }
     }
 }

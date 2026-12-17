@@ -19,7 +19,7 @@ impl App {
     pub fn with_env(env: Env, versions: Vec<LocalVersion>, accounts: Vec<SavedAccount>) -> Self {
         let mut app = App {
             feed: Feed {
-                status: format!("扫描 {}", env.root.display()),
+                status: t!("core_app_main_screen_001", arg1 = env.root.display()).to_string(),
                 ..Feed::default()
             },
             env,
@@ -44,7 +44,7 @@ impl App {
         if let Some(newest) = app.library.accounts.last().cloned() {
             app.set_account(Account::from_saved(&newest));
         }
-        app.log("Welcome to Aotium Launcher!");
+        app.log(t!("core_app_main_screen_003").to_string());
         app
     }
 
@@ -52,7 +52,11 @@ impl App {
 
     pub fn reload(&mut self) {
         self.refresh_versions();
-        self.feed.status = format!("已刷新：{} 个版本", self.library.all_versions.len());
+        self.feed.status = t!(
+            "core_app_main_screen_002",
+            arg1 = self.library.all_versions.len()
+        )
+        .to_string();
         self.log(self.feed.status.clone());
     }
 

@@ -10,6 +10,11 @@
 // next to the launcher.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[macro_use]
+extern crate rust_i18n;
+
+rust_i18n::i18n!("../../data/languages", fallback = "zh_cn");
+
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
@@ -157,16 +162,14 @@ impl Launcher {
         // and point MDT at its portable cache before any worker starts.
         let mut startup_notes = Vec::new();
         if let Err(error) = data.ensure() {
-            startup_notes.push(format!(
-                "无法创建数据目录 {}：{error}",
-                data.root().display()
-            ));
+            startup_notes
+                .push(t!("gui_main_001", arg1 = data.root().display(), error = error).to_string());
         }
         // Take the lock before anything else touches `data/`.
         let instance = match instance::acquire(data.root()) {
             Ok(lock) => Some(lock),
             Err(error) => {
-                startup_notes.push(format!("{error}：只能退出"));
+                startup_notes.push(t!("gui_main_002", error = error).to_string());
                 None
             }
         };
@@ -174,10 +177,9 @@ impl Launcher {
         let cache = match data.adopt_vendor_cache() {
             Ok(cache) => Some(cache),
             Err(error) => {
-                startup_notes.push(format!(
-                    "无法创建缓存目录 {}：{error}",
-                    data.cache().display()
-                ));
+                startup_notes.push(
+                    t!("gui_main_003", arg1 = data.cache().display(), error = error).to_string(),
+                );
                 None
             }
         };
@@ -216,12 +218,12 @@ impl Launcher {
             state.log(note);
         }
         if let Some(error) = error {
-            state.log(format!("配置失败：{error}"));
+            state.log(t!("gui_main_004", error = error).to_string());
         }
         let log_file = match logfile::LogFile::open(&data.log_file()) {
             Ok(file) => Some(file),
             Err(error) => {
-                state.log(format!("日志打不开：{error}"));
+                state.log(t!("gui_main_005", error = error).to_string());
                 None
             }
         };
@@ -229,19 +231,19 @@ impl Launcher {
         let client = match aotium_core::http::async_client() {
             Ok(client) => client,
             Err(error) => {
-                state.log(format!("{error}，用默认 HTTP"));
+                state.log(t!("gui_main_006", error = error).to_string());
                 reqwest::Client::new()
             }
         };
         let icon_client = match aotium_core::http::blocking_client(Duration::from_secs(20)) {
             Ok(client) => client,
             Err(error) => {
-                state.log(format!("{error}，图标注走默认"));
+                state.log(t!("gui_main_007", error = error).to_string());
                 reqwest::blocking::Client::new()
             }
         };
         if blocked {
-            state.feed.status = "这个数据目录已被占用".to_string();
+            state.feed.status = t!("gui_main_008").to_string();
         }
         let settings_saved = state.config.settings.clone();
         let focus_screen = state.nav.screen;
@@ -279,14 +281,14 @@ impl Launcher {
     fn titlebar_menu_entry(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: impl AsRef<str>,
         menu: TitlebarMenu,
         colors: &'static color::Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let open = self.chrome.titlebar_menu == Some(menu);
         let mut entry = div().relative().h_full().child(
-            titlebar_menu(id, label, colors, open, cx, move |this, cx| {
+            titlebar_menu(id, label.as_ref(), colors, open, cx, move |this, cx| {
                 this.toggle_titlebar_menu(menu, cx)
             })
             // Windows-style menu tracking: once one menu is open, entering a
@@ -397,12 +399,12 @@ impl Launcher {
     /// or beside the crash report they are about to write.
     fn export_script(&mut self, cx: &mut Context<Self>) {
         let Some(version) = self.state.selected_version() else {
-            self.state.log("没有选中的版本");
+            self.state.log(t!("gui_main_009").to_string());
             cx.notify();
             return;
         };
         let directory = self.state.env.root.join("versions").join(&version.dir);
-        let prompt = cx.prompt_for_new_path(&directory, Some(launch::SCRIPT_NAME));
+        let prompt = cx.prompt_for_new_path(&directory, Some(&launch::script_name()));
         cx.spawn(async move |this, cx| {
             let answer = match prompt.await {
                 Ok(answer) => answer,
@@ -416,7 +418,8 @@ impl Launcher {
                 Ok(None) => {}
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.state.log(format!("无法打开保存对话框：{error}"));
+                        this.state
+                            .log(t!("gui_main_010", error = error).to_string());
                         cx.notify();
                     });
                 }
@@ -443,14 +446,15 @@ impl Launcher {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("选择 .mrpack 文件".into()),
+            prompt: Some(t!("gui_main_011").into()),
         });
         cx.spawn(async move |this, cx| {
             let answer = match prompt.await {
                 Ok(answer) => answer,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.state.log(format!("无法打开文件对话框：{error}"));
+                        this.state
+                            .log(t!("gui_main_012", error = error).to_string());
                         cx.notify();
                     });
                     return;
@@ -468,7 +472,8 @@ impl Launcher {
                 Ok(None) => {}
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.state.log(format!("无法打开文件对话框：{error}"));
+                        this.state
+                            .log(t!("gui_main_013", error = error).to_string());
                         cx.notify();
                     });
                 }
@@ -484,7 +489,7 @@ impl Launcher {
     fn export_modpack(&mut self, cx: &mut Context<Self>) {
         self.chrome.titlebar_menu = None;
         let Some(version) = self.state.selected_version() else {
-            self.state.log("没有选中的版本");
+            self.state.log(t!("gui_main_014").to_string());
             cx.notify();
             return;
         };
@@ -496,7 +501,8 @@ impl Launcher {
                 Ok(answer) => answer,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.state.log(format!("无法打开保存对话框：{error}"));
+                        this.state
+                            .log(t!("gui_main_015", error = error).to_string());
                         cx.notify();
                     });
                     return;
@@ -520,7 +526,8 @@ impl Launcher {
                 Ok(None) => {}
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.state.log(format!("无法打开保存对话框：{error}"));
+                        this.state
+                            .log(t!("gui_main_016", error = error).to_string());
                         cx.notify();
                     });
                 }
@@ -579,9 +586,9 @@ impl Launcher {
                     .h_flex()
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_primary))
-                    .child(format!("版本：{}（", env!("CARGO_PKG_VERSION")))
+                    .child(t!("gui_main_017", arg1 = env!("CARGO_PKG_VERSION")).to_string())
                     .child(commit_link)
-                    .child("）"),
+                    .child(t!("gui_main_018").to_string()),
             )
             .child(
                 div()
@@ -600,20 +607,32 @@ impl Launcher {
                         div()
                             .h_flex()
                             .gap(px(space::SM))
-                            .child(button("报告缺陷", cx, |this: &mut Launcher, cx| {
-                                this.state
-                                    .request_ui(UiRequest::OpenBrowser(ISSUES.to_string()));
-                                this.refresh(cx);
-                            }))
-                            .child(button("最新构建", cx, |this: &mut Launcher, cx| {
-                                this.state
-                                    .request_ui(UiRequest::OpenBrowser(NIGHTLY.to_string()));
-                                this.refresh(cx);
-                            })),
+                            .child(button(
+                                &t!("gui_main_019"),
+                                cx,
+                                |this: &mut Launcher, cx| {
+                                    this.state
+                                        .request_ui(UiRequest::OpenBrowser(ISSUES.to_string()));
+                                    this.refresh(cx);
+                                },
+                            ))
+                            .child(button(
+                                &t!("gui_main_020"),
+                                cx,
+                                |this: &mut Launcher, cx| {
+                                    this.state
+                                        .request_ui(UiRequest::OpenBrowser(NIGHTLY.to_string()));
+                                    this.refresh(cx);
+                                },
+                            )),
                     )
-                    .child(button("关闭", cx, |this: &mut Launcher, cx| {
-                        this.close_about(cx);
-                    })),
+                    .child(button(
+                        &t!("gui_main_021"),
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.close_about(cx);
+                        },
+                    )),
             );
         // Deferred with a higher priority than the sidebar's floating layer:
         // in overlay mode that layer is deferred too, and a plain child of the
@@ -760,6 +779,7 @@ fn resize_overlay() -> Div {
 fn main() {
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
+        gpui_kit::component::set_locale("zh_cn");
         // The expanded Unifont is cached next to the downloads: the text system
         // keeps the face for the life of the process, so mapping a file costs
         // far less than holding 14 MB of private pages. Written best-effort

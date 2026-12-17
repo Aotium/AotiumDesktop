@@ -67,7 +67,7 @@ pub(super) fn search_row(
                     .text_size(px(font::BODY)),
             ),
         )
-        .child(primary_button("搜索", cx, action))
+        .child(primary_button(&t!("gui_screens_modrinth_001"), cx, action))
 }
 
 /// One project row in the results list.
@@ -139,7 +139,7 @@ pub(super) fn hit_row(
             div()
                 .text_size(px(font::CAPTION))
                 .text_color(rgb(colors.text_secondary))
-                .child(format!("{downloads} 次下载")),
+                .child(t!("gui_screens_modrinth_002", downloads = downloads).to_string()),
         )
 }
 
@@ -161,7 +161,11 @@ pub(super) fn results_shell(scroll: &ScrollHandle, results: impl IntoElement) ->
 }
 
 /// The "nothing selected yet" body of a details panel.
-pub(super) fn detail_empty(colors: &'static color::Palette, text: &str) -> impl IntoElement {
+pub(super) fn detail_empty(
+    colors: &'static color::Palette,
+    text: impl AsRef<str>,
+) -> impl IntoElement {
+    let text = text.as_ref();
     div()
         .p(px(space::LG))
         .text_size(px(font::CAPTION))
@@ -260,11 +264,11 @@ pub(super) fn version_row(
 }
 
 /// Modrinth's release channel in the launcher's language.
-pub(super) fn release_label(kind: &str) -> &'static str {
+pub(super) fn release_label(kind: &str) -> String {
     match kind {
-        "release" => "正式版",
-        "beta" => "Beta",
-        "alpha" => "Alpha",
-        _ => "未知",
+        "release" => t!("gui_screens_modrinth_003").to_string(),
+        "beta" => "Beta".to_string(),
+        "alpha" => "Alpha".to_string(),
+        _ => t!("gui_screens_modrinth_004").to_string(),
     }
 }

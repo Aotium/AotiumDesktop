@@ -57,17 +57,26 @@ fn read_sidecar(version_dir: &Path) -> Sidecar {
 pub(super) fn write_sidecar(version_dir: &Path, mods: &[TrackedMod]) -> Result<()> {
     let path = sidecar_path(version_dir);
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| Error::io(format!("无法创建 {}", parent.display()), error))?;
+        std::fs::create_dir_all(parent).map_err(|error| {
+            Error::io(
+                t!("core_modrinth_tracking_001", arg1 = parent.display()).to_string(),
+                error,
+            )
+        })?;
     }
     let sidecar = Sidecar {
         version: SIDECAR_VERSION,
         mods: mods.to_vec(),
     };
-    let body = serde_json::to_vec_pretty(&sidecar)
-        .map_err(|error| Error::internal(format!("无法记录已安装模组：{error}")))?;
-    crate::fsutil::write_atomic(&path, &body, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))
+    let body = serde_json::to_vec_pretty(&sidecar).map_err(|error| {
+        Error::internal(t!("core_modrinth_tracking_002", error = error).to_string())
+    })?;
+    crate::fsutil::write_atomic(&path, &body, false).map_err(|error| {
+        Error::io(
+            t!("core_modrinth_tracking_003", arg1 = path.display()).to_string(),
+            error,
+        )
+    })
 }
 
 /// Remove one launcher-owned jar and its sidecar entry.
@@ -76,7 +85,9 @@ pub(super) fn write_sidecar(version_dir: &Path, mods: &[TrackedMod]) -> Result<(
 /// is not ours to delete, even if the caller knows its name.
 pub fn remove_tracked(version_dir: &Path, filename: &str) -> Result<()> {
     let Some(name) = safe_file_name(filename) else {
-        return Err(Error::invalid(format!("模组文件名不合法：{filename}")));
+        return Err(Error::invalid(
+            t!("core_modrinth_tracking_004", filename = filename).to_string(),
+        ));
     };
     let mut sidecar = read_sidecar(version_dir);
     let Some(index) = sidecar.mods.iter().position(|entry| entry.filename == name) else {
@@ -84,8 +95,12 @@ pub fn remove_tracked(version_dir: &Path, filename: &str) -> Result<()> {
     };
     let path = version_dir.join("mods").join(&name);
     if path.is_file() {
-        std::fs::remove_file(&path)
-            .map_err(|error| Error::io(format!("无法删除 {}", path.display()), error))?;
+        std::fs::remove_file(&path).map_err(|error| {
+            Error::io(
+                t!("core_modrinth_tracking_005", arg1 = path.display()).to_string(),
+                error,
+            )
+        })?;
     }
     sidecar.mods.remove(index);
     write_sidecar(version_dir, &sidecar.mods)

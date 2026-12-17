@@ -50,10 +50,10 @@ pub enum Origin {
 }
 
 impl Origin {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Origin::Maven => "fabricmc Maven",
-            Origin::Modrinth => "Modrinth",
+            Origin::Maven => "fabricmc Maven".to_string(),
+            Origin::Modrinth => "Modrinth".to_string(),
         }
     }
 }

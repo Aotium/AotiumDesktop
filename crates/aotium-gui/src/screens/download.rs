@@ -29,11 +29,14 @@ impl Launcher {
         let status = self.state.feed.status.clone();
         let blocked = self.state.pages.download.blocked.clone();
         let on = blocked.as_ref().map(|blocked| blocked.on);
-        let reason = blocked.map_or_else(|| "还没装 aria2c".to_string(), |blocked| blocked.reason);
+        let reason = blocked.map_or_else(
+            || t!("gui_screens_download_001").to_string(),
+            |blocked| blocked.reason,
+        );
         let mut actions = div().h_flex().gap(px(space::SM));
         if on == Some(BlockedOn::Java) {
             actions = actions.child(primary_button(
-                "安装 JDK 28",
+                &t!("gui_screens_download_002"),
                 cx,
                 |this: &mut Launcher, cx| {
                     this.navigate(crate::sidebar::Page::Runtimes, cx);
@@ -42,13 +45,17 @@ impl Launcher {
         } else if on == Some(BlockedOn::TinyRemapper) {
             // One pinned jar and nothing to choose, so the click starts it the
             // way the aria2 card does.
-            actions = actions.child(primary_button("安装", cx, |this: &mut Launcher, cx| {
-                this.state.start_tiny_remapper_install();
-                this.navigate(crate::sidebar::Page::Runtimes, cx);
-            }));
+            actions = actions.child(primary_button(
+                &t!("gui_screens_download_003"),
+                cx,
+                |this: &mut Launcher, cx| {
+                    this.state.start_tiny_remapper_install();
+                    this.navigate(crate::sidebar::Page::Runtimes, cx);
+                },
+            ));
         } else if self.state.pages.aria2.build.is_some() {
             actions = actions.child(primary_button(
-                "安装 aria2",
+                &t!("gui_screens_download_004"),
                 cx,
                 |this: &mut Launcher, cx| {
                     this.state.start_aria2_install();
@@ -56,12 +63,16 @@ impl Launcher {
                 },
             ));
         }
-        actions = actions.child(button("返回主页", cx, |this: &mut Launcher, cx| {
-            this.state.show_main();
-            this.refresh(cx);
-        }));
+        actions = actions.child(button(
+            &t!("gui_screens_download_005"),
+            cx,
+            |this: &mut Launcher, cx| {
+                this.state.show_main();
+                this.refresh(cx);
+            },
+        ));
 
-        let hint = "装好后自动显示版本列表";
+        let hint = t!("gui_screens_download_006").to_string();
         let body = div()
             .v_flex()
             .gap(px(space::MD))
@@ -85,8 +96,12 @@ impl Launcher {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(space::MD))
-            .child(screen_title(colors, "下载"))
-            .child(div().w(px(520.0)).child(panel_fit(colors, "不可用", body)))
+            .child(screen_title(colors, &t!("gui_screens_download_007")))
+            .child(div().w(px(520.0)).child(panel_fit(
+                colors,
+                &t!("gui_screens_download_008"),
+                body,
+            )))
             .child(div().flex_1())
             .child(footer_bar(colors, &status))
             .into_any_element()
@@ -150,7 +165,7 @@ impl Launcher {
                     .p(px(space::LG))
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_secondary))
-                    .child("正在取版本列表…"),
+                    .child(t!("gui_screens_download_009").to_string()),
             );
         } else if download.rows.is_empty() && download.stage != DownloadStage::LoadingVersions {
             versions = versions.child(
@@ -158,7 +173,7 @@ impl Launcher {
                     .p(px(space::LG))
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_secondary))
-                    .child("没有可安装的版本"),
+                    .child(t!("gui_screens_download_010").to_string()),
             );
         }
 
@@ -436,7 +451,7 @@ impl Launcher {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(space::MD))
-            .child(screen_title(colors, "下载"))
+            .child(screen_title(colors, &t!("gui_screens_download_011")))
             .child(
                 div()
                     .h_flex()
@@ -446,7 +461,10 @@ impl Launcher {
                     .gap(px(space::MD))
                     .child(panel(
                         colors,
-                        &format!("版本 ({})", self.state.pages.download.matched()),
+                        &t!(
+                            "gui_screens_download_012",
+                            arg1 = self.state.pages.download.matched()
+                        ),
                         div()
                             .v_flex()
                             .size_full()
@@ -461,22 +479,39 @@ impl Launcher {
                             .v_flex()
                             .w(px(layout::INSPECTOR))
                             .gap(px(space::MD))
-                            .child(panel(colors, "安装内容", loaders, true)),
+                            .child(panel(
+                                colors,
+                                &t!("gui_screens_download_013"),
+                                loaders,
+                                true,
+                            )),
                     ),
             )
             .child(
                 footer_bar(
                     colors,
-                    &format!("选中 {picked}，源 {}", self.state.source_label()),
+                    &t!(
+                        "gui_screens_download_014",
+                        picked = picked,
+                        arg1 = self.state.source_label()
+                    ),
                 )
-                .child(primary_button("安装", cx, |this: &mut Launcher, cx| {
-                    this.state.start_install();
-                    this.refresh(cx);
-                }))
-                .child(button("换源", cx, |this: &mut Launcher, cx| {
-                    this.state.toggle_source();
-                    this.refresh(cx);
-                })),
+                .child(primary_button(
+                    &t!("gui_screens_download_015"),
+                    cx,
+                    |this: &mut Launcher, cx| {
+                        this.state.start_install();
+                        this.refresh(cx);
+                    },
+                ))
+                .child(button(
+                    &t!("gui_screens_download_016"),
+                    cx,
+                    |this: &mut Launcher, cx| {
+                        this.state.toggle_source();
+                        this.refresh(cx);
+                    },
+                )),
             )
     }
 
@@ -490,7 +525,7 @@ impl Launcher {
             cx,
             LogPane::Install,
             "install-log",
-            "活动",
+            &t!("gui_screens_download_017"),
             &self.state.feed.log,
             &mut self.views.download.log,
         )
@@ -524,7 +559,7 @@ impl Launcher {
                     div()
                         .text_size(px(font::BODY))
                         .text_color(rgb(colors.text_accent))
-                        .child(format!("修复完成：{}", repair.version)),
+                        .child(t!("gui_screens_download_018", arg1 = repair.version).to_string()),
                 )
                 .child(
                     div()
@@ -538,8 +573,13 @@ impl Launcher {
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_accent))
                     .child(match loader {
-                        Some(loader) => format!("装好 {version}，{loader}"),
-                        None => format!("装好 {version}"),
+                        Some(loader) => t!(
+                            "gui_screens_download_019",
+                            version = version,
+                            loader = loader
+                        )
+                        .to_string(),
+                        None => t!("gui_screens_download_020", version = version).to_string(),
                     }),
             );
         }
@@ -557,9 +597,9 @@ impl Launcher {
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
                     .child(if repairing {
-                        "正在修复，见上方日志"
+                        t!("gui_screens_download_021").to_string()
                     } else {
-                        "下载中，见上方日志"
+                        t!("gui_screens_download_022").to_string()
                     }),
             );
         }
@@ -571,12 +611,16 @@ impl Launcher {
             .gap(px(space::MD))
             .child(screen_title(
                 colors,
-                if repairing { "修复" } else { "安装" },
+                if repairing {
+                    t!("gui_screens_download_023").to_string()
+                } else {
+                    t!("gui_screens_download_024").to_string()
+                },
             ))
             .child(self.activity_log(colors, cx))
-            .child(panel_fit(colors, "结果", body))
+            .child(panel_fit(colors, &t!("gui_screens_download_025"), body))
             .child(footer_bar(colors, &self.state.feed.status).child(button(
-                "返回",
+                &t!("gui_screens_download_026"),
                 cx,
                 |this: &mut Launcher, cx| {
                     this.state.close_download();
@@ -590,7 +634,9 @@ impl Launcher {
     fn ensure_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         self.views.download.search.get_or_create(
             cx,
-            |cx| InputState::new(window, cx).placeholder("搜索版本，如 1.21"),
+            |cx| {
+                InputState::new(window, cx).placeholder(t!("gui_screens_download_027").to_string())
+            },
             |this: &mut Launcher, state: Entity<InputState>, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {

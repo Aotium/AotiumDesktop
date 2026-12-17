@@ -126,10 +126,11 @@ pub(crate) fn log_pane(
     cx: &mut Context<Launcher>,
     pane: LogPane,
     id: &str,
-    title: &str,
+    title: impl AsRef<str>,
     lines: &VecDeque<String>,
     view: &mut LogView,
 ) -> AnyElement {
+    let title = title.as_ref();
     view.track();
     let collapsed = view.collapsed();
     let focused = focus::register_row(cx, move |this: &mut Launcher, cx| {
@@ -154,7 +155,11 @@ pub(crate) fn log_pane(
                 this.toggle_log(pane, cx);
             }),
         )
-        .child(if collapsed { "展开" } else { "折叠" });
+        .child(if collapsed {
+            t!("gui_widgets_001").to_string()
+        } else {
+            t!("gui_widgets_002").to_string()
+        });
     let heading = section_header_with(colors, title, div().flex_1(), toggle);
 
     if collapsed {
@@ -183,7 +188,7 @@ pub(crate) fn log_pane(
             div()
                 .text_size(px(font::BODY))
                 .text_color(rgb(colors.text_secondary))
-                .child("（空）"),
+                .child(t!("gui_widgets_003").to_string()),
         );
     }
     for line in lines.iter().rev().take(200).rev() {
@@ -219,7 +224,7 @@ pub(crate) fn log_pane(
 ///
 /// Sections replace the old bordered cards. They keep the same semantic
 /// grouping without painting a container, so the page reads as one surface.
-pub(crate) fn section_header(colors: &'static color::Palette, title: &str) -> Div {
+pub(crate) fn section_header(colors: &'static color::Palette, title: impl AsRef<str>) -> Div {
     section_header_icon(colors, None, title)
 }
 
@@ -232,8 +237,9 @@ pub(crate) fn section_header(colors: &'static color::Palette, title: &str) -> Di
 fn section_header_icon(
     colors: &'static color::Palette,
     icon: Option<crate::icons::Icon>,
-    title: &str,
+    title: impl AsRef<str>,
 ) -> Div {
+    let title = title.as_ref();
     let mut header = div()
         .h_flex()
         .items_center()
@@ -257,7 +263,7 @@ fn section_header_icon(
 /// A section heading with a control on its right end.
 fn section_header_with(
     colors: &'static color::Palette,
-    title: &str,
+    title: impl AsRef<str>,
     spacer: Div,
     trailing: impl IntoElement,
 ) -> Div {
@@ -267,7 +273,7 @@ fn section_header_with(
 /// A panel whose height follows its content (no fixed body height).
 pub(crate) fn panel_fit(
     colors: &'static color::Palette,
-    title: &str,
+    title: impl AsRef<str>,
     body: impl IntoElement,
 ) -> impl IntoElement {
     panel_fit_icon(colors, None, title, body)
@@ -280,7 +286,7 @@ pub(crate) fn panel_fit(
 pub(crate) fn panel_fit_icon(
     colors: &'static color::Palette,
     icon: Option<crate::icons::Icon>,
-    title: &str,
+    title: impl AsRef<str>,
     body: impl IntoElement,
 ) -> impl IntoElement {
     div()
@@ -299,7 +305,7 @@ pub(crate) fn panel_fit_icon(
 
 pub(crate) fn panel(
     colors: &'static color::Palette,
-    title: &str,
+    title: impl AsRef<str>,
     body: impl IntoElement,
     grow: bool,
 ) -> impl IntoElement {
@@ -351,7 +357,12 @@ pub(crate) fn empty_mark(colors: &'static color::Palette) -> impl IntoElement {
         ))
 }
 
-pub(crate) fn chip(colors: &'static color::Palette, label: &str, color: u32) -> impl IntoElement {
+pub(crate) fn chip(
+    colors: &'static color::Palette,
+    label: impl AsRef<str>,
+    color: u32,
+) -> impl IntoElement {
+    let label = label.as_ref();
     div()
         .px(px(space::XS))
         .text_size(px(font::CAPTION))
@@ -384,10 +395,10 @@ pub(crate) fn progress_bar(colors: &'static color::Palette, fraction: f32) -> im
 /// Four screens had hand-rolled this control, and the selected tab already
 /// looked different on the music page than on the other three. This is the
 /// version three of them used.
-pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
+pub(crate) fn segmented<T: Copy + PartialEq + 'static, S: AsRef<str>>(
     colors: &'static color::Palette,
     id_prefix: &str,
-    options: &[(T, &str)],
+    options: &[(T, S)],
     picked: T,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>, T) + 'static,
@@ -395,6 +406,7 @@ pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
     let action = Rc::new(action);
     let mut bar = div().h_flex().items_center().gap(px(space::XS));
     for (value, label) in options {
+        let label = label.as_ref();
         let value = *value;
         let selected = value == picked;
         let action = action.clone();
@@ -450,14 +462,14 @@ pub(crate) struct DependencyCard {
 }
 
 impl DependencyCard {
-    pub(crate) fn new(colors: &'static color::Palette, title: &str) -> Self {
+    pub(crate) fn new(colors: &'static color::Palette, title: impl AsRef<str>) -> Self {
         Self {
             colors,
             summary: div().h_flex().items_center().gap(px(space::MD)).child(
                 div()
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_primary))
-                    .child(title.to_string()),
+                    .child(title.as_ref().to_string()),
             ),
             lines: div().v_flex().gap(px(space::SM)),
             busy: false,
@@ -465,7 +477,7 @@ impl DependencyCard {
     }
 
     /// A state chip beside the title (`已装`, `可更新`, …).
-    pub(crate) fn chip(mut self, label: &'static str, color: u32) -> Self {
+    pub(crate) fn chip(mut self, label: impl AsRef<str>, color: u32) -> Self {
         self.summary = self.summary.child(chip(self.colors, label, color));
         self
     }
@@ -537,7 +549,7 @@ impl DependencyCard {
     /// Close the card with its one button.
     pub(crate) fn button(
         self,
-        label: &'static str,
+        label: impl AsRef<str>,
         enabled: bool,
         cx: &mut Context<Launcher>,
         action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
@@ -558,16 +570,23 @@ impl DependencyCard {
                     .items_center()
                     .gap(px(space::MD))
                     .child(div().flex_1())
-                    .children(
-                        self.busy
-                            .then(|| chip(colors, "下载中", colors.status_warning)),
-                    )
+                    .children(self.busy.then(|| {
+                        chip(
+                            colors,
+                            t!("gui_widgets_004").to_string(),
+                            colors.status_warning,
+                        )
+                    }))
                     .child(primary_button_when(label, enabled, cx, action)),
             )
     }
 }
 
-pub(crate) fn screen_title(colors: &'static color::Palette, text: &str) -> impl IntoElement {
+pub(crate) fn screen_title(
+    colors: &'static color::Palette,
+    text: impl AsRef<str>,
+) -> impl IntoElement {
+    let text = text.as_ref();
     div()
         .h_flex()
         .items_center()
@@ -584,7 +603,8 @@ pub(crate) fn screen_title(colors: &'static color::Palette, text: &str) -> impl 
         )
 }
 
-pub(crate) fn footer_bar(colors: &'static color::Palette, status: &str) -> Div {
+pub(crate) fn footer_bar(colors: &'static color::Palette, status: impl AsRef<str>) -> Div {
+    let status = status.as_ref();
     div()
         .h_flex()
         .items_center()
@@ -611,9 +631,10 @@ pub(crate) fn footer_bar(colors: &'static color::Palette, status: &str) -> Div {
 
 pub(crate) fn field(
     colors: &'static color::Palette,
-    label: &str,
+    label: impl AsRef<str>,
     value: String,
 ) -> impl IntoElement {
+    let label = label.as_ref();
     div()
         .h_flex()
         // A wrapped value makes the row two lines tall; keep the label on the
@@ -733,11 +754,12 @@ pub(crate) fn choice_row(
 ///
 /// Drawn from plain divs like `choice_row`; Tab reaches it like any other row.
 pub(crate) fn checkbox(
-    label: &str,
+    label: impl AsRef<str>,
     checked: bool,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
 ) -> impl IntoElement {
+    let label = label.as_ref();
     let colors = theme::colors(cx);
     let action = Rc::new(action);
     let focused = crate::focus::register_row(cx, {
@@ -800,12 +822,13 @@ pub(crate) fn checkbox(
 /// hover style and the click handler, and falls back to the raised surface —
 /// so "greyed out, nothing to do" keeps the shape of "available".
 fn action_button(
-    label: &str,
+    label: impl AsRef<str>,
     kind: ButtonKind,
     enabled: bool,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
 ) -> impl IntoElement {
+    let label = label.as_ref();
     let colors = theme::colors(cx);
     let action = Rc::new(action);
     let focused = enabled
@@ -882,7 +905,7 @@ enum ButtonKind {
 }
 
 pub(crate) fn button(
-    label: &str,
+    label: impl AsRef<str>,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
 ) -> impl IntoElement {
@@ -891,7 +914,7 @@ pub(crate) fn button(
 
 /// A neutral button that greys out instead of disappearing.
 pub(crate) fn button_when(
-    label: &str,
+    label: impl AsRef<str>,
     enabled: bool,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
@@ -900,7 +923,7 @@ pub(crate) fn button_when(
 }
 
 pub(crate) fn primary_button(
-    label: &str,
+    label: impl AsRef<str>,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
 ) -> impl IntoElement {
@@ -909,7 +932,7 @@ pub(crate) fn primary_button(
 
 /// A primary button that greys out instead of disappearing.
 pub(crate) fn primary_button_when(
-    label: &str,
+    label: impl AsRef<str>,
     enabled: bool,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
@@ -918,7 +941,7 @@ pub(crate) fn primary_button_when(
 }
 
 pub(crate) fn danger_button(
-    label: &str,
+    label: impl AsRef<str>,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
 ) -> impl IntoElement {

@@ -43,17 +43,19 @@ pub fn spawn_refresh(account_file: PathBuf) -> Receiver<SessionEvent> {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .map_err(|error| Error::internal(format!("无法创建异步运行时: {error}")))?
+                .map_err(|error| {
+                    Error::internal(t!("core_session_001", error = error).to_string())
+                })?
                 .block_on(run(account_file, sender))
         },
     )
 }
 
 async fn run(account_file: PathBuf, sender: Sender<SessionEvent>) -> Result<()> {
-    let text =
-        std::fs::read_to_string(&account_file).map_err(|error| Error::io("读取凭据失败", error))?;
+    let text = std::fs::read_to_string(&account_file)
+        .map_err(|error| Error::io(t!("core_session_002").to_string(), error))?;
     let mut document: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("凭据格式错误: {error}")))?;
+        .map_err(|error| Error::invalid(t!("core_session_003", error = error).to_string()))?;
 
     let username = document
         .get("player")
@@ -64,7 +66,7 @@ async fn run(account_file: PathBuf, sender: Sender<SessionEvent>) -> Result<()> 
     let session = document
         .get("session")
         .cloned()
-        .ok_or_else(|| Error::invalid("凭据缺少 session 字段"))?;
+        .ok_or_else(|| Error::invalid(t!("core_session_004").to_string()))?;
 
     // The same client policy as every other request the launcher makes; a hung
     // socket must not block a launch.
@@ -73,7 +75,7 @@ async fn run(account_file: PathBuf, sender: Sender<SessionEvent>) -> Result<()> 
     // The saved document carries its own application config, so no identity has
     // to be supplied again.
     let manager = JavaAuthManager::from_json(client, &session)
-        .map_err(|error| Error::invalid(format!("凭据不可用: {error}")))?;
+        .map_err(|error| Error::invalid(t!("core_session_005", error = error).to_string()))?;
 
     // `minecraft_token` refreshes only when the cached token is expired, so a
     // still-valid session costs no network at all.
@@ -90,7 +92,7 @@ async fn run(account_file: PathBuf, sender: Sender<SessionEvent>) -> Result<()> 
                 Err(retry) => {
                     persist_rotated(&manager, &session, &mut document, &account_file).await?;
                     let reason = if is_server_error(&retry) {
-                        format!("微软令牌服务连续两次返回服务端错误: {retry}")
+                        t!("core_session_006", retry = retry).to_string()
                     } else {
                         retry.to_string()
                     };
@@ -169,7 +171,7 @@ async fn persist_rotated(
     let current = manager
         .to_json()
         .await
-        .map_err(|error| Error::internal(format!("序列化会话失败: {error}")))?;
+        .map_err(|error| Error::internal(t!("core_session_007", error = error).to_string()))?;
     if &current == previous {
         return Ok(false);
     }
@@ -181,11 +183,11 @@ async fn persist_rotated(
 /// Replace a credential file without ever leaving a truncated one behind.
 fn write_atomic(path: &Path, document: &serde_json::Value) -> Result<()> {
     let body = serde_json::to_vec_pretty(document)
-        .map_err(|error| Error::internal(format!("序列化凭据失败: {error}")))?;
+        .map_err(|error| Error::internal(t!("core_session_008", error = error).to_string()))?;
     // Same private, atomic write the login flow uses: a rotated refresh token is
     // just as sensitive as a fresh one.
     crate::accounts::write_private(path, &body)
-        .map_err(|error| Error::io("写入凭据失败", error))?;
+        .map_err(|error| Error::io(t!("core_session_009").to_string(), error))?;
     Ok(())
 }
 

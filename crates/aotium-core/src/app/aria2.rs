@@ -77,17 +77,20 @@ impl App {
             return;
         }
         let Some(build) = self.pages.aria2.build else {
-            self.feed.status = "aria2：当前平台没有固定构建".to_string();
+            self.feed.status = t!("core_app_aria2_001").to_string();
             return;
         };
         let proxy = self.config.settings.github_proxy.clone();
         self.pages.aria2.dep.begin();
-        self.feed.status = format!("aria2 {}：开始下载", crate::aria2::VERSION);
-        self.log(format!(
-            "aria2 {}（{}）",
-            crate::aria2::VERSION,
-            build.target.label()
-        ));
+        self.feed.status = t!("core_app_aria2_002", arg1 = crate::aria2::VERSION).to_string();
+        self.log(
+            t!(
+                "core_app_aria2_003",
+                arg1 = crate::aria2::VERSION,
+                arg2 = build.target.label()
+            )
+            .to_string(),
+        );
         self.request(Effect::InstallAria2 { build, proxy });
     }
 
@@ -98,21 +101,33 @@ impl App {
             Event::Log(line) => self.log(line),
             Event::Progress { done, total, speed } => {
                 self.pages.aria2.dep.progress = (done, total, speed);
-                self.feed.status = format!("aria2：{}", self.pages.aria2.dep.progress_text());
+                self.feed.status = t!(
+                    "core_app_aria2_004",
+                    arg1 = self.pages.aria2.dep.progress_text()
+                )
+                .to_string();
             }
             Event::Installed { version, path } => {
                 self.pages
                     .aria2
                     .dep
                     .mark_installed(version.clone(), path.clone());
-                self.pages.aria2.dep.message = Some(format!("aria2 {version} 已安装"));
-                self.feed.status = format!("aria2 {version} 已安装");
-                self.log(format!("aria2 {version} → {}", path.display()));
+                self.pages.aria2.dep.message =
+                    Some(t!("core_app_aria2_005", version = version).to_string());
+                self.feed.status = t!("core_app_aria2_006", version = version).to_string();
+                self.log(
+                    t!(
+                        "core_app_aria2_009",
+                        version = version,
+                        arg1 = path.display()
+                    )
+                    .to_string(),
+                );
             }
             Event::Failed(message) => {
                 self.pages.aria2.dep.mark_failed(message.clone());
-                self.feed.status = "aria2 下载失败".to_string();
-                self.log(format!("aria2 下载失败：{message}"));
+                self.feed.status = t!("core_app_aria2_007").to_string();
+                self.log(t!("core_app_aria2_008", message = message).to_string());
             }
         }
     }

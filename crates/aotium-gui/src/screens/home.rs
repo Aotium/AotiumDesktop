@@ -27,7 +27,7 @@ impl Launcher {
             .child(
                 div().w_full().max_w(px(520.0)).child(panel_fit(
                     colors,
-                    "另一个实例正在运行",
+                    &t!("gui_screens_home_001"),
                     div()
                         .v_flex()
                         .gap(px(space::MD))
@@ -36,22 +36,24 @@ impl Launcher {
                             div()
                                 .text_size(px(font::BODY))
                                 .text_color(rgb(colors.text_primary))
-                                .child("没有数据目录锁，无法读写。"),
+                                .child(t!("gui_screens_home_002").to_string()),
                         )
                         .child(
                             div()
                                 .text_size(px(font::CAPTION))
                                 .text_color(rgb(colors.text_secondary))
-                                .child(format!("数据目录 {data_root}")),
+                                .child(
+                                    t!("gui_screens_home_003", data_root = data_root).to_string(),
+                                ),
                         )
                         .child(
                             div()
                                 .text_size(px(font::CAPTION))
                                 .text_color(rgb(colors.text_secondary))
-                                .child("关闭另一个窗口后重启。"),
+                                .child(t!("gui_screens_home_004").to_string()),
                         )
                         .child(div().h_flex().justify_end().child(button(
-                            "退出",
+                            &t!("gui_screens_home_005"),
                             cx,
                             |this, cx| {
                                 this.shutdown(cx);
@@ -167,7 +169,7 @@ impl Launcher {
                     .line_height(relative(font::LINE_HEIGHT_TITLE))
                     .font_weight(FontWeight(weight::SEMIBOLD))
                     .text_color(rgb(colors.text_primary))
-                    .child("主页"),
+                    .child(t!("gui_screens_home_006").to_string()),
             )
             .child(div().flex_1())
             .child(
@@ -180,7 +182,11 @@ impl Launcher {
 
     fn version_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let title = format!("版本 ({})", self.state.library.all_versions.len());
+        let title = t!(
+            "gui_screens_home_007",
+            arg1 = self.state.library.all_versions.len()
+        )
+        .to_string();
         let weak = cx.entity().downgrade();
         let mut list = div()
             .id("version-list")
@@ -351,7 +357,7 @@ impl Launcher {
             }
         }
 
-        panel(colors, &title, list, true)
+        panel(colors, title, list, true)
     }
 
     fn details(&mut self, colors: &'static color::Palette) -> impl IntoElement {
@@ -360,25 +366,38 @@ impl Launcher {
         match self.state.selected_version() {
             Some(version) => {
                 body = body
-                    .child(field(colors, "目录", version.dir.clone()))
-                    .child(field(colors, "类型", version.kind.label().to_string()))
+                    .child(field(
+                        colors,
+                        &t!("gui_screens_home_008"),
+                        version.dir.clone(),
+                    ))
+                    .child(field(
+                        colors,
+                        &t!("gui_screens_home_009"),
+                        version.kind.label().to_string(),
+                    ))
                     .child(field(
                         colors,
                         // The pixel face is wider than Unifont was: the English
                         // label no longer fits the label column, and every other
                         // label here is Chinese anyway.
-                        "AOT 缓存",
-                        if version.aot { "是" } else { "否" }.to_string(),
+                        &t!("gui_screens_home_010"),
+                        if version.aot {
+                            t!("gui_screens_home_011").to_string()
+                        } else {
+                            t!("gui_screens_home_012").to_string()
+                        }
+                        .to_string(),
                     ))
                     .child(field(
                         colors,
-                        "主类",
+                        &t!("gui_screens_home_013"),
                         version.main_class.clone().unwrap_or_else(|| "—".into()),
                     ))
                     .child(field(
                         colors,
-                        "大小",
-                        size.unwrap_or_else(|| "计算中…".into()),
+                        &t!("gui_screens_home_014"),
+                        size.unwrap_or_else(|| t!("gui_screens_home_015").into()),
                     ));
             }
             None => {
@@ -387,11 +406,11 @@ impl Launcher {
                         .p(px(space::MD))
                         .text_size(px(font::BODY))
                         .text_color(rgb(colors.text_secondary))
-                        .child("未选择版本"),
+                        .child(t!("gui_screens_home_016").to_string()),
                 );
             }
         }
-        panel_fit(colors, "详情", body)
+        panel_fit(colors, t!("gui_screens_home_017").to_string(), body)
     }
 
     fn log_panel(
@@ -404,7 +423,7 @@ impl Launcher {
             cx,
             LogPane::Home,
             "log",
-            "日志",
+            &t!("gui_screens_home_018"),
             &self.state.feed.log,
             &mut self.views.home.log,
         )
@@ -458,17 +477,21 @@ impl Launcher {
                     // the size of the client, and has to be redone after a Java
                     // upgrade, so it never happens behind the player's back.
                     .child(button(
-                        "开始 AOT 训练",
+                        &t!("gui_screens_home_019"),
                         cx,
                         |this: &mut Launcher, cx| {
                             this.state.start_aot_training();
                             this.refresh(cx);
                         },
                     ))
-                    .child(primary_button("启动", cx, |this: &mut Launcher, cx| {
-                        this.state.request_launch();
-                        this.refresh(cx);
-                    }));
+                    .child(primary_button(
+                        &t!("gui_screens_home_020"),
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.state.request_launch();
+                            this.refresh(cx);
+                        },
+                    ));
                 // Folded, the log heading's rule is the only line above the
                 // footer, and it sits the same 8 px under the text it did before
                 // folding. Drawing the footer's border too would make it two.
@@ -505,23 +528,36 @@ impl Launcher {
                 div()
                     .text_size(px(font::BODY))
                     .text_color(rgb(colors.text_primary))
-                    .child(format!("卸载 {dir}？")),
+                    .child(t!("gui_screens_home_021", dir = dir).to_string()),
             )
             .child(
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child(format!(
-                        "删除 {dir}，{}",
-                        size.map_or_else(|| "正在计算".to_string(), discover::human_size)
-                    )),
+                    .child(
+                        t!(
+                            "gui_screens_home_026",
+                            dir = dir,
+                            arg1 = size.map_or_else(
+                                || t!("gui_screens_home_022").to_string(),
+                                discover::human_size
+                            )
+                        )
+                        .to_string(),
+                    ),
             );
         if !dependents.is_empty() {
             body = body.child(
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.status_warning))
-                    .child(format!("依赖版本一并删除：{}", dependents.join("、"))),
+                    .child(
+                        t!(
+                            "gui_screens_home_027",
+                            arg1 = dependents.join(t!("gui_screens_home_023").as_ref())
+                        )
+                        .to_string(),
+                    ),
             );
         }
         body = body.child(
@@ -529,17 +565,21 @@ impl Launcher {
                 .h_flex()
                 .gap(px(space::MD))
                 .child(danger_button(
-                    "确认卸载",
+                    &t!("gui_screens_home_024"),
                     cx,
                     |this: &mut Launcher, cx| {
                         this.state.request_uninstall();
                         this.refresh(cx);
                     },
                 ))
-                .child(button("取消", cx, |this: &mut Launcher, cx| {
-                    this.state.cancel_uninstall();
-                    this.refresh(cx);
-                })),
+                .child(button(
+                    &t!("gui_screens_home_025"),
+                    cx,
+                    |this: &mut Launcher, cx| {
+                        this.state.cancel_uninstall();
+                        this.refresh(cx);
+                    },
+                )),
         );
         // Deferred with a higher priority than the sidebar's floating layer:
         // in overlay mode that layer is deferred too, and a plain child of the

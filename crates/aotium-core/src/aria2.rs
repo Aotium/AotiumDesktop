@@ -308,11 +308,16 @@ pub fn spawn_install(deps: PathBuf, build: Build, proxy: String) -> Receiver<Eve
 
 fn install(deps: &Path, build: Build, proxy: &str, sender: &Sender<Event>) -> Result<()> {
     let dir = install_dir(deps);
-    fs::create_dir_all(&dir)
-        .map_err(|error| Error::io(format!("无法创建 {}", dir.display()), error))?;
+    fs::create_dir_all(&dir).map_err(|error| {
+        Error::io(
+            t!("core_aria2_001", arg1 = dir.display()).to_string(),
+            error,
+        )
+    })?;
     let work = dir.join(".incoming");
     let _ = fs::remove_dir_all(&work);
-    fs::create_dir_all(&work).map_err(|error| Error::io("无法创建临时目录", error))?;
+    fs::create_dir_all(&work)
+        .map_err(|error| Error::io(t!("core_aria2_002").to_string(), error))?;
 
     let client = crate::http::blocking_client(Duration::from_secs(10 * 60))?;
     let archive = work.join("download");
@@ -320,7 +325,9 @@ fn install(deps: &Path, build: Build, proxy: &str, sender: &Sender<Event>) -> Re
     let mut last_error = String::new();
     let mut fetched = false;
     for url in &urls {
-        let _ = sender.send(Event::Log(format!("aria2c：{}", shorten(url))));
+        let _ = sender.send(Event::Log(
+            t!("core_aria2_003", arg1 = shorten(url)).to_string(),
+        ));
         match fetch(&client, url, &archive, build.size, sender) {
             Ok(()) => {
                 fetched = true;
@@ -334,7 +341,9 @@ fn install(deps: &Path, build: Build, proxy: &str, sender: &Sender<Event>) -> Re
     }
     if !fetched {
         let _ = fs::remove_dir_all(&work);
-        return Err(Error::network(format!("aria2c 下载失败：{last_error}")));
+        return Err(Error::network(
+            t!("core_aria2_004", last_error = last_error).to_string(),
+        ));
     }
     crate::java::verify(&archive, build.sha256)?;
 
@@ -352,15 +361,14 @@ fn install(deps: &Path, build: Build, proxy: &str, sender: &Sender<Event>) -> Re
     // dependency: report it as a failure instead of leaving it on disk.
     let Some(version) = probe(&target) else {
         let _ = fs::remove_file(&target);
-        return Err(Error::invalid(format!(
-            "{} 跑不起来（可能需要更新系统）",
-            target.display()
-        )));
+        return Err(Error::invalid(
+            t!("core_aria2_005", arg1 = target.display()).to_string(),
+        ));
     };
     if !version.starts_with(VERSION) {
-        let _ = sender.send(Event::Log(format!(
-            "aria2c 报告 {version}，清单写的是 {VERSION}（已按清单校验）"
-        )));
+        let _ = sender.send(Event::Log(
+            t!("core_aria2_006", version = version, VERSION = VERSION).to_string(),
+        ));
     }
     let _ = sender.send(Event::Installed {
         version,
@@ -386,22 +394,29 @@ fn fetch(
 fn place(source: &Path, dest: &Path) -> Result<()> {
     match fs::rename(source, dest) {
         Ok(()) => Ok(()),
-        Err(_) => fs::copy(source, dest)
-            .map(|_| ())
-            .map_err(|error| Error::io(format!("无法写入 {}", dest.display()), error)),
+        Err(_) => fs::copy(source, dest).map(|_| ()).map_err(|error| {
+            Error::io(
+                t!("core_aria2_007", arg1 = dest.display()).to_string(),
+                error,
+            )
+        }),
     }
 }
 
 /// Pull `member` out of a zip archive.
 fn extract(archive: &Path, dest: &Path, member: &str) -> Result<PathBuf> {
-    let file = File::open(archive)
-        .map_err(|error| Error::io(format!("无法打开 {}", archive.display()), error))?;
+    let file = File::open(archive).map_err(|error| {
+        Error::io(
+            t!("core_aria2_008", arg1 = archive.display()).to_string(),
+            error,
+        )
+    })?;
     let mut zip = zip::ZipArchive::new(BufReader::new(file))
-        .map_err(|error| Error::invalid(format!("解压失败：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_aria2_009", error = error).to_string()))?;
     for index in 0..zip.len() {
         let mut entry = zip
             .by_index(index)
-            .map_err(|error| Error::invalid(format!("解压失败：{error}")))?;
+            .map_err(|error| Error::invalid(t!("core_aria2_010", error = error).to_string()))?;
         let matches = entry
             .enclosed_name()
             .is_some_and(|path| path == Path::new(member));
@@ -409,12 +424,19 @@ fn extract(archive: &Path, dest: &Path, member: &str) -> Result<PathBuf> {
             continue;
         }
         let out = dest.join(member.rsplit('/').next().unwrap_or(member));
-        let mut target = File::create(&out)
-            .map_err(|error| Error::io(format!("无法写入 {}", out.display()), error))?;
-        std::io::copy(&mut entry, &mut target).map_err(|error| Error::io("解压写入失败", error))?;
+        let mut target = File::create(&out).map_err(|error| {
+            Error::io(
+                t!("core_aria2_011", arg1 = out.display()).to_string(),
+                error,
+            )
+        })?;
+        std::io::copy(&mut entry, &mut target)
+            .map_err(|error| Error::io(t!("core_aria2_012").to_string(), error))?;
         return Ok(out);
     }
-    Err(Error::missing(format!("压缩包里没有 {member}")))
+    Err(Error::missing(
+        t!("core_aria2_013", member = member).to_string(),
+    ))
 }
 
 /// Run `aria2c --version` and return the version it reports.

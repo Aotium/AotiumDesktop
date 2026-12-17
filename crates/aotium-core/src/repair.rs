@@ -125,7 +125,9 @@ pub fn spawn(
                 .worker_threads(2)
                 .enable_all()
                 .build()
-                .map_err(|error| Error::internal(format!("无法创建异步运行时: {error}")))?;
+                .map_err(|error| {
+                    Error::internal(t!("core_repair_001", error = error).to_string())
+                })?;
             runtime.block_on(repair(&root, &deps, list_dir, source, &dir, &reporter))
         },
     )
@@ -164,22 +166,26 @@ async fn repair(
     let list_dir = list_dir.unwrap_or_else(|| root.join(mdt::plan::LIST_DIR));
     let dir = root.join("versions").join(version_dir);
     if !dir.is_dir() {
-        return Err(Error::missing(format!("版本目录不存在：{}", dir.display())));
+        return Err(Error::missing(
+            t!("core_repair_002", arg1 = dir.display()).to_string(),
+        ));
     }
 
     let (plan, base_version, loader) =
         plan_for_installed(root, &list_dir, source, version_dir, report).await?;
     if plan.id != version_dir {
-        return Err(Error::invalid(format!(
-            "版本目录 {version_dir} 与清单 id {} 不一致，无法安全修复；请重新安装这个版本",
-            plan.id
-        )));
+        return Err(Error::invalid(
+            t!("core_repair_003", version_dir = version_dir, arg1 = plan.id).to_string(),
+        ));
     }
-    report.log(format!(
-        "完整性检查：{} 个文件，Minecraft {}",
-        plan.entries.len(),
-        base_version
-    ));
+    report.log(
+        t!(
+            "core_repair_004",
+            arg1 = plan.entries.len(),
+            arg2 = base_version
+        )
+        .to_string(),
+    );
 
     let state_path = dir.join(STATE_FILE);
     let previous = load_state(&state_path);
@@ -213,14 +219,14 @@ async fn repair(
     }
 
     if legacy {
-        report.log("没有 jar 完整性记录，先跳过并记录现有 jar 的最终哈希");
+        report.log(t!("core_repair_005").to_string());
     }
 
     for entry in bad.iter().take(12) {
-        report.log(format!("需要修复：{}", entry.path.display()));
+        report.log(t!("core_repair_006", arg1 = entry.path.display()).to_string());
     }
     if bad.len() > 12 {
-        report.log(format!("……另有 {} 个错误文件", bad.len() - 12));
+        report.log(t!("core_repair_007", arg1 = bad.len() - 12).to_string());
     }
 
     // What the client jar should say it is. A loader profile must be in the
@@ -257,9 +263,7 @@ async fn repair(
     // back on the download list and let aria2 fetch the raw jar first.
     if stamp_wrong && !client_bad {
         if let Some(entry) = plan.entries.iter().find(|entry| entry.path == client_entry) {
-            report.log(format!(
-                "重映射：client.jar 的命名空间不是 {expected}，重新下载原始 jar"
-            ));
+            report.log(t!("core_repair_008", expected = expected).to_string());
             bad.push(entry.clone());
         }
     }
@@ -287,34 +291,35 @@ async fn repair(
         }
         record_jars(root, &plan, &mut state)?;
         save_state(&state_path, &state)?;
-        report.log("所有文件都与清单一致");
+        report.log(t!("core_repair_009").to_string());
         send_finished(report, version_dir, 0, plan.entries.len(), &started);
         return Ok(());
     }
 
     let Some(binary) = crate::aria2::installed(deps) else {
-        return Err(Error::missing(
-            "还没安装 aria2c，请先在依赖页安装 aria2".to_string(),
-        ));
+        return Err(Error::missing(t!("core_repair_010").to_string()));
     };
 
     let repair_plan = mdt::plan::DownloadPlan::new(format!("{}-repair", plan.id), bad.clone());
     let list = repair_plan
         .write(root, &list_dir)
         .await
-        .map_err(|error| Error::internal(format!("无法写入修复清单：{error}")))?;
-    report.log(format!(
-        "修复清单：{} 个文件，{}",
-        bad.len(),
-        crate::discover::human_size(bad.iter().map(|entry| entry.size).sum())
-    ));
+        .map_err(|error| Error::internal(t!("core_repair_011", error = error).to_string()))?;
+    report.log(
+        t!(
+            "core_repair_012",
+            arg1 = bad.len(),
+            arg2 = crate::discover::human_size(bad.iter().map(|entry| entry.size).sum())
+        )
+        .to_string(),
+    );
 
-    report.log(format!("开始下载（{}）…", binary.display()));
+    report.log(t!("core_repair_013", arg1 = binary.display()).to_string());
     let exit = crate::aria2::run_list(&binary, &list, root, std::process::id(), |file| {
         report.log(file);
     })
-    .map_err(|error| Error::internal(format!("无法启动 aria2c：{error}")))?;
-    report.log(format!("aria2 修复结束（退出码 {exit}）"));
+    .map_err(|error| Error::internal(t!("core_repair_014", error = error).to_string()))?;
+    report.log(t!("core_repair_015", exit = exit).to_string());
 
     // A downloaded jar arrives as Mojang's original signed jar. Apply the same
     // post-download transforms as install before recording its final hash.
@@ -332,12 +337,19 @@ async fn repair(
         // are still Mojang's raw download at this point, so the plan's hash is
         // the right check; normalization runs only after it passes.
         if !matches_plan(&path, entry) {
-            report.log(format!("下载后校验失败：{}", entry.path.display()));
+            report.log(t!("core_repair_016", arg1 = entry.path.display()).to_string());
             jar_failed.insert(state_key(&entry.path));
             continue;
         }
         if let Err(problem) = crate::jar::normalize_at(&path) {
-            report.log(format!("jar 修复失败：{}：{problem}", entry.path.display()));
+            report.log(
+                t!(
+                    "core_repair_017",
+                    arg1 = entry.path.display(),
+                    problem = problem
+                )
+                .to_string(),
+            );
             jar_failed.insert(state_key(&entry.path));
         }
     }
@@ -377,12 +389,11 @@ async fn repair(
     }
     if !still_bad.is_empty() {
         for entry in still_bad.iter().take(12) {
-            report.log(format!("仍然错误：{}", entry.path.display()));
+            report.log(t!("core_repair_018", arg1 = entry.path.display()).to_string());
         }
-        return Err(Error::integrity(format!(
-            "仍有 {} 个文件未修复；请再次选择「修复…」",
-            still_bad.len()
-        )));
+        return Err(Error::integrity(
+            t!("core_repair_019", arg1 = still_bad.len()).to_string(),
+        ));
     }
 
     // The plan knows which downloaded jars are natives archives. Re-extract the
@@ -393,7 +404,7 @@ async fn repair(
             crate::jar::extract_natives(&root.join(&extraction.jar), &root.join(&extraction.into))?;
     }
     if unpacked > 0 {
-        report.log(format!("解压 natives：{unpacked} 个文件"));
+        report.log(t!("core_repair_020", unpacked = unpacked).to_string());
     }
 
     record_jars(root, &plan, &mut state)?;
@@ -434,12 +445,11 @@ async fn remap_client(
         .join(version_dir)
         .join(format!("{version_dir}.jar"));
     if !jar.is_file() {
-        return Err(Error::missing(format!(
-            "重映射：找不到客户端 jar {}",
-            jar.display()
-        )));
+        return Err(Error::missing(
+            t!("core_repair_021", arg1 = jar.display()).to_string(),
+        ));
     }
-    report.log("重映射：重写 client.jar 的类名…");
+    report.log(t!("core_repair_022").to_string());
     let log = report.clone();
     crate::install::remap_jar(
         root,
@@ -480,26 +490,30 @@ async fn plan_for_installed(
 ) -> Result<(mdt::plan::DownloadPlan, String, crate::install::Loader)> {
     let version_dir = root.join("versions").join(dir_name);
     let json_path = version_dir.join(format!("{dir_name}.json"));
-    let text = std::fs::read_to_string(&json_path)
-        .map_err(|error| Error::io(format!("读取 {} 失败", json_path.display()), error))?;
+    let text = std::fs::read_to_string(&json_path).map_err(|error| {
+        Error::io(
+            t!("core_repair_023", arg1 = json_path.display()).to_string(),
+            error,
+        )
+    })?;
     let value: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("版本 JSON 错误：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_repair_024", error = error).to_string()))?;
     let id = value
         .get("id")
         .and_then(serde_json::Value::as_str)
         .unwrap_or(dir_name);
     if id != dir_name {
-        return Err(Error::invalid(format!(
-            "版本 JSON 的 id（{id}）与目录名（{dir_name}）不一致，无法安全修复；请重新安装这个版本"
-        )));
+        return Err(Error::invalid(
+            t!("core_repair_025", id = id, dir_name = dir_name).to_string(),
+        ));
     }
     if let Some(parent) = value
         .get("inheritsFrom")
         .and_then(serde_json::Value::as_str)
     {
-        return Err(Error::invalid(format!(
-            "这个版本依赖父版本 {parent}，无法重建实例清单；请重新安装这个版本"
-        )));
+        return Err(Error::invalid(
+            t!("core_repair_026", parent = parent).to_string(),
+        ));
     }
     let base = crate::discover::base_from_id(id).to_string();
 
@@ -519,9 +533,7 @@ async fn plan_for_installed(
         }
         (None, _) => None,
         _ => {
-            return Err(Error::invalid(
-                "这个版本带有未知的 Mod Loader，无法重建修复清单".to_string(),
-            ));
+            return Err(Error::invalid(t!("core_repair_027").to_string()));
         }
     };
 
@@ -538,9 +550,14 @@ async fn plan_for_installed(
         _ => base.clone(),
     };
     if expected_id != dir_name {
-        return Err(Error::invalid(format!(
-            "这个版本的目录名 {dir_name} 与清单 id {expected_id} 不一致，无法安全修复；请重新安装这个版本"
-        )));
+        return Err(Error::invalid(
+            t!(
+                "core_repair_028",
+                dir_name = dir_name,
+                expected_id = expected_id
+            )
+            .to_string(),
+        ));
     }
 
     let client = MdtClient::builder()
@@ -552,28 +569,31 @@ async fn plan_for_installed(
         .asset_language("zh_cn")
         .progress_reporter(report.clone())
         .build()
-        .map_err(|error| Error::internal(format!("无法初始化下载器：{error}")))?;
+        .map_err(|error| Error::internal(t!("core_repair_029", error = error).to_string()))?;
 
     let plan = match &loader {
         Some((crate::install::Loader::Fabric, loader_version)) => {
-            report.log(format!("修复：解析 Fabric Loader {loader_version}"));
+            report.log(t!("core_repair_030", loader_version = loader_version).to_string());
             client
                 .plan_loader(&base, ModLoader::Fabric, loader_version)
                 .await
-                .map_err(|error| Error::network(format!("无法解析版本 {base}：{error}")))?
+                .map_err(|error| {
+                    Error::network(t!("core_repair_031", base = base, error = error).to_string())
+                })?
         }
         Some((crate::install::Loader::Ornithe, loader_version)) => {
-            report.log(format!("修复：解析 Ornithe {loader_version}"));
+            report.log(t!("core_repair_032", loader_version = loader_version).to_string());
             let plan = crate::ornithe::plan(&client, &base, loader_version).await?;
             plan.write(client.root_dir(), list_dir)
                 .await
-                .map_err(|error| Error::internal(format!("无法写入下载清单：{error}")))?;
+                .map_err(|error| {
+                    Error::internal(t!("core_repair_033", error = error).to_string())
+                })?;
             plan
         }
-        _ => client
-            .plan_vanilla(&base)
-            .await
-            .map_err(|error| Error::network(format!("无法解析版本 {base}：{error}")))?,
+        _ => client.plan_vanilla(&base).await.map_err(|error| {
+            Error::network(t!("core_repair_034", base = base, error = error).to_string())
+        })?,
     };
 
     // Repair only the game tree. Modrinth mods are deliberately left out:
@@ -684,9 +704,13 @@ fn load_state(path: &Path) -> Option<IntegrityState> {
 
 fn save_state(path: &Path, state: &IntegrityState) -> Result<()> {
     let body = serde_json::to_vec_pretty(state)
-        .map_err(|error| Error::internal(format!("无法序列化完整性状态：{error}")))?;
-    crate::fsutil::write_atomic(path, &body, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))
+        .map_err(|error| Error::internal(t!("core_repair_035", error = error).to_string()))?;
+    crate::fsutil::write_atomic(path, &body, false).map_err(|error| {
+        Error::io(
+            t!("core_repair_036", arg1 = path.display()).to_string(),
+            error,
+        )
+    })
 }
 
 /// Record the final jar hashes, and what the install did to the client jar.

@@ -17,13 +17,25 @@ impl Launcher {
             LoginStep::Choose => {
                 let chosen = self.state.pages.login.choice;
                 for (index, title, subtitle) in [
-                    (0usize, "官方启动器", "官方启动器身份登录"),
-                    (1, "自定义 app id", "手填或选一个 app id"),
-                    (2, "离线登录", "只单机，联机会被拒"),
+                    (
+                        0usize,
+                        t!("gui_screens_login_001").to_string(),
+                        t!("gui_screens_login_002").to_string(),
+                    ),
+                    (
+                        1,
+                        t!("gui_screens_login_003").to_string(),
+                        t!("gui_screens_login_004").to_string(),
+                    ),
+                    (
+                        2,
+                        t!("gui_screens_login_005").to_string(),
+                        t!("gui_screens_login_006").to_string(),
+                    ),
                 ] {
                     body = body.child(choice_row(
-                        title.into(),
-                        subtitle.into(),
+                        title,
+                        subtitle,
                         chosen == index,
                         cx,
                         move |this: &mut Launcher, cx| {
@@ -34,14 +46,14 @@ impl Launcher {
                     ));
                 }
                 body = body.child(div().h_flex().gap(px(space::MD)).child(button(
-                    "取消",
+                    &t!("gui_screens_login_007"),
                     cx,
                     |this: &mut Launcher, cx| {
                         this.state.close_login();
                         this.refresh(cx);
                     },
                 )));
-                hint = "选择用哪个身份登录".to_string();
+                hint = t!("gui_screens_login_008").to_string();
             }
             LoginStep::AppId => {
                 let input = self.ensure_app_id(window, cx);
@@ -84,10 +96,7 @@ impl Launcher {
                             .p(px(space::MD))
                             .text_size(px(font::BODY))
                             .text_color(rgb(colors.text_secondary))
-                            .child(
-                                "填一个 Azure 应用的 client id（Graph 权限只用于拿皮肤）；\
-                                 留空则用下面选中的现有凭据。",
-                            ),
+                            .child(t!("gui_screens_login_009").to_string()),
                     )
                     .child(
                         Input::new(&input)
@@ -99,20 +108,24 @@ impl Launcher {
                             .h_flex()
                             .gap(px(space::MD))
                             .child(primary_button(
-                                "用这个 id 登录",
+                                &t!("gui_screens_login_010"),
                                 cx,
                                 |this: &mut Launcher, cx| {
                                     this.state.confirm_login_app_id();
                                     this.refresh(cx);
                                 },
                             ))
-                            .child(button("返回", cx, |this: &mut Launcher, cx| {
-                                this.state.back_to_login_choice();
-                                this.refresh(cx);
-                            })),
+                            .child(button(
+                                &t!("gui_screens_login_011"),
+                                cx,
+                                |this: &mut Launcher, cx| {
+                                    this.state.back_to_login_choice();
+                                    this.refresh(cx);
+                                },
+                            )),
                     )
                     .child(list);
-                hint = "选凭据或输入 id".to_string();
+                hint = t!("gui_screens_login_012").to_string();
             }
             LoginStep::OfflineName => {
                 let input = self.ensure_offline_name(window, cx);
@@ -129,7 +142,7 @@ impl Launcher {
                             .p(px(space::MD))
                             .text_size(px(font::BODY))
                             .text_color(rgb(colors.text_secondary))
-                            .child("没有会话：只能单机。"),
+                            .child(t!("gui_screens_login_013").to_string()),
                     )
                     .child(
                         Input::new(&input)
@@ -137,7 +150,7 @@ impl Launcher {
                             .text_size(px(font::BODY)),
                     )
                     .child(checkbox(
-                        "允许任意用户名",
+                        &t!("gui_screens_login_014"),
                         allow_any,
                         cx,
                         |this: &mut Launcher, cx| {
@@ -158,19 +171,23 @@ impl Launcher {
                         .h_flex()
                         .gap(px(space::MD))
                         .child(primary_button(
-                            "离线登录",
+                            &t!("gui_screens_login_015"),
                             cx,
                             |this: &mut Launcher, cx| {
                                 this.state.confirm_offline_login();
                                 this.refresh(cx);
                             },
                         ))
-                        .child(button("返回", cx, |this: &mut Launcher, cx| {
-                            this.state.back_to_login_choice();
-                            this.refresh(cx);
-                        })),
+                        .child(button(
+                            &t!("gui_screens_login_016"),
+                            cx,
+                            |this: &mut Launcher, cx| {
+                                this.state.back_to_login_choice();
+                                this.refresh(cx);
+                            },
+                        )),
                 );
-                hint = "勾选后点击登录".to_string();
+                hint = t!("gui_screens_login_017").to_string();
             }
             LoginStep::Waiting { user_code, url } => {
                 let ready = !user_code.is_empty() && !url.is_empty();
@@ -178,7 +195,7 @@ impl Launcher {
                     div()
                         .v_flex()
                         .gap(px(space::MD))
-                        .child(field(colors, "链接", url.clone()))
+                        .child(field(colors, &t!("gui_screens_login_018"), url.clone()))
                         .child(
                             div()
                                 .mt(px(space::MD))
@@ -192,7 +209,7 @@ impl Launcher {
                             div()
                                 .h_flex()
                                 .gap(px(space::MD))
-                                .child(button("复制链接", cx, {
+                                .child(button(&t!("gui_screens_login_019"), cx, {
                                     let url = url.clone();
                                     move |this: &mut Launcher, cx| {
                                         this.state.request_ui(UiRequest::Copy {
@@ -202,14 +219,14 @@ impl Launcher {
                                         this.refresh(cx);
                                     }
                                 }))
-                                .child(button("打开链接", cx, {
+                                .child(button(&t!("gui_screens_login_020"), cx, {
                                     let url = url.clone();
                                     move |this: &mut Launcher, cx| {
                                         this.state.request_ui(UiRequest::OpenBrowser(url.clone()));
                                         this.refresh(cx);
                                     }
                                 }))
-                                .child(button("复制代码", cx, {
+                                .child(button(&t!("gui_screens_login_021"), cx, {
                                     let code = user_code.clone();
                                     move |this: &mut Launcher, cx| {
                                         this.state.request_ui(UiRequest::Copy {
@@ -226,19 +243,19 @@ impl Launcher {
                         .p(px(space::MD))
                         .text_size(px(font::BODY))
                         .text_color(rgb(colors.text_secondary))
-                        .child("正在申请设备代码…")
+                        .child(t!("gui_screens_login_022").to_string())
                         .into_any_element()
                 });
-                hint = "浏览器确认后自动完成".to_string();
+                hint = t!("gui_screens_login_023").to_string();
             }
             LoginStep::Done { player, .. } => {
                 body = body.child(
                     div()
                         .text_size(px(font::BODY))
                         .text_color(rgb(colors.text_accent))
-                        .child(format!("已登录：{player}")),
+                        .child(t!("gui_screens_login_024", player = player).to_string()),
                 );
-                hint = "点「关闭」返回".to_string();
+                hint = t!("gui_screens_login_025").to_string();
             }
             LoginStep::Failed(reason) => {
                 body = body.child(
@@ -246,9 +263,9 @@ impl Launcher {
                         .p(px(space::MD))
                         .text_size(px(font::BODY))
                         .text_color(rgb(colors.status_danger))
-                        .child(format!("失败：{reason}")),
+                        .child(t!("gui_screens_login_026", reason = reason).to_string()),
                 );
-                hint = "可以关闭后重试".to_string();
+                hint = t!("gui_screens_login_027").to_string();
             }
         }
 
@@ -257,10 +274,10 @@ impl Launcher {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(space::MD))
-            .child(screen_title(colors, "登录"))
-            .child(panel(colors, "身份 / 等待授权", body, true))
+            .child(screen_title(colors, &t!("gui_screens_login_028")))
+            .child(panel(colors, &t!("gui_screens_login_029"), body, true))
             .child(footer_bar(colors, &hint).child(button(
-                "关闭",
+                &t!("gui_screens_login_030"),
                 cx,
                 |this: &mut Launcher, cx| {
                     this.state.close_login();
@@ -295,7 +312,7 @@ impl Launcher {
     ) -> Entity<InputState> {
         self.views.login.offline.get_or_create(
             cx,
-            |cx| InputState::new(window, cx).placeholder("用户名，如 Steve"),
+            |cx| InputState::new(window, cx).placeholder(t!("gui_screens_login_031").to_string()),
             |this: &mut Launcher, state: Entity<InputState>, event: &InputEvent, cx| {
                 match event {
                     InputEvent::Change => {

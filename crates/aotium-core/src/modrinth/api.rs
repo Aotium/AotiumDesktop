@@ -4,7 +4,7 @@ pub(super) fn runtime() -> Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|error| Error::internal(format!("无法创建 Modrinth 异步运行时：{error}")))
+        .map_err(|error| Error::internal(t!("core_modrinth_api_001", error = error).to_string()))
 }
 
 // ---- HTTP ----------------------------------------------------------------
@@ -39,16 +39,15 @@ pub(super) async fn search(
             ("limit", limit.as_str()),
         ],
     )?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| Error::network(format!("请求 Modrinth 搜索失败：{error}")))?;
-    let response = success(response, "Modrinth 搜索").await?;
+    let response =
+        client.get(url).send().await.map_err(|error| {
+            Error::network(t!("core_modrinth_api_002", error = error).to_string())
+        })?;
+    let response = success(response, t!("core_modrinth_api_003").as_ref()).await?;
     let parsed: SearchResponse = response
         .json()
         .await
-        .map_err(|error| Error::network(format!("Modrinth 搜索结果无法解析：{error}")))?;
+        .map_err(|error| Error::network(t!("core_modrinth_api_004", error = error).to_string()))?;
     Ok(parsed
         .hits
         .into_iter()
@@ -83,16 +82,15 @@ pub(super) async fn search_packs(client: &reqwest::Client, query: &str) -> Resul
             ("limit", limit.as_str()),
         ],
     )?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| Error::network(format!("请求 Modrinth 整合包搜索失败：{error}")))?;
-    let response = success(response, "Modrinth 整合包搜索").await?;
+    let response =
+        client.get(url).send().await.map_err(|error| {
+            Error::network(t!("core_modrinth_api_005", error = error).to_string())
+        })?;
+    let response = success(response, t!("core_modrinth_api_006").as_ref()).await?;
     let parsed: SearchResponse = response
         .json()
         .await
-        .map_err(|error| Error::network(format!("Modrinth 整合包搜索结果无法解析：{error}")))?;
+        .map_err(|error| Error::network(t!("core_modrinth_api_007", error = error).to_string()))?;
     Ok(parsed
         .hits
         .into_iter()
@@ -125,13 +123,13 @@ pub(super) async fn pack_versions_for_project(
     )?;
     let response =
         client.get(url).send().await.map_err(|error| {
-            Error::network(format!("请求 Modrinth 整合包版本列表失败：{error}"))
+            Error::network(t!("core_modrinth_api_008", error = error).to_string())
         })?;
-    let response = success(response, "Modrinth 整合包版本列表").await?;
+    let response = success(response, t!("core_modrinth_api_009").as_ref()).await?;
     let mut versions: Vec<Version> = response
         .json()
         .await
-        .map_err(|error| Error::network(format!("Modrinth 整合包版本列表无法解析：{error}")))?;
+        .map_err(|error| Error::network(t!("core_modrinth_api_010", error = error).to_string()))?;
     versions.retain(|version| {
         version.pack_file().is_some()
             && version.loaders.iter().any(|loader| loader == "fabric")
@@ -159,16 +157,15 @@ pub(super) async fn versions_for_project(
             ("include_changelog", "false"),
         ],
     )?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| Error::network(format!("请求 Modrinth 版本列表失败：{error}")))?;
-    let response = success(response, "Modrinth 版本列表").await?;
+    let response =
+        client.get(url).send().await.map_err(|error| {
+            Error::network(t!("core_modrinth_api_011", error = error).to_string())
+        })?;
+    let response = success(response, t!("core_modrinth_api_012").as_ref()).await?;
     let mut versions: Vec<Version> = response
         .json()
         .await
-        .map_err(|error| Error::network(format!("Modrinth 版本列表无法解析：{error}")))?;
+        .map_err(|error| Error::network(t!("core_modrinth_api_013", error = error).to_string()))?;
     versions.retain(|version| {
         version.primary_file().is_some()
             && version.loaders.iter().any(|loader| loader == "fabric")
@@ -184,21 +181,20 @@ pub(super) async fn versions_for_project(
 
 pub(super) async fn version_by_id(client: &reqwest::Client, version_id: &str) -> Result<Version> {
     let url = format!("{API}/version/{version_id}");
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|error| Error::network(format!("请求 Modrinth 依赖版本失败：{error}")))?;
-    success(response, "Modrinth 依赖版本")
+    let response =
+        client.get(&url).send().await.map_err(|error| {
+            Error::network(t!("core_modrinth_api_014", error = error).to_string())
+        })?;
+    success(response, t!("core_modrinth_api_015").as_ref())
         .await?
         .json()
         .await
-        .map_err(|error| Error::network(format!("Modrinth 依赖版本无法解析：{error}")))
+        .map_err(|error| Error::network(t!("core_modrinth_api_016", error = error).to_string()))
 }
 
 pub(super) fn query_url(base: &str, params: &[(&str, &str)]) -> Result<reqwest::Url> {
     let mut url = reqwest::Url::parse(base)
-        .map_err(|error| Error::internal(format!("无法构造 Modrinth 请求：{error}")))?;
+        .map_err(|error| Error::internal(t!("core_modrinth_api_017", error = error).to_string()))?;
     {
         let mut pairs = url.query_pairs_mut();
         for (key, value) in params {
@@ -215,5 +211,13 @@ pub(super) async fn success(response: reqwest::Response, what: &str) -> Result<r
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
     let body = body.chars().take(240).collect::<String>();
-    Err(Error::network(format!("{what}返回 HTTP {status}：{body}")))
+    Err(Error::network(
+        t!(
+            "core_modrinth_api_018",
+            what = what,
+            status = status,
+            body = body
+        )
+        .to_string(),
+    ))
 }

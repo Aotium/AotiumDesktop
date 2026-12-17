@@ -34,19 +34,22 @@ pub(super) fn spawn_install_with(
                     // go through the picker still must not install blind.
                     crate::ornithe::ensure_supported(&http).await?;
                     if !crate::ornithe::supported(&version) {
-                        return Err(Error::missing(format!(
-                            "Ornithe 不支持 {version}（没有 Calamus 映射），请改选「无」或换一个版本"
-                        )));
+                        return Err(Error::missing(
+                            t!("core_install_runner_001", version = version).to_string(),
+                        ));
                     }
-                    let _ = sender.send(InstallEvent::Log(format!(
-                        "解析 {} 的最新版本…",
-                        loader.label()
-                    )));
+                    let _ = sender.send(InstallEvent::Log(
+                        t!("core_install_runner_002", arg1 = loader.label()).to_string(),
+                    ));
                     let resolved = crate::ornithe::latest_loader(&http, &version).await?;
-                    let _ = sender.send(InstallEvent::Log(format!(
-                        "{} 版本 {resolved}",
-                        loader.label()
-                    )));
+                    let _ = sender.send(InstallEvent::Log(
+                        t!(
+                            "core_install_runner_003",
+                            arg1 = loader.label(),
+                            resolved = resolved
+                        )
+                        .to_string(),
+                    ));
                     Some(resolved)
                 }
                 Loader::Fabric => {
@@ -55,32 +58,37 @@ pub(super) fn spawn_install_with(
                     // go through it. Refuse here rather than build an instance
                     // whose loader cannot exist.
                     if !crate::version::fabric_supports(&version) {
-                        return Err(Error::missing(format!(
-                            "Fabric 不支持 {version}（从 1.14 开始），请改选「无」或换一个版本"
-                        )));
+                        return Err(Error::missing(
+                            t!("core_install_runner_004", version = version).to_string(),
+                        ));
                     }
                     let mdt_loader = loader.to_mdt().expect("checked above");
                     let resolved = match &options.loader_version {
                         Some(version) => {
-                            let _ = sender.send(InstallEvent::Log(format!(
-                                "{} 版本 {}（整合包指定）",
-                                loader.label(),
-                                version
-                            )));
+                            let _ = sender.send(InstallEvent::Log(
+                                t!(
+                                    "core_install_runner_005",
+                                    arg1 = loader.label(),
+                                    arg2 = version
+                                )
+                                .to_string(),
+                            ));
                             version.clone()
                         }
                         None => {
-                            let _ = sender.send(InstallEvent::Log(format!(
-                                "解析 {} 的最新版本…",
-                                loader.label()
-                            )));
+                            let _ = sender.send(InstallEvent::Log(
+                                t!("core_install_runner_006", arg1 = loader.label()).to_string(),
+                            ));
                             let resolved =
                                 resolve_loader_version(&client, mdt_loader, &version).await?;
-                            let _ = sender.send(InstallEvent::Log(format!(
-                                "{} 版本 {}",
-                                loader.label(),
-                                resolved
-                            )));
+                            let _ = sender.send(InstallEvent::Log(
+                                t!(
+                                    "core_install_runner_007",
+                                    arg1 = loader.label(),
+                                    arg2 = resolved
+                                )
+                                .to_string(),
+                            ));
                             resolved
                         }
                     };
@@ -88,10 +96,14 @@ pub(super) fn spawn_install_with(
                 }
             };
 
-            let _ = sender.send(InstallEvent::Log(format!(
-                "安装 {version}（{}）",
-                source.label()
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!(
+                    "core_install_runner_008",
+                    version = version,
+                    arg1 = source.label()
+                )
+                .to_string(),
+            ));
 
             // MDT writes loader profiles into `<mc>-fabric-<loader>`, which is
             // also the directory an ordinary Fabric install uses. When a pack
@@ -130,7 +142,9 @@ pub(super) fn spawn_install_with(
                             .await
                             .map(|_| plan)
                             .map_err(|error| {
-                                Error::internal(format!("无法写入下载清单：{error}"))
+                                Error::internal(
+                                    t!("core_install_runner_009", error = error).to_string(),
+                                )
                             }),
                         Err(error) => Err(error),
                     }
@@ -169,10 +183,14 @@ pub(super) fn spawn_install_with(
             };
             if let Some(pack) = &options.pack {
                 let added = add_pack_files(&mut plan, pack);
-                let _ = sender.send(InstallEvent::Log(format!(
-                    "整合包文件：{added} 个（共 {} 个下载条目）",
-                    plan.entries.len()
-                )));
+                let _ = sender.send(InstallEvent::Log(
+                    t!(
+                        "core_install_runner_010",
+                        added = added,
+                        arg1 = plan.entries.len()
+                    )
+                    .to_string(),
+                ));
             }
             // `libraries/` and `assets/` are shared by every version, so a
             // second install of the same Minecraft version — vanilla first, then
@@ -183,9 +201,9 @@ pub(super) fn spawn_install_with(
             let mut fetch = plan.clone();
             let skipped = drop_present(&mut fetch, client.root_dir());
             if skipped > 0 {
-                let _ = sender.send(InstallEvent::Log(format!(
-                    "已下载，跳过：{skipped} 个文件"
-                )));
+                let _ = sender.send(InstallEvent::Log(
+                    t!("core_install_runner_011", skipped = skipped).to_string(),
+                ));
             }
 
             if mods_added || skipped > 0 {
@@ -195,7 +213,9 @@ pub(super) fn spawn_install_with(
                 fetch
                     .write(client.root_dir(), &list_dir)
                     .await
-                    .map_err(|error| Error::internal(format!("无法写入下载清单：{error}")))?;
+                    .map_err(|error| {
+                        Error::internal(t!("core_install_runner_012", error = error).to_string())
+                    })?;
             }
             let files = fetch.entries.len();
             let total_bytes = fetch.total_bytes();
@@ -209,21 +229,22 @@ pub(super) fn spawn_install_with(
                 .join(format!("{}.jar", fetch.id));
             let client_replaced = fetch.entries.iter().any(|entry| entry.path == client_entry);
 
-            let _ = sender.send(InstallEvent::Log(format!(
-                "清单：{files} 个文件，{}",
-                crate::discover::human_size(total_bytes)
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!(
+                    "core_install_runner_013",
+                    files = files,
+                    arg1 = crate::discover::human_size(total_bytes)
+                )
+                .to_string(),
+            ));
 
             // aria2 is what moves the bytes; the plan only says what and where.
             let Some(binary) = crate::aria2::installed(&deps) else {
-                return Err(Error::missing(
-                    "还没安装 aria2c，请先在依赖页安装 aria2".to_string(),
-                ));
+                return Err(Error::missing(t!("core_install_runner_014").to_string()));
             };
-            let _ = sender.send(InstallEvent::Log(format!(
-                "开始下载（{}）…",
-                binary.display()
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!("core_install_runner_015", arg1 = binary.display()).to_string(),
+            ));
             let root_dir = root.clone();
             let mut done = 0usize;
             let log = sender.clone();
@@ -232,10 +253,12 @@ pub(super) fn spawn_install_with(
                     done += 1;
                     let _ = log.send(InstallEvent::Log(file));
                 })
-                .map_err(|error| Error::internal(format!("无法启动 aria2c：{error}")))?;
-            let _ = sender.send(InstallEvent::Log(format!(
-                "aria2 结束（退出码 {exit}），已写入 {done} 个文件"
-            )));
+                .map_err(|error| {
+                    Error::internal(t!("core_install_runner_016", error = error).to_string())
+                })?;
+            let _ = sender.send(InstallEvent::Log(
+                t!("core_install_runner_017", exit = exit, done = done).to_string(),
+            ));
 
             // One verification, here: the list carries no checksum, so this is the
             // only place a file that was downloaded is judged. The skipped files
@@ -244,19 +267,19 @@ pub(super) fn spawn_install_with(
             // recorded for the file it finished with.
             let failed = fetch.verify(client.root_dir()).await;
             if !failed.is_empty() {
-                let _ = sender.send(InstallEvent::Log(format!(
-                    "校验：{} 个文件缺失或哈希不符",
-                    failed.len()
-                )));
+                let _ = sender.send(InstallEvent::Log(
+                    t!("core_install_runner_018", arg1 = failed.len()).to_string(),
+                ));
                 for entry in failed.iter().take(3) {
                     let _ = sender.send(InstallEvent::Log(format!("  {}", entry.path.display())));
                 }
-                return Err(Error::network(format!(
-                    "校验未通过：{} 个文件缺失或哈希不符。请在版本列表里右键这个版本，选择「修复…」，只重下这些文件",
-                    failed.len()
-                )));
+                return Err(Error::network(
+                    t!("core_install_runner_019", arg1 = failed.len()).to_string(),
+                ));
             }
-            let _ = sender.send(InstallEvent::Log(format!("校验通过：{files} 个文件")));
+            let _ = sender.send(InstallEvent::Log(
+                t!("core_install_runner_020", files = files).to_string(),
+            ));
 
             // aria2 fetched the raw Mojang files, so the client jar is still
             // signed and some libraries are sealed. Remapping rewrites game
@@ -281,9 +304,9 @@ pub(super) fn spawn_install_with(
                 }
             }
             if normalized > 0 {
-                let _ = sender.send(InstallEvent::Log(format!(
-                    "去签名 / 去密封：{normalized} 个 jar"
-                )));
+                let _ = sender.send(InstallEvent::Log(
+                    t!("core_install_runner_021", normalized = normalized).to_string(),
+                ));
             }
 
             // Rewrite every class name in the client jar. This runs before the
@@ -307,14 +330,7 @@ pub(super) fn spawn_install_with(
             };
             let remap = if client_replaced {
                 match remap_client(
-                    &root,
-                    &deps,
-                    &list_dir,
-                    source,
-                    &version,
-                    target,
-                    &plan,
-                    &sender,
+                    &root, &deps, &list_dir, source, &version, target, &plan, &sender,
                 )
                 .await?
                 {
@@ -337,17 +353,17 @@ pub(super) fn spawn_install_with(
                 )?;
             }
             if unpacked > 0 {
-                let _ = sender.send(InstallEvent::Log(format!(
-                    "解压 natives：{unpacked} 个文件"
-                )));
+                let _ = sender.send(InstallEvent::Log(
+                    t!("core_install_runner_022", unpacked = unpacked).to_string(),
+                ));
             }
 
             if let Some(pack) = &options.pack {
                 let written = install_overrides(client.root_dir(), &plan.id, pack)?;
                 if written > 0 {
-                    let _ = sender.send(InstallEvent::Log(format!(
-                        "整合包覆盖文件：{written} 个"
-                    )));
+                    let _ = sender.send(InstallEvent::Log(
+                        t!("core_install_runner_023", written = written).to_string(),
+                    ));
                 }
                 crate::modpack::write_metadata(client.root_dir(), &plan.id, pack)?;
             }
@@ -358,9 +374,9 @@ pub(super) fn spawn_install_with(
             // without a first-launch trip through the language menu.
             let language = language_code(client.root_dir(), &plan.id, &version);
             set_language(client.root_dir(), &plan.id, language)?;
-            let _ = sender.send(InstallEvent::Log(format!(
-                "游戏语言：简体中文（lang:{language}）"
-            )));
+            let _ = sender.send(InstallEvent::Log(
+                t!("core_install_runner_024", language = language).to_string(),
+            ));
 
             // Record the final hash of every jar now that normalization and the
             // remap are done. A repair checks jars against this file; the plan's

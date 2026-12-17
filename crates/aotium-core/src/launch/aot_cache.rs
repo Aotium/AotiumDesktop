@@ -82,7 +82,11 @@ pub fn aot_status(
 ) -> Option<Result<String>> {
     match aot_lookup(version_dir, version_dir_name, runtimes) {
         AotLookup::Absent => None,
-        AotLookup::Ready(selection) => Some(Ok(format!("Java {}", selection.java_major))),
+        AotLookup::Ready(selection) => Some(Ok(t!(
+            "core_launch_aot_cache_009",
+            arg1 = selection.java_major
+        )
+        .to_string())),
         AotLookup::Broken(reason) => Some(Err(Error::invalid(reason))),
     }
 }
@@ -117,22 +121,25 @@ fn aot_lookup(version_dir: &Path, version_dir_name: &str, runtimes: &Path) -> Ao
         return AotLookup::Absent;
     }
     if !cache.is_file() {
-        return AotLookup::Broken("缺少 .aot 缓存文件".to_string());
+        return AotLookup::Broken(t!("core_launch_aot_cache_001").to_string());
     }
     let Ok(text) = std::fs::read_to_string(&meta_path) else {
-        return AotLookup::Broken("缺少 .aot.json 元数据".to_string());
+        return AotLookup::Broken(t!("core_launch_aot_cache_002").to_string());
     };
     let Ok(meta) = serde_json::from_str::<AotMeta>(&text) else {
-        return AotLookup::Broken("AOT 元数据损坏".to_string());
+        return AotLookup::Broken(t!("core_launch_aot_cache_003").to_string());
     };
     // Only Java 28 EA is ever used. A cache trained on anything else is stale,
     // and running it would silently fall back to a different JVM.
     if meta.java_major != crate::java::FEATURE {
-        return AotLookup::Broken(format!(
-            "训练时使用的是 Java {}，现在只用 Java {} EA，请重新训练",
-            meta.java_version,
-            crate::java::FEATURE
-        ));
+        return AotLookup::Broken(
+            t!(
+                "core_launch_aot_cache_004",
+                arg1 = meta.java_version,
+                arg2 = crate::java::FEATURE
+            )
+            .to_string(),
+        );
     }
     let Some(java) = crate::java::installed_runtimes(runtimes)
         .into_iter()
@@ -140,24 +147,29 @@ fn aot_lookup(version_dir: &Path, version_dir_name: &str, runtimes: &Path) -> Ao
             runtime.jdk && runtime.version == meta.java_version && runtime.major == meta.java_major
         })
     else {
-        return AotLookup::Broken(format!(
-            "训练时使用的 Java {}（major {}）已不在依赖目录，或已被换成了 JRE",
-            meta.java_version, meta.java_major
-        ));
+        return AotLookup::Broken(
+            t!(
+                "core_launch_aot_cache_005",
+                arg1 = meta.java_version,
+                arg2 = meta.java_major
+            )
+            .to_string(),
+        );
     };
     let unsigned_jar = version_dir.join(&meta.unsigned_jar);
     let agent = version_dir.join(&meta.agent);
     let Ok(jar_meta) = std::fs::metadata(&unsigned_jar) else {
-        return AotLookup::Broken(format!("缺少 {}", meta.unsigned_jar));
+        return AotLookup::Broken(
+            t!("core_launch_aot_cache_006", arg1 = meta.unsigned_jar).to_string(),
+        );
     };
     if meta.unsigned_jar_size != Some(jar_meta.len()) {
-        return AotLookup::Broken(format!(
-            "{} 在训练后被改写过，AOT 缓存已过期，请重新训练",
-            meta.unsigned_jar
-        ));
+        return AotLookup::Broken(
+            t!("core_launch_aot_cache_007", arg1 = meta.unsigned_jar).to_string(),
+        );
     }
     if !agent.is_file() {
-        return AotLookup::Broken(format!("缺少 {}", meta.agent));
+        return AotLookup::Broken(t!("core_launch_aot_cache_008", arg1 = meta.agent).to_string());
     }
     AotLookup::Ready(AotSelection {
         cache,

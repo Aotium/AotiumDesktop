@@ -93,10 +93,14 @@ pub fn run(request: &Request, mut log: impl FnMut(String)) -> Result<()> {
         Ok(output) => output,
         Err(error) => {
             let _ = std::fs::remove_file(&output);
-            return Err(Error::internal(format!(
-                "无法启动 TinyRemapper（{}）：{error}",
-                request.java.display()
-            )));
+            return Err(Error::internal(
+                t!(
+                    "core_remap_001",
+                    arg1 = request.java.display(),
+                    error = error
+                )
+                .to_string(),
+            ));
         }
     };
 
@@ -110,23 +114,27 @@ pub fn run(request: &Request, mut log: impl FnMut(String)) -> Result<()> {
 
     if !output_result.status.success() {
         let _ = std::fs::remove_file(&output);
-        return Err(Error::invalid(format!(
-            "重映射失败（TinyRemapper 退出码 {:?}）",
-            output_result.status.code()
-        )));
+        return Err(Error::invalid(
+            t!(
+                "core_remap_002",
+                arg1 = format!("{:?}", output_result.status.code())
+            )
+            .to_string(),
+        ));
     }
     let written = std::fs::metadata(&output)
         .map(|meta| meta.len())
         .unwrap_or(0);
     if written == 0 {
         let _ = std::fs::remove_file(&output);
-        return Err(Error::invalid(
-            "重映射失败：TinyRemapper 成功退出但没有写出 jar",
-        ));
+        return Err(Error::invalid(t!("core_remap_003").to_string()));
     }
     std::fs::rename(&output, &request.input).map_err(|error| {
         let _ = std::fs::remove_file(&output);
-        Error::io(format!("无法写回 {}", request.input.display()), error)
+        Error::io(
+            t!("core_remap_004", arg1 = request.input.display()).to_string(),
+            error,
+        )
     })
 }
 

@@ -59,7 +59,9 @@ impl Launcher {
         let fresh = self.views.settings.github_proxy.is_new();
         let state = self.views.settings.github_proxy.get_or_create(
             cx,
-            |cx| InputState::new(window, cx).placeholder("如 gh-proxy.com"),
+            |cx| {
+                InputState::new(window, cx).placeholder(t!("gui_screens_settings_001").to_string())
+            },
             |this: &mut Launcher, _state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.refresh(cx);
@@ -96,7 +98,7 @@ impl Launcher {
     fn apply_accent(&mut self, value: &str, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(hex) = aotium_core::settings::normalize_accent_hex(value) else {
             self.views.settings.accent_note =
-                Some(format!("需要 6 位颜色，如 {}", theme::default_hex()));
+                Some(t!("gui_screens_settings_002", arg1 = theme::default_hex()).to_string());
             cx.notify();
             return;
         };
@@ -117,11 +119,15 @@ impl Launcher {
     ) -> impl IntoElement {
         let colors = theme::colors(cx);
         let dark = gpui_kit::component::Theme::global(cx).is_dark();
-        let current = if dark { "深色" } else { "浅色" };
-        let toggle_label = if dark {
-            "切换到浅色"
+        let current = if dark {
+            t!("gui_screens_settings_003").to_string()
         } else {
-            "切换到深色"
+            t!("gui_screens_settings_004").to_string()
+        };
+        let toggle_label = if dark {
+            t!("gui_screens_settings_005").to_string()
+        } else {
+            t!("gui_screens_settings_006").to_string()
         };
         let next = if dark {
             aotium_core::settings::Theme::Light
@@ -136,7 +142,7 @@ impl Launcher {
         let heap_gib = self.state.config.settings.memory_mb as f32 / 1024.0;
         let disk_busy = self.state.pages.disk.busy;
         let disk_note = if disk_busy {
-            "正在清理，请稍候…".to_string()
+            t!("gui_screens_settings_007").to_string()
         } else {
             self.state.pages.disk.note.clone()
         };
@@ -211,13 +217,16 @@ impl Launcher {
                                 div()
                                     .text_size(px(font::BODY))
                                     .text_color(rgb(colors.text_primary))
-                                    .child("主题"),
+                                    .child(t!("gui_screens_settings_008").to_string()),
                             )
                             .child(
                                 div()
                                     .text_size(px(font::CAPTION))
                                     .text_color(rgb(colors.text_secondary))
-                                    .child(format!("当前 {current}")),
+                                    .child(
+                                        t!("gui_screens_settings_009", current = current)
+                                            .to_string(),
+                                    ),
                             ),
                     )
                     .child(button(toggle_label, cx, move |this, cx| {
@@ -244,13 +253,19 @@ impl Launcher {
                                         div()
                                             .text_size(px(font::BODY))
                                             .text_color(rgb(colors.text_primary))
-                                            .child("主题色"),
+                                            .child(t!("gui_screens_settings_010").to_string()),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(font::CAPTION))
                                             .text_color(rgb(colors.text_secondary))
-                                            .child(format!("当前 {accent_value}")),
+                                            .child(
+                                                t!(
+                                                    "gui_screens_settings_011",
+                                                    accent_value = accent_value
+                                                )
+                                                .to_string(),
+                                            ),
                                     ),
                             )
                             .child(swatches)
@@ -261,16 +276,20 @@ impl Launcher {
                                         .text_size(px(font::BODY)),
                                 ),
                             )
-                            .child(button("应用", cx, move |this, cx| {
-                                let value = this
-                                    .views
-                                    .settings
-                                    .accent
-                                    .get()
-                                    .map(|input| input.read(cx).value().to_string())
-                                    .unwrap_or_default();
-                                this.apply_accent(&value, None, cx);
-                            })),
+                            .child(button(
+                                &t!("gui_screens_settings_012"),
+                                cx,
+                                move |this, cx| {
+                                    let value = this
+                                        .views
+                                        .settings
+                                        .accent
+                                        .get()
+                                        .map(|input| input.read(cx).value().to_string())
+                                        .unwrap_or_default();
+                                    this.apply_accent(&value, None, cx);
+                                },
+                            )),
                     )
                     .children(accent_note.map(|note| {
                         div()
@@ -293,16 +312,13 @@ impl Launcher {
                                 div()
                                     .text_size(px(font::BODY))
                                     .text_color(rgb(colors.text_primary))
-                                    .child("侧边栏"),
+                                    .child(t!("gui_screens_settings_013").to_string()),
                             )
                             .child(
                                 div()
                                     .text_size(px(font::CAPTION))
                                     .text_color(rgb(colors.text_secondary))
-                                    .child(
-                                        "悬停展开：平常只有图标，鼠标移到侧边栏上时变为完整版本；\
-                                         悬停覆盖同前，但浮在页面上方、不推动内容。",
-                                    ),
+                                    .child(t!("gui_screens_settings_014").to_string()),
                             ),
                     )
                     .child(sidebar_modes),
@@ -312,7 +328,7 @@ impl Launcher {
                     .v_flex()
                     .gap(px(space::XXS))
                     .child(checkbox(
-                        "在侧边栏显示玩家模型",
+                        &t!("gui_screens_settings_015"),
                         self.state.config.settings.show_player_model,
                         cx,
                         |this: &mut Launcher, cx| {
@@ -325,7 +341,7 @@ impl Launcher {
                         div()
                             .text_size(px(font::CAPTION))
                             .text_color(rgb(colors.text_secondary))
-                            .child("3D 皮肤，可拖动旋转。"),
+                            .child(t!("gui_screens_settings_016").to_string()),
                     ),
             );
 
@@ -347,7 +363,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("内存上限，1–16 GB。"),
+                    .child(t!("gui_screens_settings_017").to_string()),
             )
             .child(
                 div()
@@ -380,7 +396,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("下载代理，留空直连。"),
+                    .child(t!("gui_screens_settings_018").to_string()),
             )
             .child(
                 div()
@@ -394,7 +410,7 @@ impl Launcher {
                                 .text_size(px(font::BODY)),
                         ),
                     )
-                    .child(button("保存", cx, |this, cx| {
+                    .child(button(&t!("gui_screens_settings_019"), cx, |this, cx| {
                         let value = this
                             .views
                             .settings
@@ -405,9 +421,9 @@ impl Launcher {
                         let value = value.trim().to_string();
                         this.state.config.settings.github_proxy = value.clone();
                         this.state.feed.status = if value.is_empty() {
-                            "已设为直连".to_string()
+                            t!("gui_screens_settings_020").to_string()
                         } else {
-                            format!("已保存：{value}")
+                            t!("gui_screens_settings_021", value = value).to_string()
                         };
                         this.state.log(this.state.feed.status.clone());
                         this.refresh(cx);
@@ -422,7 +438,7 @@ impl Launcher {
                 div()
                     .text_size(px(font::CAPTION))
                     .text_color(rgb(colors.text_secondary))
-                    .child("只删不用的文件，可重复执行。"),
+                    .child(t!("gui_screens_settings_022").to_string()),
             )
             .child(
                 div()
@@ -430,7 +446,7 @@ impl Launcher {
                     .items_center()
                     .gap(px(space::MD))
                     .child(button_when(
-                        "删除语言文件",
+                        &t!("gui_screens_settings_023"),
                         !disk_busy,
                         cx,
                         |this: &mut Launcher, cx| {
@@ -439,7 +455,7 @@ impl Launcher {
                         },
                     ))
                     .child(button_when(
-                        "清除日志",
+                        &t!("gui_screens_settings_024"),
                         !disk_busy,
                         cx,
                         |this: &mut Launcher, cx| {
@@ -448,7 +464,7 @@ impl Launcher {
                         },
                     ))
                     .child(button_when(
-                        "清空缓存",
+                        &t!("gui_screens_settings_025"),
                         !disk_busy,
                         cx,
                         |this: &mut Launcher, cx| {
@@ -478,29 +494,29 @@ impl Launcher {
             // one still has to be reachable.
             .overflow_y_scroll()
             .gap(px(space::MD))
-            .child(screen_title(colors, "设置"))
+            .child(screen_title(colors, &t!("gui_screens_settings_026")))
             .child(panel_fit_icon(
                 colors,
                 Some(crate::icons::Icon::Swatch),
-                "外观",
+                &t!("gui_screens_settings_027"),
                 appearance,
             ))
             .child(panel_fit_icon(
                 colors,
                 Some(crate::icons::Icon::Memory),
-                "游戏内存",
+                &t!("gui_screens_settings_028"),
                 memory,
             ))
             .child(panel_fit_icon(
                 colors,
                 Some(crate::icons::Icon::Download),
-                "下载",
+                &t!("gui_screens_settings_029"),
                 download,
             ))
             .child(panel_fit_icon(
                 colors,
                 Some(crate::icons::Icon::Trash),
-                "磁盘清理",
+                &t!("gui_screens_settings_030"),
                 disk,
             ))
     }

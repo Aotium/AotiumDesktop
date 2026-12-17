@@ -158,7 +158,7 @@ pub fn scan(root: &Path) -> Vec<LocalVersion> {
 pub fn rename_version(root: &Path, from: &str, to: &str) -> Result<()> {
     let to = to.trim();
     if !crate::fsutil::is_plain_component(from) || !crate::fsutil::is_plain_component(to) {
-        return Err(Error::invalid(format!("不是合法的版本目录名：{to}")));
+        return Err(Error::invalid(t!("core_discover_001", to = to).to_string()));
     }
     if from == to {
         return Ok(());
@@ -168,19 +168,22 @@ pub fn rename_version(root: &Path, from: &str, to: &str) -> Result<()> {
     let old_dir = versions_dir.join(from);
     let new_dir = versions_dir.join(to);
     if !old_dir.is_dir() {
-        return Err(Error::missing(format!("versions/{from} 不存在")));
+        return Err(Error::missing(
+            t!("core_discover_002", from = from).to_string(),
+        ));
     }
     if new_dir.exists() {
-        return Err(Error::busy(format!("versions/{to} 已存在")));
+        return Err(Error::busy(t!("core_discover_003", to = to).to_string()));
     }
 
     std::fs::rename(&old_dir, &new_dir).map_err(|error| {
         Error::io(
-            format!(
-                "无法把 {} 重命名为 {}",
-                old_dir.display(),
-                new_dir.display()
-            ),
+            t!(
+                "core_discover_004",
+                arg1 = old_dir.display(),
+                arg2 = new_dir.display()
+            )
+            .to_string(),
             error,
         )
     })?;
@@ -193,7 +196,10 @@ pub fn rename_version(root: &Path, from: &str, to: &str) -> Result<()> {
         Ok(entries) => entries,
         Err(error) => {
             let _ = std::fs::rename(&new_dir, &old_dir);
-            return Err(Error::io(format!("无法读取 {}", new_dir.display()), error));
+            return Err(Error::io(
+                t!("core_discover_005", arg1 = new_dir.display()).to_string(),
+                error,
+            ));
         }
     };
     for entry in entries.flatten() {
@@ -216,12 +222,19 @@ pub fn rename_version(root: &Path, from: &str, to: &str) -> Result<()> {
         let target = new_dir.join(format!("{to}.{rest}"));
         if target.exists() {
             rollback_renames(&renamed, &new_dir, &old_dir);
-            return Err(Error::busy(format!("{} 已存在", target.display())));
+            return Err(Error::busy(
+                t!("core_discover_006", arg1 = target.display()).to_string(),
+            ));
         }
         if let Err(error) = std::fs::rename(&source, &target) {
             rollback_renames(&renamed, &new_dir, &old_dir);
             return Err(Error::io(
-                format!("无法把 {} 重命名为 {}", source.display(), target.display()),
+                t!(
+                    "core_discover_007",
+                    arg1 = source.display(),
+                    arg2 = target.display()
+                )
+                .to_string(),
                 error,
             ));
         }
@@ -256,7 +269,7 @@ fn rewrite_profile(dir: &Path, from: &str, to: &str) -> Result<bool> {
         return Ok(false);
     };
     let mut profile: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("版本文件无法解析：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_discover_008", error = error).to_string()))?;
     let Some(object) = profile.as_object_mut() else {
         return Ok(false);
     };
@@ -273,9 +286,13 @@ fn rewrite_profile(dir: &Path, from: &str, to: &str) -> Result<bool> {
     }
     if changed {
         let body = serde_json::to_vec_pretty(&profile)
-            .map_err(|error| Error::internal(format!("无法写入版本文件：{error}")))?;
-        crate::fsutil::write_atomic(&path, &body, false)
-            .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))?;
+            .map_err(|error| Error::internal(t!("core_discover_009", error = error).to_string()))?;
+        crate::fsutil::write_atomic(&path, &body, false).map_err(|error| {
+            Error::io(
+                t!("core_discover_010", arg1 = path.display()).to_string(),
+                error,
+            )
+        })?;
     }
     Ok(follows_folder)
 }
@@ -287,7 +304,7 @@ fn rewrite_aot_metadata(dir: &Path, from: &str, to: &str) -> Result<()> {
         return Ok(());
     };
     let mut meta: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| Error::invalid(format!("AOT 元数据无法解析：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_discover_011", error = error).to_string()))?;
     let prefix = format!("{from}.");
     let mut changed = false;
     if let Some(object) = meta.as_object_mut() {
@@ -307,9 +324,13 @@ fn rewrite_aot_metadata(dir: &Path, from: &str, to: &str) -> Result<()> {
     }
     if changed {
         let body = serde_json::to_vec_pretty(&meta)
-            .map_err(|error| Error::internal(format!("无法写入 AOT 元数据：{error}")))?;
-        crate::fsutil::write_atomic(&path, &body, false)
-            .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))?;
+            .map_err(|error| Error::internal(t!("core_discover_012", error = error).to_string()))?;
+        crate::fsutil::write_atomic(&path, &body, false).map_err(|error| {
+            Error::io(
+                t!("core_discover_013", arg1 = path.display()).to_string(),
+                error,
+            )
+        })?;
     }
     Ok(())
 }
@@ -353,9 +374,13 @@ fn rewrite_dependents(versions_dir: &Path, renamed_dir: &Path, from: &str, to: &
             serde_json::Value::String(to.to_string()),
         );
         let body = serde_json::to_vec_pretty(&profile)
-            .map_err(|error| Error::internal(format!("无法写入版本文件：{error}")))?;
-        crate::fsutil::write_atomic(&profile_path, &body, false)
-            .map_err(|error| Error::io(format!("无法写入 {}", profile_path.display()), error))?;
+            .map_err(|error| Error::internal(t!("core_discover_014", error = error).to_string()))?;
+        crate::fsutil::write_atomic(&profile_path, &body, false).map_err(|error| {
+            Error::io(
+                t!("core_discover_015", arg1 = profile_path.display()).to_string(),
+                error,
+            )
+        })?;
     }
     Ok(())
 }

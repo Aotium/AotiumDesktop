@@ -182,28 +182,28 @@ impl Render for Launcher {
                             )
                             .child(self.titlebar_menu_entry(
                                 "titlebar-menu-file",
-                                "文件(F)",
+                                &t!("gui_render_001"),
                                 TitlebarMenu::File,
                                 colors,
                                 cx,
                             ))
                             .child(self.titlebar_menu_entry(
                                 "titlebar-menu-run",
-                                "运行(R)",
+                                &t!("gui_render_002"),
                                 TitlebarMenu::Run,
                                 colors,
                                 cx,
                             ))
                             .child(self.titlebar_menu_entry(
                                 "titlebar-menu-debug",
-                                "调试(D)",
+                                &t!("gui_render_003"),
                                 TitlebarMenu::Debug,
                                 colors,
                                 cx,
                             ))
                             .child(self.titlebar_menu_entry(
                                 "titlebar-menu-help",
-                                "帮助(H)",
+                                &t!("gui_render_004"),
                                 TitlebarMenu::Help,
                                 colors,
                                 cx,

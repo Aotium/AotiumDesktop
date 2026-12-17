@@ -19,13 +19,13 @@ impl App {
     /// Delete language objects no installed instance currently selects.
     pub fn clean_language_files(&mut self) {
         if self.pages.disk.busy {
-            self.feed.status = "磁盘清理正在进行，请稍候".to_string();
+            self.feed.status = t!("core_app_disk_001").to_string();
             return;
         }
         self.pages.disk.busy = true;
         self.pages.disk.note.clear();
-        self.feed.status = "正在删除未使用语言文件…".to_string();
-        self.log("磁盘清理：删除未使用语言文件（保留各实例当前语言）");
+        self.feed.status = t!("core_app_disk_002").to_string();
+        self.log(t!("core_app_disk_003").to_string());
         let installed = self
             .library
             .all_versions
@@ -38,26 +38,26 @@ impl App {
     /// Delete logs and crash reports everywhere under `data/`.
     pub fn clear_logs(&mut self) {
         if self.pages.disk.busy {
-            self.feed.status = "磁盘清理正在进行，请稍候".to_string();
+            self.feed.status = t!("core_app_disk_004").to_string();
             return;
         }
         self.pages.disk.busy = true;
         self.pages.disk.note.clear();
-        self.feed.status = "正在清除日志…".to_string();
-        self.log("磁盘清理：清除日志和崩溃报告（正在使用的文件会跳过）");
+        self.feed.status = t!("core_app_disk_005").to_string();
+        self.log(t!("core_app_disk_006").to_string());
         self.request(Effect::ClearLogs);
     }
 
     /// Empty `data/cache`; the next install recreates what it needs.
     pub fn clear_download_cache(&mut self) {
         if self.pages.disk.busy {
-            self.feed.status = "磁盘清理正在进行，请稍候".to_string();
+            self.feed.status = t!("core_app_disk_007").to_string();
             return;
         }
         self.pages.disk.busy = true;
         self.pages.disk.note.clear();
-        self.feed.status = "正在清空下载缓存…".to_string();
-        self.log("磁盘清理：清空下载缓存（下次安装会重新生成）");
+        self.feed.status = t!("core_app_disk_008").to_string();
+        self.log(t!("core_app_disk_009").to_string());
         self.request(Effect::ClearCache);
     }
 
@@ -67,6 +67,6 @@ impl App {
         self.pages.disk.busy = false;
         self.pages.disk.note = note.clone();
         self.feed.status = note.clone();
-        self.log(format!("磁盘清理：{note}"));
+        self.log(t!("core_app_disk_010", note = note).to_string());
     }
 }

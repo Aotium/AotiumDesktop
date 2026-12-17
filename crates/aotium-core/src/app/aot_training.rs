@@ -12,19 +12,19 @@ impl App {
     /// trained again.
     pub fn start_aot_training(&mut self) {
         if self.pages.aot.training.is_some() {
-            self.feed.status = "已有 AOT 训练在进行".to_string();
+            self.feed.status = t!("core_app_aot_training_001").to_string();
             return;
         }
         if self.machine.refreshing.is_some() {
-            self.feed.status = "正在刷新登录令牌，请稍候".to_string();
+            self.feed.status = t!("core_app_aot_training_002").to_string();
             return;
         }
         let Some(version) = self.selected_version() else {
-            self.feed.status = "未选择版本".to_string();
+            self.feed.status = t!("core_app_aot_training_003").to_string();
             return;
         };
         if !version.has_profile || !version.has_jar {
-            self.feed.status = "版本文件不完整，无法训练".to_string();
+            self.feed.status = t!("core_app_aot_training_004").to_string();
             return;
         }
         let dir = version.dir.clone();
@@ -32,10 +32,8 @@ impl App {
             training: Some(dir.clone()),
             ..AotProgress::default()
         };
-        self.feed.status = format!("准备 AOT 训练：{dir}");
-        self.log(format!(
-            "开始 AOT 训练 {dir}（会启动一次游戏；进游戏后想玩多久就玩多久，准备好了自己退出，缓存会更大）"
-        ));
+        self.feed.status = t!("core_app_aot_training_005", dir = dir).to_string();
+        self.log(t!("core_app_aot_training_006", dir = dir).to_string());
         // The training game is a real launch: refresh a signed-in session first
         // so it can join online servers while it runs. An offline account has
         // nothing to refresh, and the log says where that leaves it.
@@ -44,17 +42,17 @@ impl App {
                 let file = file.clone();
                 self.machine.pending = Some(PendingLaunch::TrainAot { dir });
                 self.machine.refreshing = Some(file.clone());
-                self.feed.status = "刷新登录令牌…".to_string();
-                self.log("训练前刷新登录令牌");
+                self.feed.status = t!("core_app_aot_training_007").to_string();
+                self.log(t!("core_app_aot_training_008").to_string());
                 self.request(Effect::RefreshSession(file));
             }
             Account::Offline { name, .. } => {
                 let name = name.clone();
-                self.log("训练使用离线身份：训练期间无法进入正版服务器");
+                self.log(t!("core_app_aot_training_009").to_string());
                 self.begin_aot_training(dir, launch::Credentials::offline(&name));
             }
             Account::SignedOut => {
-                self.log("没有账户：训练使用离线身份，训练期间无法进入正版服务器");
+                self.log(t!("core_app_aot_training_010").to_string());
                 self.begin_aot_training(dir, launch::Credentials::offline("Player"));
             }
         }
@@ -63,11 +61,11 @@ impl App {
     /// Queue the training run once its identity is settled.
     pub(super) fn begin_aot_training(&mut self, dir: String, credentials: launch::Credentials) {
         let who = if credentials.user_type == "msa" {
-            format!("正版会话（{}）", credentials.username)
+            t!("core_app_aot_training_011", arg1 = credentials.username).to_string()
         } else {
-            format!("离线（{}）", credentials.username)
+            t!("core_app_aot_training_012", arg1 = credentials.username).to_string()
         };
-        self.log(format!("训练启动身份：{who}"));
+        self.log(t!("core_app_aot_training_013", who = who).to_string());
         self.request(Effect::TrainAot { dir, credentials });
     }
 
@@ -104,32 +102,32 @@ impl App {
                 self.feed.status = if self.pages.aot.playing {
                     // The game is running: the class count is no longer the
                     // point, the player quitting is.
-                    format!("游戏已启动：玩到你想要的深度后退出游戏（已加载 {loaded} 个类，训练会一直等到你退出）")
+                    t!("core_app_aot_training_014", loaded = loaded).to_string()
                 } else if total > 0 {
-                    format!("AOT 训练：{loaded} / {total} 个类")
+                    t!("core_app_aot_training_015", loaded = loaded, total = total).to_string()
                 } else {
-                    format!("AOT 训练：已加载 {loaded} 个类")
+                    t!("core_app_aot_training_016", loaded = loaded).to_string()
                 };
             }
             Event::Menu { loaded, .. } => {
                 self.pages.aot.playing = true;
                 self.pages.aot.loaded = loaded.max(self.pages.aot.loaded);
-                self.feed.status =
-                    "游戏已到主菜单：请自行退出游戏，训练会一直等到你退出".to_string();
-                self.log("游戏已到主菜单：现在开始玩。启动器不会再自动结束游戏——玩得越久，缓存里的类和方法越多。想结束时正常退出游戏即可。");
+                self.feed.status = t!("core_app_aot_training_017").to_string();
+                self.log(t!("core_app_aot_training_018").to_string());
             }
             Event::Assembling { elapsed_secs, .. } => {
                 let first = !self.pages.aot.assembling;
                 self.pages.aot.assembling = true;
                 self.pages.aot.playing = false;
                 self.pages.aot.loaded = self.pages.aot.loaded.max(self.pages.aot.total);
-                self.feed.status = format!(
-                    "正在组装 AOT 缓存（JEP 544 编译代码，可能需要十几分钟；已用 {} 分 {} 秒）",
-                    elapsed_secs / 60,
-                    elapsed_secs % 60
-                );
+                self.feed.status = t!(
+                    "core_app_aot_training_019",
+                    arg1 = elapsed_secs / 60,
+                    arg2 = elapsed_secs % 60
+                )
+                .to_string();
                 if first {
-                    self.log("游戏已退出，正在组装 AOT 缓存（JEP 544 编译代码，可能需要十几分钟）");
+                    self.log(t!("core_app_aot_training_020").to_string());
                 }
             }
             Event::Finished {
@@ -142,13 +140,19 @@ impl App {
             } => {
                 self.pages.aot.playing = false;
                 let code = if code_entries > 0 {
-                    format!("，含 {code_entries} 段编译代码")
+                    t!("core_app_aot_training_021", code_entries = code_entries).to_string()
                 } else {
                     String::new()
                 };
-                let note = format!(
-                    "AOT 缓存已生成（Java {java_major} {java_version}，{loaded}/{total} 个类{code}）"
-                );
+                let note = t!(
+                    "core_app_aot_training_022",
+                    java_major = java_major,
+                    java_version = java_version,
+                    loaded = loaded,
+                    total = total,
+                    code = code
+                )
+                .to_string();
                 self.pages.aot.assembling = false;
                 self.pages.aot.note = Some(note.clone());
                 self.pages.aot.training = None;
@@ -159,19 +163,21 @@ impl App {
                 self.log(note);
             }
             Event::Skipped { reason, .. } => {
-                self.pages.aot.note = Some(format!("跳过 AOT：{reason}"));
+                self.pages.aot.note =
+                    Some(t!("core_app_aot_training_023", reason = reason).to_string());
                 self.pages.aot.playing = false;
                 self.pages.aot.training = None;
-                self.feed.status = format!("跳过 AOT：{reason}");
-                self.log(format!("跳过 AOT 训练：{reason}"));
+                self.feed.status = t!("core_app_aot_training_024", reason = reason).to_string();
+                self.log(t!("core_app_aot_training_025", reason = reason).to_string());
             }
             Event::Failed { reason, .. } => {
                 self.pages.aot.playing = false;
                 self.pages.aot.assembling = false;
-                self.pages.aot.note = Some(format!("AOT 训练失败：{reason}"));
+                self.pages.aot.note =
+                    Some(t!("core_app_aot_training_026", reason = reason).to_string());
                 self.pages.aot.training = None;
-                self.feed.status = "AOT 训练失败".to_string();
-                self.log(format!("AOT 训练失败：{reason}"));
+                self.feed.status = t!("core_app_aot_training_027").to_string();
+                self.log(t!("core_app_aot_training_028", reason = reason).to_string());
             }
         }
     }

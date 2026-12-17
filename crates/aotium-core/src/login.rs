@@ -41,8 +41,8 @@ impl Identity {
     /// The label written into the account file, i.e. what the header shows.
     pub fn label(&self) -> String {
         match self {
-            Identity::Official => "官方启动器".to_string(),
-            Identity::Custom { .. } => "自定义启动器".to_string(),
+            Identity::Official => t!("core_login_001").to_string(),
+            Identity::Custom { .. } => t!("core_login_002").to_string(),
             Identity::Saved { name, app_id } => {
                 let name = name.trim();
                 if name.is_empty() {
@@ -84,7 +84,7 @@ pub fn spawn(
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .map_err(|error| Error::internal(format!("无法创建异步运行时: {error}")))?
+                .map_err(|error| Error::internal(t!("core_login_003", error = error).to_string()))?
                 .block_on(run(client, identity, accounts_dir, sender))
         },
     )
@@ -106,7 +106,8 @@ async fn run(
             AuthApplication::official_launcher(),
         ),
         Identity::Custom { app_id } => {
-            let application = AuthApplication::azure_application("自定义启动器", app_id.trim());
+            let application =
+                AuthApplication::azure_application(t!("core_login_004").to_string(), app_id.trim());
             (application.clone(), application)
         }
         Identity::Saved { name, app_id } => {
@@ -129,7 +130,7 @@ async fn run(
             });
         })
         .await
-        .map_err(|error| Error::network(format!("登录失败: {error}")))?;
+        .map_err(|error| Error::network(t!("core_login_005", error = error).to_string()))?;
 
     let manager = if official {
         // One scope-changing refresh: the token it returns is refreshable, so
@@ -137,19 +138,19 @@ async fn run(
         let offline = login_manager
             .msa_token()
             .await
-            .map_err(|error| Error::network(format!("登录失败: {error}")))?;
+            .map_err(|error| Error::network(t!("core_login_006", error = error).to_string()))?;
         let refresh_token = offline
             .refresh_token
             .as_deref()
-            .ok_or_else(|| Error::network("登录失败: 微软没有返回可刷新的令牌，请重试"))?;
+            .ok_or_else(|| Error::network(t!("core_login_007").to_string()))?;
         let ticket =
             minecraft_auth::msa::refresh_token(&client, &session_application.config, refresh_token)
                 .await
-                .map_err(|error| Error::network(format!("登录失败: 换取游戏令牌失败: {error}")))?;
+                .map_err(|error| Error::network(t!("core_login_008", error = error).to_string()))?;
         JavaAuthManager::builder(client)
             .application(&session_application)
             .login_msa_token(ticket)
-            .map_err(|error| Error::network(format!("登录失败: {error}")))?
+            .map_err(|error| Error::network(t!("core_login_009", error = error).to_string()))?
     } else {
         login_manager
     };
@@ -158,11 +159,11 @@ async fn run(
     let session = manager
         .launch_session()
         .await
-        .map_err(|error| Error::network(format!("获取游戏档案失败: {error}")))?;
+        .map_err(|error| Error::network(t!("core_login_010", error = error).to_string()))?;
     let document = manager
         .to_json()
         .await
-        .map_err(|error| Error::internal(format!("序列化会话失败: {error}")))?;
+        .map_err(|error| Error::internal(t!("core_login_011", error = error).to_string()))?;
 
     let file = accounts::save(
         &accounts_dir,
@@ -172,7 +173,7 @@ async fn run(
         &session.player_uuid.to_string(),
         &document,
     )
-    .map_err(|error| Error::io("写入凭据失败", error))?;
+    .map_err(|error| Error::io(t!("core_login_012").to_string(), error))?;
 
     let _ = sender.send(LoginEvent::Succeeded {
         player_name: session.player_name,

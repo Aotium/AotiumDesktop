@@ -122,7 +122,7 @@ impl App {
         // `JavaUi` (and its Downloading stage) while it runs.
         if self.pages.java.stage == JavaStage::Downloading {
             self.nav.screen = Screen::Java;
-            self.feed.status = "Java 下载进行中，请等待完成".to_string();
+            self.feed.status = t!("core_app_java_001").to_string();
             return;
         }
         self.nav.screen = Screen::Java;
@@ -145,8 +145,8 @@ impl App {
             self.pages.java.stage = JavaStage::Loading;
             self.pages.java.fetching = true;
             self.request(Effect::FetchJavaList);
-            self.feed.status = "Java：正在查询 Adoptium".to_string();
-            self.log("打开 Java 下载界面");
+            self.feed.status = t!("core_app_java_002").to_string();
+            self.log(t!("core_app_java_003").to_string());
         } else {
             // A page that already has its list restates what it is showing
             // instead of leaving the previous screen's status line behind.
@@ -161,11 +161,11 @@ impl App {
     fn refresh_java_status(&mut self) {
         let updates = self.pages.java.update_count();
         self.feed.status = if updates > 0 {
-            format!("Java：{updates} 个可更新（u）")
+            t!("core_app_java_004", updates = updates).to_string()
         } else if self.pages.java.is_installed(crate::java::FEATURE) {
-            "Java：已是最新".to_string()
+            t!("core_app_java_005").to_string()
         } else {
-            "Java：可以下载".to_string()
+            t!("core_app_java_006").to_string()
         };
     }
 
@@ -194,10 +194,10 @@ impl App {
             .cloned()
             .collect();
         if outdated.is_empty() {
-            self.feed.status = "Java：已经是最新小版本".to_string();
+            self.feed.status = t!("core_app_java_007").to_string();
             return;
         }
-        self.log(format!("更新 {} 个 Java 依赖", outdated.len()));
+        self.log(t!("core_app_java_008", arg1 = outdated.len()).to_string());
         self.pages.java.updating = true;
         self.pages.java.update_queue = outdated.into();
         self.pages.java.update_done = 0;
@@ -219,12 +219,19 @@ impl App {
             self.pages.java.current = None;
             self.pages.java.progress = (0, 0, 0.0);
             self.pages.java.message = Some(if failures == 0 {
-                format!("已更新 {done} 个 Java 依赖")
+                t!("core_app_java_009", done = done).to_string()
             } else {
-                format!(
-                    "已更新 {done} 个，{failures} 个失败：{}",
-                    self.pages.java.update_failures.join("；")
+                t!(
+                    "core_app_java_024",
+                    done = done,
+                    failures = failures,
+                    arg1 = self
+                        .pages
+                        .java
+                        .update_failures
+                        .join(t!("core_app_java_010").as_ref())
                 )
+                .to_string()
             });
             self.feed.status = self.pages.java.message.clone().unwrap_or_default();
             if let Some(message) = self.pages.java.message.clone() {
@@ -250,14 +257,21 @@ impl App {
         self.pages.java.current = Some(runtime.major);
         self.pages.java.progress = (0, 0, 0.0);
         self.pages.java.message = None;
-        self.feed.status = format!("Java {}：开始下载", runtime.major);
+        self.feed.status = t!("core_app_java_011", arg1 = runtime.major).to_string();
         self.log(match crate::java::normalize_proxy(&proxy) {
-            Some(proxy) => format!(
-                "Java {} {}（GitHub，经 {proxy}）",
-                runtime.major,
-                runtime.version()
-            ),
-            None => format!("Java {} {}（GitHub）", runtime.major, runtime.version()),
+            Some(proxy) => t!(
+                "core_app_java_012",
+                arg1 = runtime.major,
+                arg2 = runtime.version(),
+                proxy = proxy
+            )
+            .to_string(),
+            None => t!(
+                "core_app_java_013",
+                arg1 = runtime.major,
+                arg2 = runtime.version()
+            )
+            .to_string(),
         });
         self.request(Effect::InstallJava { runtime, urls });
     }
@@ -268,7 +282,7 @@ impl App {
         match event {
             Event::Listed(runtimes) => {
                 self.pages.java.fetching = false;
-                self.log(format!("Adoptium：{} 个 Java 版本", runtimes.len()));
+                self.log(t!("core_app_java_014", arg1 = runtimes.len()).to_string());
                 self.pages.java.runtimes = runtimes;
                 self.pages.java.selected = self
                     .pages
@@ -283,18 +297,19 @@ impl App {
                 self.pages.java.stage = JavaStage::Picking;
                 let updates = self.pages.java.update_count();
                 if updates > 0 {
-                    self.log(format!("发现 {updates} 个 Java 小版本可更新（u）"));
+                    self.log(t!("core_app_java_015", updates = updates).to_string());
                 }
                 self.refresh_java_status();
             }
             Event::Log(line) => self.log(line),
             Event::Progress { done, total, speed } => {
                 self.pages.java.progress = (done, total, speed);
-                self.feed.status = format!(
-                    "Java {}：{}",
-                    self.pages.java.current.unwrap_or_default(),
-                    self.pages.java.progress_text()
-                );
+                self.feed.status = t!(
+                    "core_app_java_016",
+                    arg1 = self.pages.java.current.unwrap_or_default(),
+                    arg2 = self.pages.java.progress_text()
+                )
+                .to_string();
             }
             Event::Installed {
                 major,
@@ -305,34 +320,43 @@ impl App {
                 self.pages.java.installed = crate::java::installed_runtimes(&self.env.runtimes);
                 // One `--version` run; the card has to show what is actually on disk.
                 self.refresh_aria2();
-                self.log(format!("Java {major} {version} → {}", java.display()));
+                self.log(
+                    t!(
+                        "core_app_java_025",
+                        major = major,
+                        version = version,
+                        arg1 = java.display()
+                    )
+                    .to_string(),
+                );
                 if self.pages.java.updating {
                     self.pages.java.update_done += 1;
-                    self.log(format!("Java {major} {version} 已更新，继续下一个"));
+                    self.log(t!("core_app_java_017", major = major, version = version).to_string());
                     self.start_next_update();
                 } else {
                     self.pages.java.stage = JavaStage::Done;
                     self.pages.java.current = None;
-                    self.pages.java.message = Some(format!("Java {major} {version} 已安装"));
-                    self.feed.status = format!("Java {major} 已安装：{}", java.display());
+                    self.pages.java.message =
+                        Some(t!("core_app_java_018", major = major, version = version).to_string());
+                    self.feed.status =
+                        t!("core_app_java_019", major = major, arg1 = java.display()).to_string();
                 }
             }
             Event::Failed(message) => {
                 self.pages.java.progress = (0, 0, 0.0);
                 if self.pages.java.updating {
                     let major = self.pages.java.current.unwrap_or_default();
-                    self.pages
-                        .java
-                        .update_failures
-                        .push(format!("Java {major}：{message}"));
-                    self.log(format!("Java {major} 更新失败：{message}"));
+                    self.pages.java.update_failures.push(
+                        t!("core_app_java_020", major = major, message = message).to_string(),
+                    );
+                    self.log(t!("core_app_java_021", major = major, message = message).to_string());
                     self.start_next_update();
                 } else {
                     self.pages.java.fetching = false;
                     self.pages.java.stage = JavaStage::Failed;
                     self.pages.java.message = Some(message.clone());
-                    self.feed.status = "Java 下载失败".to_string();
-                    self.log(format!("Java 下载失败：{message}"));
+                    self.feed.status = t!("core_app_java_022").to_string();
+                    self.log(t!("core_app_java_023", message = message).to_string());
                 }
             }
         }

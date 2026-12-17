@@ -27,8 +27,8 @@ impl App {
     /// Drop a pending uninstall without deleting anything.
     pub fn cancel_uninstall(&mut self) {
         if self.machine.uninstall_confirm.take().is_some() {
-            self.feed.status = "已取消卸载".to_string();
-            self.log("已取消卸载");
+            self.feed.status = t!("core_app_uninstall_001").to_string();
+            self.log(t!("core_app_uninstall_002").to_string());
         }
     }
 
@@ -39,7 +39,7 @@ impl App {
     pub fn rename_version(&mut self, dir: &str, new_name: &str) -> bool {
         let new_name = new_name.trim();
         if new_name.is_empty() {
-            self.feed.status = "版本名不能为空".to_string();
+            self.feed.status = t!("core_app_uninstall_003").to_string();
             return false;
         }
         if !self
@@ -48,7 +48,7 @@ impl App {
             .iter()
             .any(|version| version.dir == dir)
         {
-            self.feed.status = format!("版本 {dir} 已不在列表中，无法重命名");
+            self.feed.status = t!("core_app_uninstall_004", dir = dir).to_string();
             self.log(self.feed.status.clone());
             return false;
         }
@@ -58,7 +58,7 @@ impl App {
         // The training JVM has the instance directory open and is writing its
         // AOT cache there; moving it would break the run and the cache.
         if self.pages.aot.training.as_deref() == Some(dir) {
-            self.feed.status = format!("{dir} 正在做 AOT 训练，无法重命名");
+            self.feed.status = t!("core_app_uninstall_005", dir = dir).to_string();
             self.log(self.feed.status.clone());
             return false;
         }
@@ -70,7 +70,8 @@ impl App {
             // pretending nothing changed. A rejected move leaves both names.
             let versions = self.env.root.join("versions");
             if versions.join(dir).is_dir() || !versions.join(new_name).is_dir() {
-                self.feed.status = format!("重命名 {dir} 失败：{error}");
+                self.feed.status =
+                    t!("core_app_uninstall_006", dir = dir, error = error).to_string();
                 self.log(self.feed.status.clone());
                 return false;
             }
@@ -88,8 +89,14 @@ impl App {
             .position(|version| version.dir == new_name)
             .unwrap_or(0);
         self.feed.status = match warning {
-            Some(error) => format!("已把 {dir} 重命名为 {new_name}，但元数据未完全更新：{error}"),
-            None => format!("已把 {dir} 重命名为 {new_name}"),
+            Some(error) => t!(
+                "core_app_uninstall_007",
+                dir = dir,
+                new_name = new_name,
+                error = error
+            )
+            .to_string(),
+            None => t!("core_app_uninstall_008", dir = dir, new_name = new_name).to_string(),
         };
         self.log(self.feed.status.clone());
         true
@@ -101,12 +108,12 @@ impl App {
     /// shared, so "this instance's folder" never means the data root.
     pub fn request_open_folder(&mut self) {
         let Some(version) = self.selected_version() else {
-            self.log("没有可打开的版本");
+            self.log(t!("core_app_uninstall_009").to_string());
             return;
         };
         let dir = self.env.root.join("versions").join(&version.dir);
         if !dir.is_dir() {
-            self.log(format!("versions/{} 不存在，无法打开", version.dir));
+            self.log(t!("core_app_uninstall_010", arg1 = version.dir).to_string());
             return;
         }
         self.request_ui(UiRequest::OpenFolder(dir));
@@ -121,7 +128,7 @@ impl App {
     /// only fill the list with rows that fail at launch.
     pub fn request_uninstall(&mut self) {
         let Some(version) = self.selected_version().cloned() else {
-            self.log("没有可卸载的版本");
+            self.log(t!("core_app_uninstall_011").to_string());
             return;
         };
 
@@ -129,13 +136,19 @@ impl App {
         if self.machine.uninstall_confirm.as_deref() != Some(version.dir.as_str()) {
             self.machine.uninstall_confirm = Some(version.dir.clone());
             self.feed.status = if dependents.is_empty() {
-                format!("确认卸载 {}（删除 versions/{}）", version.dir, version.dir)
-            } else {
-                format!(
-                    "确认卸载 {}，连同依赖它的 {}",
-                    version.dir,
-                    dependents.join("、")
+                t!(
+                    "core_app_uninstall_012",
+                    arg1 = version.dir,
+                    arg2 = version.dir
                 )
+                .to_string()
+            } else {
+                t!(
+                    "core_app_uninstall_051",
+                    arg1 = version.dir,
+                    arg2 = dependents.join(t!("core_app_uninstall_013").as_ref())
+                )
+                .to_string()
             };
             return;
         }
@@ -168,7 +181,10 @@ impl App {
             if !crate::fsutil::is_plain_component(&target) {
                 failure = Some((
                     target,
-                    std::io::Error::new(std::io::ErrorKind::InvalidInput, "不是合法的版本目录名"),
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        t!("core_app_uninstall_014").to_string(),
+                    ),
                 ));
                 break;
             }
@@ -176,7 +192,7 @@ impl App {
             let size = discover::dir_size(&dir);
             match std::fs::remove_dir_all(&dir) {
                 Ok(()) => {
-                    self.log(format!("已删除 {}", dir.display()));
+                    self.log(t!("core_app_uninstall_015", arg1 = dir.display()).to_string());
                     freed += size;
                     removed.push(target);
                 }
@@ -189,8 +205,10 @@ impl App {
 
         if removed.is_empty() {
             self.feed.status = match failure {
-                Some((target, error)) => format!("卸载 {target} 失败：{error}"),
-                None => "没有可卸载的版本".to_string(),
+                Some((target, error)) => {
+                    t!("core_app_uninstall_016", target = target, error = error).to_string()
+                }
+                None => t!("core_app_uninstall_017").to_string(),
             };
             self.log(self.feed.status.clone());
             return;
@@ -223,17 +241,27 @@ impl App {
         let what = if removed.len() == 1 {
             removed[0].clone()
         } else {
-            format!("{} 及其 {} 个依赖版本", removed[0], removed.len() - 1)
+            t!(
+                "core_app_uninstall_018",
+                arg1 = removed[0],
+                arg2 = removed.len() - 1
+            )
+            .to_string()
         };
         let size = discover::human_size(freed);
         self.feed.status = match failure {
-            None => format!("已卸载 {what}（释放 {size}）"),
-            Some((target, error)) => {
-                format!("已卸载 {what}（释放 {size}），{target} 失败：{error}")
-            }
+            None => t!("core_app_uninstall_019", what = what, size = size).to_string(),
+            Some((target, error)) => t!(
+                "core_app_uninstall_020",
+                what = what,
+                size = size,
+                target = target,
+                error = error
+            )
+            .to_string(),
         };
         self.log(self.feed.status.clone());
-        self.log("正在清理共享库和资源…");
+        self.log(t!("core_app_uninstall_021").to_string());
     }
 
     /// A worker's channel closed without a terminal report.
@@ -244,107 +272,115 @@ impl App {
     /// otherwise wait forever are unwound here.
     pub fn handle_task_gone(&mut self, kind: TaskKind) {
         let label = kind.label();
-        self.log(format!("{label}后台任务意外结束，没有报告结果"));
+        self.log(t!("core_app_uninstall_022", label = label).to_string());
         match kind {
             TaskKind::Install | TaskKind::Repair | TaskKind::PackInstall => {
                 if self.machine.install_running {
                     self.machine.install_running = false;
                     self.pages.download.stage = DownloadStage::Failed;
-                    self.pages.download.error = Some(format!("{label}线程意外结束"));
+                    self.pages.download.error =
+                        Some(t!("core_app_uninstall_023", label = label).to_string());
                 }
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.feed.status = t!("core_app_uninstall_024", label = label).to_string();
             }
             TaskKind::Session => {
                 // The launch flow is parked on this refresh; without clearing it
                 // every later launch would answer "正在刷新登录令牌".
                 let pending = self.machine.pending.take();
                 if self.machine.refreshing.take().is_some() {
-                    self.feed.status = "令牌刷新失败".to_string();
+                    self.feed.status = t!("core_app_uninstall_025").to_string();
                 }
                 // A training run waiting for that refresh must not keep the
                 // version directory locked for the rest of the session.
                 if let Some(PendingLaunch::TrainAot { .. }) = pending {
                     self.pages.aot.playing = false;
                     self.pages.aot.assembling = false;
-                    self.pages.aot.note = Some("AOT 训练失败：令牌刷新线程意外结束".to_string());
+                    self.pages.aot.note = Some(t!("core_app_uninstall_026").to_string());
                     self.pages.aot.training = None;
-                    self.feed.status = "AOT 训练失败".to_string();
+                    self.feed.status = t!("core_app_uninstall_027").to_string();
                 }
             }
             TaskKind::Login => {
                 if self.nav.screen == Screen::Login
                     && matches!(self.pages.login.step, LoginStep::Waiting { .. })
                 {
-                    self.pages.login.step = LoginStep::Failed(format!("{label}线程意外结束"));
+                    self.pages.login.step =
+                        LoginStep::Failed(t!("core_app_uninstall_028", label = label).to_string());
                 }
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.feed.status = t!("core_app_uninstall_029", label = label).to_string();
             }
             TaskKind::JavaInstall | TaskKind::JavaList => {
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.feed.status = t!("core_app_uninstall_030", label = label).to_string();
             }
             TaskKind::Aria2Install => {
                 // The card would otherwise keep its button disabled forever.
                 self.pages.aria2.dep.downloading = false;
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.feed.status = t!("core_app_uninstall_031", label = label).to_string();
             }
             TaskKind::TinyRemapperInstall => {
                 // Same: a dead worker must not leave the card stuck on 下载中.
                 self.pages.tiny_remapper.dep.downloading = false;
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.feed.status = t!("core_app_uninstall_032", label = label).to_string();
             }
             TaskKind::ArthasInstall => {
                 // Arthas is optional, but its card still owns the button.
                 self.pages.arthas.dep.downloading = false;
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.feed.status = t!("core_app_uninstall_033", label = label).to_string();
             }
             TaskKind::ArthasLatest => {
                 // Otherwise the card would keep saying it is still checking.
                 self.pages.arthas.fetching = false;
-                self.pages.arthas.latest_error = Some(format!("{label}线程意外结束"));
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.pages.arthas.latest_error =
+                    Some(t!("core_app_uninstall_034", label = label).to_string());
+                self.feed.status = t!("core_app_uninstall_035", label = label).to_string();
             }
             TaskKind::Disk => {
                 self.pages.disk.busy = false;
-                self.feed.status = "磁盘清理：后台任务意外结束".to_string();
+                self.feed.status = t!("core_app_uninstall_036").to_string();
             }
             TaskKind::Game => {
-                self.feed.status = "游戏进程：等待线程意外结束".to_string();
+                self.feed.status = t!("core_app_uninstall_037").to_string();
             }
             TaskKind::Aot => {
                 // A dead training thread would otherwise keep the button
                 // answering "已有 AOT 训练在进行" for the rest of the session.
                 if self.pages.aot.training.take().is_some() {
                     self.pages.aot.assembling = false;
-                    self.feed.status = format!("{label}：后台任务意外结束");
+                    self.feed.status = t!("core_app_uninstall_038", label = label).to_string();
                 }
             }
             TaskKind::ModSearch => {
                 self.pages.mods.list.searching = false;
-                self.pages.mods.list.error = Some(format!("{label}线程意外结束"));
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.pages.mods.list.error =
+                    Some(t!("core_app_uninstall_039", label = label).to_string());
+                self.feed.status = t!("core_app_uninstall_040", label = label).to_string();
             }
             TaskKind::ModVersions => {
                 self.pages.mods.list.loading_versions = false;
-                self.pages.mods.list.error = Some(format!("{label}线程意外结束"));
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.pages.mods.list.error =
+                    Some(t!("core_app_uninstall_041", label = label).to_string());
+                self.feed.status = t!("core_app_uninstall_042", label = label).to_string();
             }
             TaskKind::ModInstall => {
                 self.pages.mods.installing = false;
-                self.pages.mods.list.error = Some(format!("{label}线程意外结束"));
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.pages.mods.list.error =
+                    Some(t!("core_app_uninstall_043", label = label).to_string());
+                self.feed.status = t!("core_app_uninstall_044", label = label).to_string();
             }
             TaskKind::PackSearch => {
                 self.pages.modpacks.list.searching = false;
-                self.pages.modpacks.list.error = Some(format!("{label}线程意外结束"));
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.pages.modpacks.list.error =
+                    Some(t!("core_app_uninstall_045", label = label).to_string());
+                self.feed.status = t!("core_app_uninstall_046", label = label).to_string();
             }
             TaskKind::PackVersions => {
                 self.pages.modpacks.list.loading_versions = false;
-                self.pages.modpacks.list.error = Some(format!("{label}线程意外结束"));
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.pages.modpacks.list.error =
+                    Some(t!("core_app_uninstall_047", label = label).to_string());
+                self.feed.status = t!("core_app_uninstall_048", label = label).to_string();
             }
             TaskKind::PackExport => {
-                self.feed.status = format!("{label}：后台任务意外结束");
+                self.feed.status = t!("core_app_uninstall_049", label = label).to_string();
             }
             TaskKind::Versions
             | TaskKind::Sweep
@@ -429,7 +465,11 @@ impl App {
         }
         // The status may already describe something else; only append when it is
         // still the uninstall this sweep belongs to.
-        if self.feed.status.starts_with("已卸载") {
+        if self
+            .feed
+            .status
+            .starts_with(t!("core_app_uninstall_050").as_ref())
+        {
             self.feed.status.push_str(&note);
         }
     }

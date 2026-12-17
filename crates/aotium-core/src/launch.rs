@@ -123,7 +123,7 @@ impl Credentials {
             .and_then(|value| value.as_i64())
             .unwrap_or(0);
         if expires <= now_ms() {
-            return Err(Error::invalid("已保存的登录令牌已过期，请重新登录"));
+            return Err(Error::invalid(t!("core_launch_001").to_string()));
         }
         Self::from_document(&document)
     }
@@ -131,11 +131,11 @@ impl Credentials {
     fn from_document(doc: &serde_json::Value) -> Result<Self> {
         let player = doc
             .get("player")
-            .ok_or_else(|| Error::invalid("凭据缺少 player 字段"))?;
+            .ok_or_else(|| Error::invalid(t!("core_launch_002").to_string()))?;
         let username = player
             .get("name")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| Error::invalid("凭据缺少玩家名"))?
+            .ok_or_else(|| Error::invalid(t!("core_launch_003").to_string()))?
             .to_string();
         let uuid = player
             .get("uuid")
@@ -146,11 +146,11 @@ impl Credentials {
         let token = doc
             .get("session")
             .and_then(|s| s.get("minecraft_token"))
-            .ok_or_else(|| Error::missing("该账户没有 Minecraft 令牌，请重新登录"))?;
+            .ok_or_else(|| Error::missing(t!("core_launch_004").to_string()))?;
         let access_token = token
             .get("access_token")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| Error::invalid("令牌缺少 access_token"))?
+            .ok_or_else(|| Error::invalid(t!("core_launch_005").to_string()))?
             .to_string();
 
         Ok(Credentials {
@@ -172,9 +172,14 @@ impl Credentials {
 
 /// Read and parse one account document.
 fn read_document(path: &Path) -> Result<serde_json::Value> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| Error::io(format!("读取凭据 {}", path.display()), error))?;
-    serde_json::from_str(&text).map_err(|error| Error::invalid(format!("凭据格式错误: {error}")))
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        Error::io(
+            t!("core_launch_006", arg1 = path.display()).to_string(),
+            error,
+        )
+    })?;
+    serde_json::from_str(&text)
+        .map_err(|error| Error::invalid(t!("core_launch_007", error = error).to_string()))
 }
 
 /// Everything the launcher lets a user tune for now.
@@ -285,11 +290,13 @@ pub enum ScriptEvent {
 }
 
 /// The file name the save dialog suggests, per platform.
-pub const SCRIPT_NAME: &str = if cfg!(windows) {
-    "启动.cmd"
-} else {
-    "启动.sh"
-};
+pub fn script_name() -> String {
+    if cfg!(windows) {
+        t!("core_launch_008").to_string()
+    } else {
+        t!("core_launch_009").to_string()
+    }
+}
 
 /// The suffix a script needs when the chosen name has none.
 pub const SCRIPT_EXT: &str = if cfg!(windows) { "cmd" } else { "sh" };
@@ -365,8 +372,12 @@ pub fn spawn_script(
 /// script keeps the game attached to a console, which is what a player chasing
 /// a crash wants to see.
 pub fn write_script(command: &Command, path: &Path) -> Result<()> {
-    std::fs::write(path, format_script(command))
-        .map_err(|error| Error::io(format!("无法写入 {}", path.display()), error))?;
+    std::fs::write(path, format_script(command)).map_err(|error| {
+        Error::io(
+            t!("core_launch_010", arg1 = path.display()).to_string(),
+            error,
+        )
+    })?;
     crate::fsutil::mark_executable(path);
     Ok(())
 }
@@ -505,7 +516,7 @@ pub fn spawn_game(
             }
             Err(error) => {
                 let _ = sender.send(GameEvent::Failed {
-                    reason: format!("无法启动 Java：{error}"),
+                    reason: t!("core_launch_011", error = error).to_string(),
                 });
             }
         }
@@ -590,7 +601,7 @@ mod format_tests {
     #[test]
     fn a_written_script_lands_where_it_was_asked_for() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join(SCRIPT_NAME);
+        let path = tmp.path().join(script_name());
         let command = Command {
             exe: PathBuf::from("/jdk/bin/java"),
             args: vec!["-Dx=a b".to_string()],

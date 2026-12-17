@@ -137,8 +137,12 @@ pub async fn resolve(
     client: &reqwest::Client,
 ) -> Result<Option<Mappings>> {
     let dir = cache.join("mappings");
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| Error::io(format!("无法创建 {}", dir.display()), error))?;
+    std::fs::create_dir_all(&dir).map_err(|error| {
+        Error::io(
+            t!("core_mappings_001", arg1 = dir.display()).to_string(),
+            error,
+        )
+    })?;
 
     if target == Target::Calamus {
         return calamus(version, &dir, client).await.map(Some);
@@ -182,7 +186,7 @@ async fn mojang(
             path: tiny,
             from: "official",
             to: "named",
-            label: format!("Mojang 映射 {version}"),
+            label: t!("core_mappings_002", version = version).to_string(),
         });
     }
 
@@ -195,20 +199,35 @@ async fn mojang(
         urls.push(artifact.url.clone());
     }
     let sha1 = (!artifact.sha1.is_empty()).then_some(artifact.sha1.as_str());
-    download(client, &urls, &text_file, sha1, "Mojang 映射").await?;
+    download(
+        client,
+        &urls,
+        &text_file,
+        sha1,
+        t!("core_mappings_003").as_ref(),
+    )
+    .await?;
 
-    let text = std::fs::read_to_string(&text_file)
-        .map_err(|error| Error::io(format!("无法读取 {}", text_file.display()), error))?;
+    let text = std::fs::read_to_string(&text_file).map_err(|error| {
+        Error::io(
+            t!("core_mappings_004", arg1 = text_file.display()).to_string(),
+            error,
+        )
+    })?;
     let converted = proguard_to_tiny(&text)?;
-    crate::fsutil::write_atomic(&tiny, converted.as_bytes(), false)
-        .map_err(|error| Error::io(format!("无法写入 {}", tiny.display()), error))?;
+    crate::fsutil::write_atomic(&tiny, converted.as_bytes(), false).map_err(|error| {
+        Error::io(
+            t!("core_mappings_005", arg1 = tiny.display()).to_string(),
+            error,
+        )
+    })?;
     let _ = std::fs::remove_file(&text_file);
 
     Ok(Mappings {
         path: tiny,
         from: "official",
         to: "named",
-        label: format!("Mojang 映射 {version}"),
+        label: t!("core_mappings_006", version = version).to_string(),
     })
 }
 
@@ -220,30 +239,32 @@ async fn feather(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
             path: tiny,
             from: "official",
             to: "named",
-            label: format!("Feather 映射 {version}"),
+            label: t!("core_mappings_007", version = version).to_string(),
         });
     }
 
-    let metadata = get_text_async(client, FEATHER_METADATA, "Feather 版本索引").await?;
-    let artifact = feather_artifact(&metadata, version).ok_or_else(|| {
-        Error::missing(format!(
-            "Feather 没有 {version} 的映射（只覆盖到 1.14.4，且从 Infdev 起）"
-        ))
-    })?;
+    let metadata =
+        get_text_async(client, FEATHER_METADATA, t!("core_mappings_008").as_ref()).await?;
+    let artifact = feather_artifact(&metadata, version)
+        .ok_or_else(|| Error::missing(t!("core_mappings_009", version = version).to_string()))?;
 
     let dir_url = format!("{FEATHER_REPO}/{}", encode(&artifact));
     let jar_name = format!("feather-{artifact}-mergedv2.jar");
     let jar_url = format!("{dir_url}/{}", encode(&jar_name));
-    let sha1 = get_text_async(client, &format!("{jar_url}.sha1"), "Feather 校验值")
-        .await
-        .ok()
-        .map(|text| {
-            text.split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_string()
-        })
-        .filter(|sha1| sha1.len() == 40);
+    let sha1 = get_text_async(
+        client,
+        &format!("{jar_url}.sha1"),
+        t!("core_mappings_010").as_ref(),
+    )
+    .await
+    .ok()
+    .map(|text| {
+        text.split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    })
+    .filter(|sha1| sha1.len() == 40);
 
     let archive = dir.join(format!(".{version}-feather.jar"));
     download(
@@ -251,21 +272,29 @@ async fn feather(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
         &[jar_url],
         &archive,
         sha1.as_deref(),
-        "Feather 映射",
+        t!("core_mappings_011").as_ref(),
     )
     .await?;
-    let bytes = std::fs::read(&archive)
-        .map_err(|error| Error::io(format!("无法读取 {}", archive.display()), error))?;
+    let bytes = std::fs::read(&archive).map_err(|error| {
+        Error::io(
+            t!("core_mappings_012", arg1 = archive.display()).to_string(),
+            error,
+        )
+    })?;
     let body = extract_mappings(&bytes)?;
-    crate::fsutil::write_atomic(&tiny, &body, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", tiny.display()), error))?;
+    crate::fsutil::write_atomic(&tiny, &body, false).map_err(|error| {
+        Error::io(
+            t!("core_mappings_013", arg1 = tiny.display()).to_string(),
+            error,
+        )
+    })?;
     let _ = std::fs::remove_file(&archive);
 
     Ok(Mappings {
         path: tiny,
         from: "official",
         to: "named",
-        label: format!("Feather 映射 {artifact}"),
+        label: t!("core_mappings_014", artifact = artifact).to_string(),
     })
 }
 
@@ -283,7 +312,7 @@ async fn intermediary(version: &str, dir: &Path, client: &reqwest::Client) -> Re
             path: tiny,
             from: "official",
             to: Target::Intermediary.to(),
-            label: format!("Fabric intermediary {version}"),
+            label: t!("core_mappings_037", version = version).to_string(),
         });
     }
 
@@ -292,7 +321,7 @@ async fn intermediary(version: &str, dir: &Path, client: &reqwest::Client) -> Re
     let sha1 = get_text_async(
         client,
         &format!("{jar_url}.sha1"),
-        "Fabric intermediary 校验值",
+        t!("core_mappings_015").as_ref(),
     )
     .await
     .ok()
@@ -310,21 +339,29 @@ async fn intermediary(version: &str, dir: &Path, client: &reqwest::Client) -> Re
         &[jar_url],
         &archive,
         sha1.as_deref(),
-        "Fabric intermediary 映射",
+        t!("core_mappings_016").as_ref(),
     )
     .await?;
-    let bytes = std::fs::read(&archive)
-        .map_err(|error| Error::io(format!("无法读取 {}", archive.display()), error))?;
+    let bytes = std::fs::read(&archive).map_err(|error| {
+        Error::io(
+            t!("core_mappings_017", arg1 = archive.display()).to_string(),
+            error,
+        )
+    })?;
     let body = extract_mappings(&bytes)?;
-    crate::fsutil::write_atomic(&tiny, &body, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", tiny.display()), error))?;
+    crate::fsutil::write_atomic(&tiny, &body, false).map_err(|error| {
+        Error::io(
+            t!("core_mappings_018", arg1 = tiny.display()).to_string(),
+            error,
+        )
+    })?;
     let _ = std::fs::remove_file(&archive);
 
     Ok(Mappings {
         path: tiny,
         from: "official",
         to: Target::Intermediary.to(),
-        label: format!("Fabric intermediary {version}"),
+        label: t!("core_mappings_037", version = version).to_string(),
     })
 }
 
@@ -338,15 +375,24 @@ async fn intermediary(version: &str, dir: &Path, client: &reqwest::Client) -> Re
 async fn calamus(version: &str, dir: &Path, client: &reqwest::Client) -> Result<Mappings> {
     let generation = crate::ornithe::GENERATION;
     let tiny = dir.join(format!("{version}-calamus-gen{generation}.tiny"));
-    let label = format!("Calamus gen{generation} {version}");
+    let label = t!(
+        "core_mappings_038",
+        generation = generation,
+        version = version
+    )
+    .to_string();
     if tiny.is_file() {
         // The source namespace differs per version (`official`, or
         // `clientOfficial` before the 1.3 split), so a cached file still has to
         // be read rather than assumed.
-        let cached = std::fs::read(&tiny)
-            .map_err(|error| Error::io(format!("无法读取 {}", tiny.display()), error))?;
+        let cached = std::fs::read(&tiny).map_err(|error| {
+            Error::io(
+                t!("core_mappings_019", arg1 = tiny.display()).to_string(),
+                error,
+            )
+        })?;
         let source = source_namespace(&cached).ok_or_else(|| {
-            Error::invalid(format!("Calamus 的 {version} 映射没有可用的来源命名空间"))
+            Error::invalid(t!("core_mappings_020", version = version).to_string())
         })?;
         return Ok(Mappings {
             path: tiny,
@@ -359,9 +405,9 @@ async fn calamus(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
     // A repair in a fresh process has not seen the picker's fetch.
     crate::ornithe::ensure_supported(client).await?;
     if !crate::ornithe::supported(version) {
-        return Err(Error::missing(format!(
-            "Ornithe 没有 {version} 的映射（Calamus 覆盖不到这个版本）"
-        )));
+        return Err(Error::missing(
+            t!("core_mappings_021", version = version).to_string(),
+        ));
     }
 
     let artifact = if generation == 1 {
@@ -372,16 +418,20 @@ async fn calamus(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
     let dir_url = format!("{CALAMUS_REPO}/{artifact}/{version}");
     let jar_name = format!("{artifact}-{version}-v2.jar");
     let jar_url = format!("{dir_url}/{jar_name}");
-    let sha1 = get_text_async(client, &format!("{jar_url}.sha1"), "Calamus 校验值")
-        .await
-        .ok()
-        .map(|text| {
-            text.split_whitespace()
-                .next()
-                .unwrap_or_default()
-                .to_string()
-        })
-        .filter(|sha1| sha1.len() == 40);
+    let sha1 = get_text_async(
+        client,
+        &format!("{jar_url}.sha1"),
+        t!("core_mappings_022").as_ref(),
+    )
+    .await
+    .ok()
+    .map(|text| {
+        text.split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    })
+    .filter(|sha1| sha1.len() == 40);
 
     let archive = dir.join(format!(".{version}-calamus.jar"));
     download(
@@ -389,22 +439,27 @@ async fn calamus(version: &str, dir: &Path, client: &reqwest::Client) -> Result<
         &[jar_url],
         &archive,
         sha1.as_deref(),
-        "Calamus 映射",
+        t!("core_mappings_023").as_ref(),
     )
     .await?;
-    let bytes = std::fs::read(&archive)
-        .map_err(|error| Error::io(format!("无法读取 {}", archive.display()), error))?;
+    let bytes = std::fs::read(&archive).map_err(|error| {
+        Error::io(
+            t!("core_mappings_024", arg1 = archive.display()).to_string(),
+            error,
+        )
+    })?;
     let body = extract_mappings(&bytes)?;
     // Before 1.3 the client and server jars were obfuscated separately, and
     // Calamus names those two sides `clientOfficial`/`serverOfficial` instead of
     // a single `official`. A client jar comes from the client side.
-    let source = source_namespace(&body).ok_or_else(|| {
-        Error::invalid(format!(
-            "Calamus 的 {version} 映射没有可用的来源命名空间（需要 official 或 clientOfficial）"
-        ))
+    let source = source_namespace(&body)
+        .ok_or_else(|| Error::invalid(t!("core_mappings_025", version = version).to_string()))?;
+    crate::fsutil::write_atomic(&tiny, &body, false).map_err(|error| {
+        Error::io(
+            t!("core_mappings_026", arg1 = tiny.display()).to_string(),
+            error,
+        )
     })?;
-    crate::fsutil::write_atomic(&tiny, &body, false)
-        .map_err(|error| Error::io(format!("无法写入 {}", tiny.display()), error))?;
     let _ = std::fs::remove_file(&archive);
 
     Ok(Mappings {
@@ -517,7 +572,9 @@ pub fn proguard_to_tiny(text: &str) -> Result<String> {
             // `25:26:void method(int,java.lang.String)`
             let signature = strip_line_numbers(left);
             let (returns, rest) = signature.split_once(' ').ok_or_else(|| {
-                Error::invalid(format!("ProGuard 第 {number} 行无法解析：{member}"))
+                Error::invalid(
+                    t!("core_mappings_027", number = number, member = member).to_string(),
+                )
             })?;
             let name = rest.split('(').next().unwrap_or(rest).trim();
             let params = &rest[name.len()..];
@@ -534,7 +591,9 @@ pub fn proguard_to_tiny(text: &str) -> Result<String> {
         } else {
             // `int field` / `com.example.Type[] field`
             let (kind, name) = left.rsplit_once(' ').ok_or_else(|| {
-                Error::invalid(format!("ProGuard 第 {number} 行无法解析：{member}"))
+                Error::invalid(
+                    t!("core_mappings_028", number = number, member = member).to_string(),
+                )
             })?;
             out.push_str(&format!(
                 "\tf\t{}\t{official}\t{name}\n",
@@ -613,13 +672,13 @@ fn slash(name: &str) -> String {
 /// Pull `mappings/mappings.tiny` out of a `-mergedv2.jar`.
 pub fn extract_mappings(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
-        .map_err(|error| Error::invalid(format!("映射压缩包无法打开：{error}")))?;
+        .map_err(|error| Error::invalid(t!("core_mappings_029", error = error).to_string()))?;
     let mut entry = archive
         .by_name("mappings/mappings.tiny")
-        .map_err(|_| Error::missing("映射压缩包里没有 mappings/mappings.tiny"))?;
+        .map_err(|_| Error::missing(t!("core_mappings_030").to_string()))?;
     let mut body = Vec::new();
     std::io::Read::read_to_end(&mut entry, &mut body)
-        .map_err(|error| Error::io("无法读取映射", error))?;
+        .map_err(|error| Error::io(t!("core_mappings_031").to_string(), error))?;
     Ok(body)
 }
 
@@ -641,37 +700,43 @@ async fn download(
         let response = match client.get(url).send().await {
             Ok(response) if response.status().is_success() => response,
             Ok(response) => {
-                last = format!("{url} → HTTP {}", response.status());
+                last = t!("core_http_013", url = url, status = response.status()).to_string();
                 continue;
             }
             Err(error) => {
-                last = format!("{url}：{error}");
+                last = t!("core_mappings_032", url = url, error = error).to_string();
                 continue;
             }
         };
         let bytes = match response.bytes().await {
             Ok(bytes) => bytes,
             Err(error) => {
-                last = format!("{url}：读取响应失败：{error}");
+                last = t!("core_mappings_033", url = url, error = error).to_string();
                 continue;
             }
         };
-        crate::fsutil::write_atomic(dest, &bytes, false)
-            .map_err(|error| Error::io(format!("无法写入 {}", dest.display()), error))?;
+        crate::fsutil::write_atomic(dest, &bytes, false).map_err(|error| {
+            Error::io(
+                t!("core_mappings_034", arg1 = dest.display()).to_string(),
+                error,
+            )
+        })?;
         match sha1 {
             Some(expected)
                 if !crate::fsutil::sha1_file(dest)
                     .is_ok_and(|actual| actual.eq_ignore_ascii_case(expected)) =>
             {
                 let _ = std::fs::remove_file(dest);
-                last = format!("{url}：SHA-1 不匹配");
+                last = t!("core_mappings_035", url = url).to_string();
                 continue;
             }
             _ => return Ok(()),
         }
     }
     let _ = std::fs::remove_file(dest);
-    Err(Error::network(format!("{what}下载失败：{last}")))
+    Err(Error::network(
+        t!("core_mappings_036", what = what, last = last).to_string(),
+    ))
 }
 
 #[cfg(test)]

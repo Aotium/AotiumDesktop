@@ -188,7 +188,13 @@ impl Launcher {
                                 .text_color(rgb(colors.text_secondary))
                                 .child(length),
                         )
-                        .children((!present).then(|| chip(colors, "缺失", colors.status_danger))),
+                        .children((!present).then(|| {
+                            chip(
+                                colors,
+                                t!("gui_screens_music_001").to_string(),
+                                colors.status_danger,
+                            )
+                        })),
                 );
             }
         } else if music.versions.is_empty() {
@@ -212,23 +218,24 @@ impl Launcher {
         let (count, summary) = match library {
             Some(library) => {
                 let missing = library.missing();
-                let summary = format!(
-                    "{}，{}{}",
-                    library.version,
-                    discover::human_size(library.total_size()),
-                    if missing > 0 {
-                        format!("，缺 {missing} 个文件")
+                let summary = t!(
+                    "gui_screens_music_007",
+                    arg1 = library.version,
+                    arg2 = discover::human_size(library.total_size()),
+                    arg3 = if missing > 0 {
+                        t!("gui_screens_music_002", missing = missing).to_string()
                     } else {
                         String::new()
                     }
-                );
+                )
+                .to_string();
                 (library.tracks.len(), summary)
             }
-            None => (0, "没有可列出的曲目".to_string()),
+            None => (0, t!("gui_screens_music_003").to_string()),
         };
 
-        let versions_title = format!("版本 {}", music.versions.len());
-        let tracks_title = format!("曲目 {count}");
+        let versions_title = t!("gui_screens_music_004", arg1 = music.versions.len()).to_string();
+        let tracks_title = t!("gui_screens_music_005", count = count).to_string();
 
         div()
             .v_flex()
@@ -240,7 +247,7 @@ impl Launcher {
                     .h_flex()
                     .items_center()
                     .gap(px(space::MD))
-                    .child(screen_title(colors, "音乐"))
+                    .child(screen_title(colors, &t!("gui_screens_music_006")))
                     .child(
                         div()
                             .text_size(px(font::CAPTION))

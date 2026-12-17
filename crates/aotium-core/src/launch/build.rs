@@ -143,7 +143,7 @@ pub(super) fn prepare_inner(
     let runtimes = options
         .runtimes
         .clone()
-        .ok_or_else(|| Error::internal("没有配置 Java 依赖目录"))?;
+        .ok_or_else(|| Error::internal(t!("core_launch_build_001").to_string()))?;
     let version_dir = root.join("versions").join(version_dir_name);
     // A finished AOT training run stores the exact JVM build it used. Launching
     // with a different JVM would make the cache silently unusable, so the cache
@@ -172,10 +172,7 @@ pub(super) fn prepare_inner(
         selection.unsigned_jar.clone()
     } else {
         client_jar(&version_dir, version_dir_name, &merged.parents).ok_or_else(|| {
-            Error::missing(format!(
-                "缺少客户端 jar：{}（重新安装这个版本）",
-                version_dir.display()
-            ))
+            Error::missing(t!("core_launch_build_002", arg1 = version_dir.display()).to_string())
         })?
     };
 
@@ -195,9 +192,9 @@ pub(super) fn prepare_inner(
         }
     }
     if missing > 0 {
-        return Err(Error::missing(format!(
-            "{missing} 个依赖文件缺失（重新安装这个版本）"
-        )));
+        return Err(Error::missing(
+            t!("core_launch_build_003", missing = missing).to_string(),
+        ));
     }
     // Libraries first, then the game jar: the usual class path order.
     let mut classpath: Vec<PathBuf> = libraries;

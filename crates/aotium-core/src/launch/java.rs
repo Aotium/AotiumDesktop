@@ -66,26 +66,37 @@ pub fn find_java(runtimes: &Path) -> Result<(PathBuf, u32)> {
     let found = crate::java::installed_runtimes(runtimes);
     let Some(runtime) = found.iter().find(|runtime| runtime.jdk) else {
         return Err(Error::missing(if found.is_empty() {
-            format!(
-                "还没有下载 Java {FEATURE} EA JDK（去依赖页装一个，{}）",
-                runtimes.display()
+            t!(
+                "core_launch_java_001",
+                FEATURE = FEATURE,
+                arg1 = runtimes.display()
             )
+            .to_string()
         } else {
-            format!("依赖页里的 Java {FEATURE} 是 JRE，不是启动器需要的 JDK（到依赖页重新下载）")
+            t!("core_launch_java_002", FEATURE = FEATURE).to_string()
         }));
     };
     let (path, major) = (runtime.java.clone(), runtime.major);
 
     match probe_java(&path) {
         Some(probed) if probed == major => Ok((path, probed)),
-        Some(probed) => Err(Error::invalid(format!(
-            "{} 报告自己是 Java {probed}，但目录写着 Java {major}（到依赖页重新下载）",
-            path.display()
-        ))),
-        None => Err(Error::invalid(format!(
-            "{} 跑不起来（到依赖页重新下载 Java {FEATURE} EA JDK）",
-            path.display()
-        ))),
+        Some(probed) => Err(Error::invalid(
+            t!(
+                "core_launch_java_003",
+                arg1 = path.display(),
+                probed = probed,
+                major = major
+            )
+            .to_string(),
+        )),
+        None => Err(Error::invalid(
+            t!(
+                "core_launch_java_004",
+                arg1 = path.display(),
+                FEATURE = FEATURE
+            )
+            .to_string(),
+        )),
     }
 }
 

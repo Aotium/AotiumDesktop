@@ -11,13 +11,13 @@ pub fn clear_cache(cache: &Path) -> CacheSweep {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return CacheSweep {
-                skipped: Some("缓存目录不存在".to_string()),
+                skipped: Some(t!("core_cleanup_maintenance_001").to_string()),
                 ..CacheSweep::default()
             };
         }
         Err(error) => {
             return CacheSweep {
-                skipped: Some(format!("无法读取缓存目录（{error}）")),
+                skipped: Some(t!("core_cleanup_maintenance_002", error = error).to_string()),
                 ..CacheSweep::default()
             };
         }

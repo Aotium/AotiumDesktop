@@ -121,7 +121,7 @@ impl Error {
     /// button: the user has to know that pressing the key again is reasonable.
     pub fn user_message(&self) -> String {
         if self.is_transient() {
-            format!("{self}（网络或磁盘暂时不可用，可以重试）")
+            t!("core_error_001", arg1 = self).to_string()
         } else {
             self.to_string()
         }
@@ -174,7 +174,7 @@ impl StdError for Error {
 
 impl From<io::Error> for Error {
     fn from(source: io::Error) -> Self {
-        Self::io("I/O 错误", source)
+        Self::io(t!("core_error_002").to_string(), source)
     }
 }
 
