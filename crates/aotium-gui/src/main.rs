@@ -831,6 +831,6 @@ fn main() {
                 view.clone()
             },
         )
-        .expect("failed to open the Aotium window");
+        .detach_and_log_err(cx);
     });
 }
