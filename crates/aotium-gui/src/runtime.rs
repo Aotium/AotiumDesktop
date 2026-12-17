@@ -578,7 +578,7 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Write `配置.toml` when a persisted field changed.
+    /// Write `config.toml` when a persisted field changed.
     ///
     /// Theme and account are changed by state-machine actions that do not touch
     /// the disk, so this is the one place every front-end path already goes

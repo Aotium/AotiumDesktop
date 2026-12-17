@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 /// The kind-of-release filter above the version list.
 ///
-/// Persisted in `配置.toml`, so the spelling of each variant is part of the
+/// Persisted in `config.toml`, so the spelling of each variant is part of the
 /// file format: renaming one would silently reset the picker for existing
 /// installations.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -502,7 +502,7 @@ impl App {
             return;
         }
         self.pages.download.filter = filter;
-        // Remember the choice in `配置.toml`: the next start opens on the same
+        // Remember the choice in `config.toml`: the next start opens on the same
         // kind the user left the picker on.
         self.config.settings.download_filter = filter;
         self.pages.download.apply_filter();

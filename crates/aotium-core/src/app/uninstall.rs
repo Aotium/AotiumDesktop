@@ -392,7 +392,7 @@ impl App {
         self.library.account = account;
     }
 
-    /// Restore the account recorded in `配置.toml`.
+    /// Restore the account recorded in `config.toml`.
     ///
     /// A config naming a file the user has since deleted is not an error: the
     /// startup default (the newest account) stays, and the stale name is

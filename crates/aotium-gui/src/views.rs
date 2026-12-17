@@ -157,7 +157,7 @@ pub(crate) struct ModpacksView {
 #[derive(Default)]
 pub(crate) struct SettingsView {
     /// The GitHub proxy field. Kept separate from `state.settings` so typing
-    /// only reaches 配置.toml after "保存".
+    /// only reaches config.toml after "保存".
     pub(crate) github_proxy: Field<InputState>,
     /// The accent hex field; presets and Apply write the canonical value into it.
     pub(crate) accent: Field<InputState>,

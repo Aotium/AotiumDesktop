@@ -1,4 +1,4 @@
-//! `data/配置.toml` — state that should outlive a run.
+//! `data/config.toml` — state that should outlive a run.
 //!
 //! Only things the launcher genuinely owns live here: the heap size, the window
 //! size, the color theme and accent color, the sidebar's width (names or icons
@@ -131,7 +131,7 @@ impl Settings {
 
     /// Where the file lives under the portable data root.
     pub fn path(data_root: &Path) -> std::path::PathBuf {
-        data_root.join("配置.toml")
+        data_root.join("config.toml")
     }
 }
 
@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_the_defaults_without_complaint() {
-        let (settings, note) = load(Path::new("/nonexistent/配置.toml"));
+        let (settings, note) = load(Path::new("/nonexistent/config.toml"));
         assert_eq!(settings, Settings::default());
         assert!(note.is_none());
     }

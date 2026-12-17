@@ -7,7 +7,7 @@
 //! - [`Env`] — paths and the download source. Written once by `main`, read-only
 //!   after that. There is one copy, so no two modules can disagree about where
 //!   the versions live.
-//! - [`Config`] — the preferences that get written back to `配置.toml`.
+//! - [`Config`] — the preferences that get written back to `config.toml`.
 //! - [`Library`] — what a scan of the disk found and which of it is selected.
 //! - [`Feed`] — the status line and the log pane, the one place text is appended
 //!   to for the user to read.
@@ -83,7 +83,7 @@ impl Env {
 /// The preferences the launcher writes back to disk.
 #[derive(Debug, Clone, Default)]
 pub struct Config {
-    /// `data/配置.toml`: heap, window size, theme, account, GitHub proxy.
+    /// `data/config.toml`: heap, window size, theme, account, GitHub proxy.
     pub settings: Settings,
     /// Launch tuning, applied to the next launch.
     pub launch_options: launch::Options,

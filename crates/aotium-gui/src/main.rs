@@ -117,7 +117,7 @@ struct GuiPaths {
     dependencies: std::path::PathBuf,
 }
 
-/// `data/配置.toml` and the value last written to it.
+/// `data/config.toml` and the value last written to it.
 ///
 /// Keeping the last written value next to the path it was written to is what
 /// lets a repaint that changes nothing skip the write.

@@ -1,6 +1,6 @@
 //! One launcher per data directory.
 //!
-//! Two instances sharing `data/` race on the log file, `配置.toml`, the download
+//! Two instances sharing `data/` race on the log file, `config.toml`, the download
 //! cache and the version tree — and an uninstall sweep in one deletes files the
 //! other is still reading. The coordination in [`crate::task`] is a process-local
 //! `RwLock`, so it cannot see the other window.

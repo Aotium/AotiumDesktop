@@ -509,7 +509,7 @@ pub use self::env::{Config, Env, Feed, Library, Nav, Pages};
 pub struct App {
     /// Paths and download source. Read-only after construction.
     pub env: Env,
-    /// Preferences that get written back to `配置.toml`.
+    /// Preferences that get written back to `config.toml`.
     pub config: Config,
     /// What the last scan found, and which row is selected.
     pub library: Library,

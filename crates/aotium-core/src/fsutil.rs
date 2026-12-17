@@ -124,13 +124,13 @@ mod tests {
     #[test]
     fn the_target_is_replaced_and_no_temporary_file_is_left() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("配置.toml");
+        let path = tmp.path().join("config.toml");
         std::fs::write(&path, b"old").unwrap();
 
         write_atomic(&path, b"new", false).unwrap();
 
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
-        assert!(!tmp.path().join("配置.toml.tmp").exists());
+        assert!(!tmp.path().join("config.toml.tmp").exists());
     }
 
     #[test]
