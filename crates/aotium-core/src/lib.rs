@@ -22,6 +22,8 @@ pub mod error;
 pub mod fabric_api;
 pub mod fastmenu;
 pub mod fsutil;
+#[cfg(target_os = "linux")]
+pub mod gamescope;
 pub mod http;
 pub mod install;
 pub mod instance;

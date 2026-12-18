@@ -279,6 +279,7 @@ fn signing_in_twice_keeps_both_sessions_and_the_new_one_wins() {
 #[test]
 fn launching_refreshes_the_active_session_not_the_first_with_that_name() {
     let (_tmp, mut app) = with_two_steves();
+    essentials_ready(&mut app);
     app.request_launch();
     let file = refresh_effect(&app).expect("a refresh was requested");
     assert!(
@@ -336,7 +337,7 @@ fn failure_event_shows_the_reason() {
 }
 
 #[test]
-fn launching_without_a_managed_runtime_says_where_to_get_one() {
+fn launching_without_a_managed_runtime_opens_the_dependencies_page() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("game");
     // A profile that parses, so the only thing missing is the runtime.
@@ -356,21 +357,15 @@ fn launching_without_a_managed_runtime_says_where_to_get_one() {
     let mut app = App::new(&root, "/acc", scanned, vec![]);
     app.set_runtimes(tmp.path().join("dependencies").join("java"));
     app.start_game(launch::Credentials::offline("Steve"));
-    let (dir, credentials) =
-        launch_effect(&mut app).expect("the launch is handed to the main loop");
-    for event in launch::spawn_game(
-        app.env.root.clone(),
-        dir,
-        credentials,
-        app.config.launch_options.clone(),
-    ) {
-        app.handle_game_event(event);
-    }
-    assert_eq!(app.feed.status, "启动失败");
+    assert_eq!(app.nav.screen, Screen::Java, "the dependency page opens");
     assert!(
-        app.feed.log.iter().any(|line| line.contains("依赖页")),
-        "the log points at the dependency page: {:?}",
-        app.feed.log
+        launch_effect(&mut app).is_none(),
+        "no launch may start while an essential dependency is missing"
+    );
+    assert!(
+        app.feed.status.contains("JDK 28"),
+        "the status names the missing dependency: {}",
+        app.feed.status
     );
 }
 
@@ -544,6 +539,7 @@ fn an_offline_account_launches_without_a_refresh() {
     let accounts = tmp.path().join("credentials/accounts");
     let (file, copy) = crate::accounts::save_offline(&accounts, "中文名").unwrap();
     let mut app = App::new(tmp.path(), &accounts, vec![version("1.20.1")], Vec::new());
+    essentials_ready(&mut app);
     app.library.account = Account::Offline {
         name: "中文名".to_string(),
         copy,

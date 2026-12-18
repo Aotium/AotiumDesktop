@@ -158,6 +158,12 @@ pub enum Effect {
         build: crate::aria2::Build,
         proxy: String,
     },
+    /// Download the pinned gamescope AppImage for this Linux architecture.
+    #[cfg(target_os = "linux")]
+    InstallGamescope {
+        build: crate::gamescope::Build,
+        proxy: String,
+    },
     /// Download the pinned TinyRemapper jar from Fabric's Maven.
     InstallTinyRemapper,
     /// Read the newest Aotium/Arthas `release.json`, through this proxy.
@@ -319,6 +325,9 @@ pub enum TaskKind {
     JavaInstall,
     /// The aria2 binary download.
     Aria2Install,
+    /// The gamescope AppImage download.
+    #[cfg(target_os = "linux")]
+    GamescopeInstall,
     /// The TinyRemapper jar download.
     TinyRemapperInstall,
     /// The optional Arthas archive download.
@@ -373,6 +382,8 @@ impl TaskKind {
             TaskKind::JavaList => t!("core_app_mod_007").to_string(),
             TaskKind::JavaInstall => t!("core_app_mod_008").to_string(),
             TaskKind::Aria2Install => t!("core_app_mod_009").to_string(),
+            #[cfg(target_os = "linux")]
+            TaskKind::GamescopeInstall => t!("core_app_mod_032").to_string(),
             TaskKind::TinyRemapperInstall => t!("core_app_mod_010").to_string(),
             TaskKind::ArthasInstall => t!("core_app_mod_011").to_string(),
             TaskKind::ArthasLatest => t!("core_app_mod_012").to_string(),
@@ -484,6 +495,8 @@ mod arthas;
 mod browse;
 mod disk;
 mod download;
+#[cfg(target_os = "linux")]
+mod gamescope;
 mod java;
 mod login;
 mod modpacks;
@@ -499,6 +512,8 @@ pub use self::disk::DiskUi;
 pub use self::download::{
     Blocked, BlockedOn, DownloadStage, DownloadUi, InstallSummary, RepairSummary, VersionFilter,
 };
+#[cfg(target_os = "linux")]
+pub use self::gamescope::GamescopeUi;
 pub use self::java::{JavaStage, JavaUi};
 pub use self::login::{LoginStep, LoginUi};
 pub use self::modpacks::ModpacksUi;

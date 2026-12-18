@@ -120,6 +120,10 @@ pub struct Settings {
     /// itself is compiled out.
     #[cfg(target_os = "linux")]
     pub disable_sandbox: bool,
+    /// Do not run the sandboxed game through Gamescope. Defaults to false:
+    /// Gamescope is used unless the user explicitly opts out.
+    #[cfg(target_os = "linux")]
+    pub disable_gamescope: bool,
     /// The kind filter last chosen on the download screen (全部 / 正式版 /
     /// 快照 / 旧版). The search text is deliberately not persisted: a leftover
     /// query would make the next visit look like an empty version list.
@@ -144,6 +148,8 @@ impl Default for Settings {
             show_player_model: true,
             #[cfg(target_os = "linux")]
             disable_sandbox: false,
+            #[cfg(target_os = "linux")]
+            disable_gamescope: false,
             download_filter: crate::app::VersionFilter::All,
             account: String::new(),
         }
@@ -329,7 +335,10 @@ mod tests {
         assert_eq!(settings, Settings::default());
         assert!(note.is_none());
         #[cfg(target_os = "linux")]
-        assert!(!settings.disable_sandbox, "the sandbox is on by default");
+        {
+            assert!(!settings.disable_sandbox, "the sandbox is on by default");
+            assert!(!settings.disable_gamescope, "Gamescope is on by default");
+        }
     }
 
     #[test]
@@ -349,6 +358,8 @@ mod tests {
             show_player_model: false,
             #[cfg(target_os = "linux")]
             disable_sandbox: true,
+            #[cfg(target_os = "linux")]
+            disable_gamescope: true,
             download_filter: crate::app::VersionFilter::Snapshot,
             account: "Steve (1).json".into(),
         };
@@ -360,7 +371,10 @@ mod tests {
         assert!(text.contains("accent = \"#C7534E\""), "{text}");
         assert!(text.contains("language = \"en_us\""), "{text}");
         #[cfg(target_os = "linux")]
-        assert!(text.contains("disable_sandbox = true"), "{text}");
+        {
+            assert!(text.contains("disable_sandbox = true"), "{text}");
+            assert!(text.contains("disable_gamescope = true"), "{text}");
+        }
         assert!(!path.with_extension("toml.tmp").exists());
     }
 
@@ -484,6 +498,17 @@ mod tests {
         let (settings, note) = load(&path);
         assert_eq!(settings, Settings::default());
         assert!(note.unwrap().contains("解析失败"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_old_use_gamescope_key_does_not_turn_gamescope_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = Settings::path(tmp.path());
+        std::fs::write(&path, "version = 1\nuse_gamescope = false\n").unwrap();
+        let (settings, note) = load(&path);
+        assert!(note.is_none(), "{note:?}");
+        assert!(!settings.disable_gamescope, "Gamescope stays on by default");
     }
 
     #[test]

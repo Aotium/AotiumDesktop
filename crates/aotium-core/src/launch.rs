@@ -197,6 +197,13 @@ pub struct Options {
     /// Disable the Linux bubblewrap sandbox. Defaults to false (sandbox on).
     #[cfg(target_os = "linux")]
     pub disable_sandbox: bool,
+    /// Do not run the sandboxed game under Gamescope; use the direct display
+    /// fallback instead. Defaults to false (Gamescope on).
+    #[cfg(target_os = "linux")]
+    pub disable_gamescope: bool,
+    /// Path to `data/dependencies/gamescope/gamescope.AppImage`.
+    #[cfg(target_os = "linux")]
+    pub gamescope: Option<PathBuf>,
     /// The launcher binary, re-executed with a hidden flag as the single-threaded
     /// sandbox helper. Only the GUI sets this; tests without it spawn directly.
     #[cfg(target_os = "linux")]
@@ -213,6 +220,10 @@ impl Default for Options {
             runtimes: None,
             #[cfg(target_os = "linux")]
             disable_sandbox: false,
+            #[cfg(target_os = "linux")]
+            disable_gamescope: false,
+            #[cfg(target_os = "linux")]
+            gamescope: None,
             #[cfg(target_os = "linux")]
             sandbox_helper: None,
         }
@@ -489,14 +500,35 @@ pub(crate) fn process_command(
     cwd: &Path,
     options: &Options,
     die_with_parent: bool,
-) -> (std::process::Command, Option<Vec<u8>>) {
+) -> Result<(std::process::Command, Option<Vec<u8>>)> {
     #[cfg(target_os = "linux")]
     if let Some(helper) =
         crate::sandbox::enabled(options.disable_sandbox, options.sandbox_helper.as_deref())
     {
+        if !options.disable_gamescope {
+            let gamescope = options
+                .gamescope
+                .as_deref()
+                .filter(|path| path.is_file())
+                .ok_or_else(|| Error::missing(t!("core_launch_012").to_string()))?;
+            let (command, config) =
+                crate::sandbox::wrapped_gamescope_command(crate::sandbox::GamescopeLaunch {
+                    helper,
+                    gamescope,
+                    root,
+                    version,
+                    exe,
+                    args,
+                    cwd,
+                    die_with_parent,
+                    width: options.width,
+                    height: options.height,
+                })?;
+            return Ok((command, Some(config)));
+        }
         let (command, config) =
             crate::sandbox::wrapped_command(helper, root, version, exe, args, cwd, die_with_parent);
-        return (command, Some(config));
+        return Ok((command, Some(config)));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (root, version, options, die_with_parent);
@@ -505,7 +537,7 @@ pub(crate) fn process_command(
         .args(args)
         .current_dir(cwd)
         .stdin(std::process::Stdio::null());
-    (command, None)
+    Ok((command, None))
 }
 
 /// Feed the sandbox helper's stdin request and close the pipe.
@@ -548,7 +580,9 @@ pub fn spawn_game(
         let sandboxed =
             crate::sandbox::enabled(options.disable_sandbox, options.sandbox_helper.as_deref())
                 .is_some();
-        let (mut command, helper_config) = process_command(
+        #[cfg(target_os = "linux")]
+        let gamescope_used = sandboxed && !options.disable_gamescope;
+        let (mut command, helper_config) = match process_command(
             &root,
             &version_dir,
             &prepared.exe,
@@ -556,7 +590,15 @@ pub fn spawn_game(
             &prepared.cwd,
             &options,
             false,
-        );
+        ) {
+            Ok(pair) => pair,
+            Err(error) => {
+                let _ = sender.send(GameEvent::Failed {
+                    reason: error.to_string(),
+                });
+                return;
+            }
+        };
         command
             // The game writes its own output; inheriting stdio would
             // scribble over whatever the front-end is showing.
@@ -573,12 +615,16 @@ pub fn spawn_game(
                 // than to the launcher's helper process.
                 #[cfg(target_os = "linux")]
                 let pid = if sandboxed {
-                    crate::sandbox::wait_for_game_pid(
-                        helper_pid,
-                        &prepared.exe,
-                        std::time::Duration::from_secs(2),
-                    )
-                    .unwrap_or(helper_pid)
+                    // Gamescope starts its own Xwayland before the helper exists,
+                    // so finding the JVM can take a little longer than the
+                    // direct sandbox path.
+                    let timeout = if gamescope_used {
+                        std::time::Duration::from_secs(8)
+                    } else {
+                        std::time::Duration::from_secs(2)
+                    };
+                    crate::sandbox::wait_for_game_pid(helper_pid, &prepared.exe, timeout)
+                        .unwrap_or(helper_pid)
                 } else {
                     helper_pid
                 };

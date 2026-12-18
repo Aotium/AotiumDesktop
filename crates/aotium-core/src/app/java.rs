@@ -131,6 +131,8 @@ impl App {
         self.pages.java.installed = crate::java::installed_runtimes(&self.env.runtimes);
         // One `--version` run; the card has to show what is actually on disk.
         self.refresh_aria2();
+        #[cfg(target_os = "linux")]
+        self.refresh_gamescope();
         self.refresh_arthas();
         // The Arthas card has its own small manifest, so every visit checks it
         // again: a release published while the launcher stays open must still

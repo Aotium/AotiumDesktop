@@ -317,6 +317,11 @@ impl App {
                 self.pages.aria2.dep.downloading = false;
                 self.feed.status = t!("core_app_uninstall_031", label = label).to_string();
             }
+            #[cfg(target_os = "linux")]
+            TaskKind::GamescopeInstall => {
+                self.pages.gamescope.dep.downloading = false;
+                self.feed.status = t!("core_app_uninstall_049", label = label).to_string();
+            }
             TaskKind::TinyRemapperInstall => {
                 // Same: a dead worker must not leave the card stuck on 下载中.
                 self.pages.tiny_remapper.dep.downloading = false;

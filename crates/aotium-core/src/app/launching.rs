@@ -1,5 +1,27 @@
 use super::*;
 
+/// The dependencies under 必需品: every one must be present before a launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Essential {
+    Java,
+    TinyRemapper,
+    Aria2,
+    #[cfg(target_os = "linux")]
+    Gamescope,
+}
+
+impl Essential {
+    fn label(self) -> String {
+        match self {
+            Essential::Java => format!("JDK {} EA", crate::java::FEATURE),
+            Essential::TinyRemapper => "TinyRemapper".to_string(),
+            Essential::Aria2 => "aria2c".to_string(),
+            #[cfg(target_os = "linux")]
+            Essential::Gamescope => "Gamescope".to_string(),
+        }
+    }
+}
+
 impl App {
     // ---- launching ----
 
@@ -35,6 +57,11 @@ impl App {
         if !version.has_profile {
             self.feed.status = t!("core_app_launching_005").to_string();
             self.log(t!("core_app_launching_006", arg1 = version.dir).to_string());
+            return;
+        }
+
+        if let Some(missing) = self.missing_essential() {
+            self.redirect_to_dependencies(missing);
             return;
         }
 
@@ -274,6 +301,31 @@ impl App {
         }
     }
 
+    /// The first tool under 必需品 that is still missing, if any.
+    fn missing_essential(&self) -> Option<Essential> {
+        if self.java_blocked().is_some() {
+            return Some(Essential::Java);
+        }
+        if !self.tiny_remapper_ready() {
+            return Some(Essential::TinyRemapper);
+        }
+        if !self.aria2_ready() {
+            return Some(Essential::Aria2);
+        }
+        #[cfg(target_os = "linux")]
+        if !self.gamescope_ready() {
+            return Some(Essential::Gamescope);
+        }
+        None
+    }
+
+    /// Send a launch attempt to the dependency page and say what is missing.
+    fn redirect_to_dependencies(&mut self, missing: Essential) {
+        self.open_java();
+        self.feed.status = t!("core_app_launching_052", missing = missing.label()).to_string();
+        self.log(self.feed.status.clone());
+    }
+
     /// Ask for the selected version to be launched.
     ///
     /// The expensive part — merging the version chain, picking a Java, running
@@ -290,6 +342,10 @@ impl App {
             self.log(t!("core_app_launching_035").to_string());
             return;
         };
+        if let Some(missing) = self.missing_essential() {
+            self.redirect_to_dependencies(missing);
+            return;
+        }
 
         // Say what is about to happen before anything can fail: a launch that
         // dies in `prepare` should still show which session it tried.

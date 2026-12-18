@@ -270,7 +270,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         &prepared.cwd,
         options,
         true,
-    );
+    )?;
     command
         // The launcher is a GUI process, so a console child would allocate a
         // visible console window for the whole training run.
@@ -389,7 +389,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         &prepared.cwd,
         options,
         true,
-    );
+    )?;
     assembly.stdout(Stdio::null()).stderr(Stdio::null());
     isolate_process(&mut assembly);
     let mut assembler = assembly

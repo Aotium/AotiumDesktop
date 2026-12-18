@@ -17,7 +17,7 @@ fn signed_in_app(account_file: PathBuf) -> App {
         application: "Minecraft Launcher".into(),
         file: account_file,
     };
-    // An unusable Java keeps `start_game` from ever spawning a process.
+    essentials_ready(&mut app);
     app
 }
 
@@ -55,6 +55,7 @@ fn a_second_enter_while_refreshing_does_not_queue_another_launch() {
 #[test]
 fn a_signed_out_launch_asks_for_a_login_instead_of_inventing_a_name() {
     let mut app = App::new("/mc", "/acc", vec![version("1.20.1")], vec![]);
+    essentials_ready(&mut app);
     app.request_launch();
 
     // No account and no offline name: nothing may be launched as "Player".
@@ -77,6 +78,7 @@ fn an_offline_session_launches_without_being_asked_again() {
     let tmp = tempfile::tempdir().unwrap();
     let (file, copy) = crate::accounts::save_offline(tmp.path(), "Steve").unwrap();
     let mut app = App::new("/mc", "/acc", vec![version("1.20.1")], vec![]);
+    essentials_ready(&mut app);
     app.library.account = Account::Offline {
         name: "Steve".to_string(),
         copy,

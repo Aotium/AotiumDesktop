@@ -7,9 +7,10 @@ impl Launcher {
     fn close_sandbox_warning(&mut self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            let open = self.chrome.sandbox_warning;
+            let open = self.chrome.sandbox_warning || self.chrome.gamescope_warning;
             if open {
                 self.chrome.sandbox_warning = false;
+                self.chrome.gamescope_warning = false;
             }
             open
         }
@@ -304,6 +305,17 @@ impl Launcher {
                     self.shell
                         .tasks
                         .watch(TaskKind::Aria2Install, rx, deliver_aria2, aria2_done);
+                }
+                #[cfg(target_os = "linux")]
+                Effect::InstallGamescope { build, proxy } => {
+                    let rx =
+                        gamescope::spawn_install(self.state.env.dependencies.clone(), build, proxy);
+                    self.shell.tasks.watch(
+                        TaskKind::GamescopeInstall,
+                        rx,
+                        deliver_gamescope,
+                        gamescope_done,
+                    );
                 }
                 Effect::InstallJava { runtime, urls } => {
                     let rx = java::spawn_install(self.state.env.runtimes.clone(), runtime, urls);
@@ -729,6 +741,14 @@ fn aria2_done(event: &aria2::Event) -> bool {
     )
 }
 
+#[cfg(target_os = "linux")]
+fn gamescope_done(event: &gamescope::Event) -> bool {
+    matches!(
+        event,
+        gamescope::Event::Installed { .. } | gamescope::Event::Failed(_)
+    )
+}
+
 fn sweep_done(_: &cleanup::Sweep) -> bool {
     true
 }
@@ -934,6 +954,11 @@ fn deliver_arthas_latest(launcher: &mut Launcher, event: arthas::LatestEvent) {
 
 fn deliver_aria2(launcher: &mut Launcher, event: aria2::Event) {
     launcher.state.handle_aria2_event(event);
+}
+
+#[cfg(target_os = "linux")]
+fn deliver_gamescope(launcher: &mut Launcher, event: gamescope::Event) {
+    launcher.state.handle_gamescope_event(event);
 }
 
 fn deliver_sweep(launcher: &mut Launcher, sweep: cleanup::Sweep) {

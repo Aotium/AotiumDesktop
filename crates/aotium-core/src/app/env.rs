@@ -139,6 +139,8 @@ pub struct Pages {
     pub download: super::DownloadUi,
     pub java: super::JavaUi,
     pub aria2: super::Aria2Ui,
+    #[cfg(target_os = "linux")]
+    pub gamescope: super::GamescopeUi,
     pub tiny_remapper: super::TinyRemapperUi,
     pub arthas: super::ArthasUi,
     pub music: super::MusicUi,

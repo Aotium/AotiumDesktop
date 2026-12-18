@@ -260,6 +260,9 @@ pub(crate) struct Chrome {
     /// The "disable sandbox" warning dialog is on screen (Linux only).
     #[cfg(target_os = "linux")]
     pub(crate) sandbox_warning: bool,
+    /// The "enable Gamescope" warning dialog is on screen (Linux only).
+    #[cfg(target_os = "linux")]
+    pub(crate) gamescope_warning: bool,
     /// Games this window started, in start order; the debug menu attaches to
     /// the newest one that is still running.
     pub(crate) running_games: Vec<debug::GameRun>,

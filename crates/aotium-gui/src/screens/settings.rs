@@ -586,6 +586,28 @@ impl Launcher {
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_secondary))
                         .child(t!("gui_screens_settings_034").to_string()),
+                )
+                .child(checkbox(
+                    &t!("gui_screens_settings_040"),
+                    self.state.config.settings.disable_gamescope,
+                    cx,
+                    |this: &mut Launcher, cx| {
+                        if this.state.config.settings.disable_gamescope {
+                            this.state.config.settings.disable_gamescope = false;
+                            this.state.config.launch_options.disable_gamescope = false;
+                        } else {
+                            // Opting out gives the game direct host X11 access:
+                            // ask for an explicit confirmation first.
+                            this.chrome.gamescope_warning = true;
+                        }
+                        this.refresh(cx);
+                    },
+                ))
+                .child(
+                    div()
+                        .text_size(px(font::CAPTION))
+                        .text_color(rgb(colors.text_secondary))
+                        .child(t!("gui_screens_settings_041").to_string()),
                 );
             page = page.child(panel_fit_icon(
                 colors,
@@ -653,6 +675,81 @@ impl Launcher {
             deferred(
                 div()
                     .id("sandbox-warning-scrim")
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgba(colors.backdrop))
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|_, _, _, _| {}))
+                    .child(body),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+
+    /// The explicit warning shown before Gamescope is disabled.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn gamescope_warning_overlay(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.chrome.gamescope_warning {
+            return None;
+        }
+        let colors = theme::colors(cx);
+        focus::reset(cx);
+        let body = div()
+            .v_flex()
+            .gap(px(space::MD))
+            .p(px(space::XL))
+            .rounded(px(radius::MD))
+            .bg(rgb(colors.surface))
+            .border(px(stroke::THIN))
+            .border_color(rgb(colors.border_default))
+            .w(px(layout::DIALOG))
+            .child(
+                div()
+                    .text_size(px(font::BODY))
+                    .text_color(rgb(colors.text_primary))
+                    .child(t!("gui_screens_settings_042").to_string()),
+            )
+            .child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.status_warning))
+                    .child(t!("gui_screens_settings_043").to_string()),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .gap(px(space::MD))
+                    .child(danger_button(
+                        &t!("gui_screens_settings_044"),
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.state.config.settings.disable_gamescope = true;
+                            this.state.config.launch_options.disable_gamescope = true;
+                            this.chrome.gamescope_warning = false;
+                            this.refresh(cx);
+                        },
+                    ))
+                    .child(button(
+                        &t!("gui_screens_settings_039"),
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.chrome.gamescope_warning = false;
+                            this.refresh(cx);
+                        },
+                    )),
+            );
+        Some(
+            deferred(
+                div()
+                    .id("gamescope-warning-scrim")
                     .absolute()
                     .inset_0()
                     .flex()

@@ -607,3 +607,24 @@ mod native_paths;
 
 #[path = "tests/profiles.rs"]
 mod profiles;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn gamescope_enabled_without_the_appimage_fails_before_spawning() {
+    let options = Options {
+        gamescope: Some(PathBuf::from("/nonexistent/gamescope.AppImage")),
+        sandbox_helper: Some(PathBuf::from("/proc/self/exe")),
+        ..Options::default()
+    };
+    let error = process_command(
+        Path::new("/game"),
+        "1.21.1",
+        Path::new("/jdk/bin/java"),
+        &[],
+        Path::new("/game/versions/1.21.1"),
+        &options,
+        false,
+    )
+    .expect_err("a missing gamescope must be reported");
+    assert!(error.to_string().contains("Gamescope"), "{error}");
+}

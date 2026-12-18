@@ -419,6 +419,7 @@ fn a_spawned_game_is_watched_with_its_version_directory() {
 
     let mut app = App::new(root, "/acc", discover::scan(root), Vec::new());
     app.set_runtimes(runtimes);
+    non_java_essentials_ready(&mut app);
     app.start_game(launch::Credentials::offline("Steve"));
 
     assert_eq!(app.feed.status, "正在准备启动 1.20.1…");
