@@ -66,6 +66,7 @@ cleanup() {
   fi
 }
 trap 'cleanup; exit 143' HUP INT TERM
+export PULSE_RUNTIME_PATH="$D/private-pulse"
 pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disable-shm=1 --disallow-module-loading=1 --disallow-exit=1 --no-cpu-limit=1 --log-target=stderr --log-level=error --load="module-pipe-sink file=$D/audio.fifo format=s16le rate=48000 channels=2 sink_name=aotium" --load="module-native-protocol-unix socket=$P auth-anonymous=1" >/dev/null 2>&1 &
 PA=$!
 i=0
@@ -1003,6 +1004,7 @@ fn sanitized_env(
     }
     if audio.host_pulse_host.is_some() {
         env.push(pair("PULSE_SERVER", OsStr::new(PRIVATE_PULSE_SERVER)));
+        env.push(pair("PULSE_RUNTIME_PATH", OsStr::new(PRIVATE_PULSE_DIR)));
         env.push(pair(
             "PULSE_LATENCY_MSEC",
             OsStr::new(PRIVATE_AUDIO_LATENCY_MSEC),
@@ -1797,6 +1799,7 @@ mod tests {
             "DISPLAY",
             "WAYLAND_DISPLAY",
             "XAUTHORITY",
+            "PULSE_RUNTIME_PATH",
             "PULSE_LATENCY_MSEC",
         ];
         for (name, _) in &env {
@@ -1951,6 +1954,9 @@ mod tests {
         assert!(env.iter().any(
             |(name, value)| name == "PULSE_LATENCY_MSEC" && value == PRIVATE_AUDIO_LATENCY_MSEC
         ));
+        assert!(env
+            .iter()
+            .any(|(name, value)| name == "PULSE_RUNTIME_PATH" && value == PRIVATE_PULSE_DIR));
         assert!(!env.iter().any(|(name, _)| name == "PULSE_COOKIE"));
         assert!(
             env.iter().all(|(name, value)| name != "PULSE_SERVER"
