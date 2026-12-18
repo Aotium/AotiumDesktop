@@ -18,10 +18,10 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use bwrap_core::privs::StartupPrivs;
 use bwrap_core::run::{run, ExecutionPlan};
@@ -40,8 +40,63 @@ pub const HELPER_ARG: &str = "--aotium-bwrap-helper";
 /// leading-dash child argument is rejected as an unknown gamescope option.
 const GAMESCOPE_HELPER_ARG: &str = "aotium-gamescope-helper";
 
-/// Host display/audio paths computed once by the launcher. The helper mounts
-/// these paths and never reads or filters the environment itself.
+/// Sandbox-private PulseAudio socket and the host-shared FIFO directory.
+const PRIVATE_PULSE_SERVER: &str = "unix:/tmp/.aotium-runtime/private-pulse/native";
+const PRIVATE_PULSE_DIR: &str = "/tmp/.aotium-runtime/private-pulse";
+const PRIVATE_AUDIO_FIFO: &str = "/tmp/.aotium-runtime/audio.fifo";
+const PRIVATE_AUDIO_FIFO_NAME: &str = "fifo";
+const PRIVATE_PULSE_RATE: &str = "48000";
+const PRIVATE_PULSE_CHANNELS: &str = "2";
+const PRIVATE_PULSE_FORMAT: &str = "s16le";
+const PRIVATE_AUDIO_PIPE_SIZE: i32 = 8192;
+const PRIVATE_AUDIO_LATENCY_MSEC: &str = "30";
+
+/// Runs inside the sandbox before the JVM. It starts a minimal PulseAudio that
+/// only exposes a private Unix socket and a pipe sink to the host-created FIFO,
+/// waits for the private socket (or abandons audio if PA failed), then execs
+/// the game unchanged.
+const PRIVATE_AUDIO_ENTRY: &str = r#"P=/tmp/.aotium-runtime/private-pulse/native
+D=/tmp/.aotium-runtime
+PA=
+cleanup() {
+  if [ -n "$PA" ]; then
+    kill "$PA" 2>/dev/null
+    wait "$PA" 2>/dev/null
+    PA=
+  fi
+}
+trap 'cleanup; exit 143' HUP INT TERM
+pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disable-shm=1 --disallow-module-loading=1 --disallow-exit=1 --no-cpu-limit=1 --log-target=stderr --log-level=error --load="module-pipe-sink file=$D/audio.fifo format=s16le rate=48000 channels=2 sink_name=aotium" --load="module-native-protocol-unix socket=$P auth-anonymous=1" >/dev/null 2>&1 &
+PA=$!
+i=0
+while [ ! -S "$P" ] && [ "$i" -lt 150 ] && kill -0 "$PA" 2>/dev/null; do
+  sleep 0.02
+  i=$((i + 1))
+done
+if [ ! -S "$P" ]; then
+  cleanup
+else
+  export PULSE_SERVER="unix:$P"
+  export PULSE_LATENCY_MSEC=30
+  unset PULSE_COOKIE
+fi
+"$@"
+STATUS=$?
+cleanup
+exit "$STATUS"
+"#;
+
+/// Host audio bridge configuration. These host paths are used only by the
+/// helper process to run the host-side `pacat` bridge; they are never mounted
+/// into the sandbox or exported to the game.
+#[derive(Debug, Default, Clone)]
+struct AudioPlan {
+    host_pulse_host: Option<PathBuf>,
+    host_pulse_cookie: Option<PathBuf>,
+}
+
+/// Host display paths computed once by the launcher. The helper mounts these
+/// paths and never reads or filters the environment itself.
 #[derive(Debug, Default, Clone)]
 struct DisplayPlan {
     wayland_host: Option<PathBuf>,
@@ -49,9 +104,6 @@ struct DisplayPlan {
     x11_host: Option<PathBuf>,
     x11_display: Option<OsString>,
     xauthority: Option<PathBuf>,
-    pulse_host: Option<PathBuf>,
-    pipewire_host: Option<PathBuf>,
-    pulse_cookie: Option<PathBuf>,
 }
 
 /// Arguments passed from the launcher to the helper process.
@@ -66,6 +118,10 @@ struct Request {
     version: OsString,
     cwd: PathBuf,
     display: DisplayPlan,
+    audio: AudioPlan,
+    /// Filled by the helper after creating the host FIFO bound at
+    /// `/tmp/.aotium-runtime/audio.fifo`.
+    audio_fifo_host: Option<PathBuf>,
     exe: OsString,
     args: Vec<OsString>,
 }
@@ -134,7 +190,7 @@ fn run_gamescope_helper() -> i32 {
         eprintln!("aotium sandbox: gamescope X11 socket is missing");
         return 2;
     };
-    request.display = private_gamescope_display(request.display, display, socket);
+    request.display = private_gamescope_display(socket);
     let encoded = encode_request(&request);
     let file = match create_config_memfd(&encoded) {
         Ok(file) => file,
@@ -144,7 +200,7 @@ fn run_gamescope_helper() -> i32 {
         }
     };
     let version = request.version.to_string_lossy();
-    let env = sanitized_env(&request.root, &version, &request.display);
+    let env = sanitized_env(&request.root, &version, &request.display, &request.audio);
     let mut command = Command::new("/proc/self/exe");
     command.arg0(HELPER_ARG);
     command.env_clear();
@@ -157,12 +213,9 @@ fn run_gamescope_helper() -> i32 {
 
 /// Replace whatever host display the launcher passed with the private Xwayland
 /// Gamescope put in this process's environment. Host X11/Wayland fields and the
-/// host Xauthority are dropped; audio paths stay as the launcher computed them.
-fn private_gamescope_display(
-    inherited: DisplayPlan,
-    _display: OsString,
-    socket: PathBuf,
-) -> DisplayPlan {
+/// host Xauthority are dropped; the private audio bridge is tracked separately
+/// in [`Request::audio`].
+fn private_gamescope_display(socket: PathBuf) -> DisplayPlan {
     DisplayPlan {
         wayland_host: None,
         wayland_display: None,
@@ -172,9 +225,6 @@ fn private_gamescope_display(
         x11_display: Some(socket.as_os_str().to_os_string()),
         x11_host: Some(socket),
         xauthority: None,
-        pulse_host: inherited.pulse_host,
-        pipewire_host: inherited.pipewire_host,
-        pulse_cookie: inherited.pulse_cookie,
     }
 }
 
@@ -241,24 +291,16 @@ fn encode_request(request: &Request) -> Vec<u8> {
     encode_os(
         &mut out,
         request
-            .display
-            .pulse_host
+            .audio
+            .host_pulse_host
             .as_deref()
             .map_or(OsStr::new(""), Path::as_os_str),
     );
     encode_os(
         &mut out,
         request
-            .display
-            .pipewire_host
-            .as_deref()
-            .map_or(OsStr::new(""), Path::as_os_str),
-    );
-    encode_os(
-        &mut out,
-        request
-            .display
-            .pulse_cookie
+            .audio
+            .host_pulse_cookie
             .as_deref()
             .map_or(OsStr::new(""), Path::as_os_str),
     );
@@ -303,9 +345,8 @@ fn parse_request(bytes: &[u8]) -> Result<Request, String> {
     let wayland_display = optional_os(take_os(bytes, &mut pos)?);
     let x11_host = optional_path(take_os(bytes, &mut pos)?);
     let xauthority = optional_path(take_os(bytes, &mut pos)?);
-    let pulse_host = optional_path(take_os(bytes, &mut pos)?);
-    let pipewire_host = optional_path(take_os(bytes, &mut pos)?);
-    let pulse_cookie = optional_path(take_os(bytes, &mut pos)?);
+    let host_pulse_host = optional_path(take_os(bytes, &mut pos)?);
+    let host_pulse_cookie = optional_path(take_os(bytes, &mut pos)?);
     let exe = take_os(bytes, &mut pos)?;
     let count_raw = take_bytes(bytes, &mut pos, 4)?;
     let count =
@@ -326,10 +367,12 @@ fn parse_request(bytes: &[u8]) -> Result<Request, String> {
             x11_host,
             x11_display: None,
             xauthority,
-            pulse_host,
-            pipewire_host,
-            pulse_cookie,
         },
+        audio: AudioPlan {
+            host_pulse_host,
+            host_pulse_cookie,
+        },
+        audio_fifo_host: None,
         exe,
         args,
     })
@@ -337,6 +380,129 @@ fn parse_request(bytes: &[u8]) -> Result<Request, String> {
 
 fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Host-side audio bridge: the only process outside the sandbox that talks to
+/// the host PulseAudio. It reads raw PCM from a FIFO and contains no control
+/// channel back into the sandbox.
+struct AudioBridge {
+    dir: PathBuf,
+    fifo: PathBuf,
+    pacat: Child,
+}
+
+impl AudioBridge {
+    fn start(audio: &AudioPlan) -> Option<Self> {
+        let host_pulse_host = audio.host_pulse_host.as_ref()?;
+        let is_socket = std::fs::metadata(host_pulse_host)
+            .map(|meta| meta.file_type().is_socket())
+            .unwrap_or(false);
+        if !is_socket {
+            return None;
+        }
+        let pacat = find_host_binary("pacat")?;
+        if find_host_binary("pulseaudio").is_none() || !private_pulse_module_available() {
+            return None;
+        }
+        let dir = create_private_audio_dir()?;
+        let fifo = dir.join(PRIVATE_AUDIO_FIFO_NAME);
+        let Ok(c_fifo) = std::ffi::CString::new(fifo.as_os_str().as_bytes()) else {
+            let _ = std::fs::remove_dir(&dir);
+            return None;
+        };
+        // SAFETY: `c_fifo` is a valid NUL-terminated path and the helper has
+        // not entered seccomp yet; it runs in the host mount namespace.
+        if unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) } != 0 {
+            let _ = std::fs::remove_dir(&dir);
+            return None;
+        }
+        // Open the FIFO O_RDWR in the host helper before spawning pacat: this
+        // keeps the pipe object alive so F_SETPIPE_SZ sticks, prevents a
+        // premature EOF read, and the descriptor becomes pacat's stdin. A
+        // default 64 KiB FIFO alone buffers ~341 ms at 48 kHz stereo s16le.
+        // SAFETY: `c_fifo` is a valid NUL-terminated path and the helper runs
+        // outside seccomp before bwrap setup.
+        let input_fd = unsafe {
+            libc::open(
+                c_fifo.as_ptr(),
+                libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if input_fd < 0 {
+            let _ = std::fs::remove_file(&fifo);
+            let _ = std::fs::remove_dir(&dir);
+            return None;
+        }
+        // SAFETY: `input_fd` is a fresh owned descriptor referring to a FIFO.
+        let input = unsafe { std::fs::File::from_raw_fd(input_fd) };
+        // SAFETY: fcntl only adjusts the pipe capacity and blocking flag.
+        let _ = unsafe { libc::fcntl(input_fd, libc::F_SETPIPE_SZ, PRIVATE_AUDIO_PIPE_SIZE) };
+        let _ = unsafe { libc::fcntl(input_fd, libc::F_SETFL, 0) };
+        let mut command = Command::new(pacat);
+        command
+            .arg("--playback")
+            .arg("--raw")
+            .arg(format!("--format={PRIVATE_PULSE_FORMAT}"))
+            .arg(format!("--rate={PRIVATE_PULSE_RATE}"))
+            .arg(format!("--channels={PRIVATE_PULSE_CHANNELS}"))
+            .arg(format!("--latency-msec={PRIVATE_AUDIO_LATENCY_MSEC}"))
+            .arg("--process-time-msec=10")
+            .arg("--client-name=Aotium");
+        command.env_clear();
+        command.env("PATH", "/usr/local/bin:/usr/bin:/bin");
+        command.env("LANG", "C.UTF-8");
+        let mut server = OsString::from("unix:");
+        server.push(host_pulse_host.as_os_str());
+        command.env("PULSE_SERVER", server);
+        if let Some(cookie) = &audio.host_pulse_cookie {
+            command.env("PULSE_COOKIE", cookie);
+        }
+        command
+            .stdin(Stdio::from(input))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        // SAFETY: pre_exec runs between fork and exec; prctl is async-signal-safe.
+        unsafe {
+            command.pre_exec(|| {
+                let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
+        match command.spawn() {
+            Ok(pacat) => Some(Self { dir, fifo, pacat }),
+            Err(_) => {
+                let _ = std::fs::remove_file(&fifo);
+                let _ = std::fs::remove_dir(&dir);
+                None
+            }
+        }
+    }
+}
+
+impl Drop for AudioBridge {
+    fn drop(&mut self) {
+        let _ = self.pacat.kill();
+        let _ = self.pacat.wait();
+        let _ = std::fs::remove_file(&self.fifo);
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
+
+fn create_private_audio_dir() -> Option<PathBuf> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let pid = std::process::id();
+    for attempt in 0..16u32 {
+        let dir = PathBuf::from(format!("/tmp/aotium-audio-{pid}-{nanos}-{attempt}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Some(dir),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 fn run_helper() -> i32 {
@@ -348,7 +514,7 @@ fn run_helper() -> i32 {
         eprintln!("aotium sandbox: reading request: {error}");
         return 2;
     }
-    let request = match parse_request(&request_bytes) {
+    let mut request = match parse_request(&request_bytes) {
         Ok(request) => request,
         Err(error) => {
             eprintln!("aotium sandbox: {error}");
@@ -358,6 +524,10 @@ fn run_helper() -> i32 {
     // The stdin pipe carried the request; give the game a quiet /dev/null.
     if let Ok(devnull) = std::fs::File::open("/dev/null") {
         let _ = unsafe { libc::dup2(devnull.as_raw_fd(), 0) };
+    }
+    let bridge = AudioBridge::start(&request.audio);
+    if let Some(bridge) = &bridge {
+        request.audio_fifo_host = Some(bridge.fifo.clone());
     }
     let privs = match StartupPrivs::acquire() {
         Ok(privs) => privs,
@@ -393,13 +563,15 @@ fn run_helper() -> i32 {
             return 1;
         }
     }
-    match run(&plan, &mut fds) {
+    let code = match run(&plan, &mut fds) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("aotium sandbox: {error}");
             1
         }
-    }
+    };
+    drop(bridge);
+    code
 }
 
 #[repr(C)]
@@ -567,7 +739,6 @@ fn push_system_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
         "/etc/protocols",
         "/etc/services",
         "/etc/mime.types",
-        "/etc/pulse",
         "/etc/alsa",
         "/etc/asound.conf",
         "/etc/openal",
@@ -725,36 +896,80 @@ fn detect_display_plan() -> DisplayPlan {
         }
     }
 
-    if let Some(runtime) = original_runtime.as_ref() {
-        let pulse = runtime.join("pulse/native");
-        if exists(&pulse) {
-            plan.pulse_host = Some(pulse);
+    plan
+}
+
+fn find_host_binary(name: &str) -> Option<PathBuf> {
+    ["/usr/local/bin", "/usr/bin", "/bin"]
+        .into_iter()
+        .map(|dir| Path::new(dir).join(name))
+        .find(|path| path.is_file())
+}
+
+fn private_pulse_module_available() -> bool {
+    let module = "module-pipe-sink.so";
+    let Ok(entries) = std::fs::read_dir("/usr/lib") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let root = entry.path();
+        let Some(name) = root.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if name.starts_with("pulse-") && root.join("modules").join(module).is_file() {
+            return true;
         }
-        let pipewire = runtime.join("pipewire-0");
-        if exists(&pipewire) {
-            plan.pipewire_host = Some(pipewire);
-        }
-        let cookie = std::env::var_os("PULSE_COOKIE")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("XDG_CONFIG_HOME")
-                    .map(PathBuf::from)
-                    .or_else(|| {
-                        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
-                    })
-                    .map(|base| base.join("pulse").join("cookie"))
-            });
-        if let Some(cookie) = cookie.filter(|path| exists(path)) {
-            plan.pulse_cookie = Some(cookie);
+        if root.join("pulseaudio").join(module).is_file() {
+            return true;
         }
     }
-    plan
+    false
+}
+
+/// Detect the host PulseAudio endpoint for the narrow host-side pacat bridge.
+/// The host socket/cookie are never mounted into the sandbox; they are only
+/// used by `AudioBridge` outside bwrap.
+fn detect_audio_plan() -> AudioPlan {
+    let host_pulse_host = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .map(|runtime| runtime.join("pulse/native"))
+        .filter(|path| {
+            std::fs::metadata(path)
+                .map(|meta| meta.file_type().is_socket())
+                .unwrap_or(false)
+        });
+    if host_pulse_host.is_none()
+        || find_host_binary("pacat").is_none()
+        || find_host_binary("pulseaudio").is_none()
+        || !private_pulse_module_available()
+    {
+        return AudioPlan::default();
+    }
+    let cookie = std::env::var_os("PULSE_COOKIE")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+                })
+                .map(|base| base.join("pulse").join("cookie"))
+        });
+    AudioPlan {
+        host_pulse_host,
+        host_pulse_cookie: cookie.filter(|path| exists(path)),
+    }
 }
 
 /// Environment for both the helper process and the sandboxed JVM. It is built
 /// in the launcher before the helper starts, so even the sandbox's pid-1 reaper
 /// never carries the launcher's original environment in `/proc/1/environ`.
-fn sanitized_env(root: &Path, version: &str, plan: &DisplayPlan) -> Vec<(OsString, OsString)> {
+fn sanitized_env(
+    root: &Path,
+    version: &str,
+    plan: &DisplayPlan,
+    audio: &AudioPlan,
+) -> Vec<(OsString, OsString)> {
     let runtime_dir = PathBuf::from("/tmp/.aotium-runtime");
     let version_dir = absolute(root).join("versions").join(version);
     let mut env: Vec<(OsString, OsString)> = Vec::new();
@@ -786,14 +1001,11 @@ fn sanitized_env(root: &Path, version: &str, plan: &DisplayPlan) -> Vec<(OsStrin
             ));
         }
     }
-    if plan.pulse_host.is_some() {
-        let server = format!("unix:{}", runtime_dir.join("pulse/native").display());
-        env.push(pair("PULSE_SERVER", OsStr::new(&server)));
-    }
-    if plan.pulse_cookie.is_some() {
+    if audio.host_pulse_host.is_some() {
+        env.push(pair("PULSE_SERVER", OsStr::new(PRIVATE_PULSE_SERVER)));
         env.push(pair(
-            "PULSE_COOKIE",
-            runtime_dir.join("pulse-cookie").as_os_str(),
+            "PULSE_LATENCY_MSEC",
+            OsStr::new(PRIVATE_AUDIO_LATENCY_MSEC),
         ));
     }
     env
@@ -828,30 +1040,6 @@ fn push_display_mounts(
         }
     }
 
-    // PulseAudio/PipeWire sockets and cookie.
-    if let Some(host_socket) = &display.pulse_host {
-        let target = runtime_dir.join("pulse/native");
-        if let Some(parent) = target.parent() {
-            push_dir(ops, parent, 0o700)?;
-        }
-        push_bind_try(ops, host_socket, &target, BindKind::ReadWrite)?;
-    }
-    if let Some(host_socket) = &display.pipewire_host {
-        push_bind_try(
-            ops,
-            host_socket,
-            &runtime_dir.join("pipewire-0"),
-            BindKind::ReadWrite,
-        )?;
-    }
-    if let Some(cookie) = &display.pulse_cookie {
-        push_bind_try(
-            ops,
-            cookie,
-            &runtime_dir.join("pulse-cookie"),
-            BindKind::ReadOnly,
-        )?;
-    }
     Ok(())
 }
 
@@ -981,8 +1169,6 @@ fn blocked_syscalls() -> Vec<u32> {
         libc::SYS_finit_module,
         libc::SYS_delete_module,
         libc::SYS_syslog,
-        libc::SYS_mknod,
-        libc::SYS_mknodat,
         libc::SYS_sethostname,
         libc::SYS_setdomainname,
         libc::SYS_clock_settime,
@@ -997,12 +1183,34 @@ fn blocked_syscalls() -> Vec<u32> {
 /// Classic-BPF bytes accepted by bwrap's `--seccomp`/`SeccompSource::Single`.
 fn seccomp_program() -> Vec<u8> {
     const LD_W_ABS: u16 = 0x20;
+    const ALU_AND_K: u16 = 0x54;
     const JEQ_K: u16 = 0x15;
     const RET_K: u16 = 0x06;
     const RET_ERRNO_EPERM: u32 = 0x0005_0001;
     const RET_ALLOW: u32 = 0x7fff_0000;
 
     let mut instructions: Vec<(u16, u8, u8, u32)> = vec![(LD_W_ABS, 0, 0, 0)];
+    // module-pipe-sink unconditionally calls mkfifo() (mknodat on modern glibc)
+    // and ignores EEXIST. Allow only FIFO creation so PulseAudio can open the
+    // host-created FIFO, while character/block device nodes stay denied.
+    let arg_offset = |arg: u32| -> u32 {
+        let low = 16 + 8 * arg;
+        if cfg!(target_endian = "little") {
+            low
+        } else {
+            low + 4
+        }
+    };
+    for (call, mode_arg) in [
+        (libc::SYS_mknod as u32, 1u32),
+        (libc::SYS_mknodat as u32, 2u32),
+    ] {
+        instructions.push((JEQ_K, 0, 4, call));
+        instructions.push((LD_W_ABS, 0, 0, arg_offset(mode_arg)));
+        instructions.push((ALU_AND_K, 0, 0, libc::S_IFMT));
+        instructions.push((JEQ_K, 1, 0, libc::S_IFIFO));
+        instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
+    }
     for call in blocked_syscalls() {
         instructions.push((JEQ_K, 0, 1, call));
         instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
@@ -1065,6 +1273,16 @@ fn build_config(request: &Request) -> bwrap_core::Result<Config> {
     });
     let runtime_dir = PathBuf::from("/tmp/.aotium-runtime");
     push_dir(&mut ops, &runtime_dir, 0o700)?;
+    if let Some(fifo) = &request.audio_fifo_host {
+        push_dir(&mut ops, Path::new(PRIVATE_PULSE_DIR), 0o700)?;
+        push_bind(
+            &mut ops,
+            fifo,
+            Path::new(PRIVATE_AUDIO_FIFO),
+            BindKind::ReadWrite,
+            OnMissing::Fail,
+        )?;
+    }
 
     // The allowed game tree, mapped at the same absolute paths the launch
     // command already carries. assets and libraries are read-only; only the
@@ -1096,7 +1314,13 @@ fn build_config(request: &Request) -> bwrap_core::Result<Config> {
     push_display_mounts(&mut ops, &runtime_dir, &request.display)?;
     push_launcher_assets(&mut ops, &root, &version_dir, &exe, &request.args)?;
 
-    let mut command = Vec::with_capacity(request.args.len() + 1);
+    let mut command = Vec::new();
+    if request.audio_fifo_host.is_some() {
+        command.push(OsString::from("/bin/sh"));
+        command.push(OsString::from("-c"));
+        command.push(OsString::from(PRIVATE_AUDIO_ENTRY));
+        command.push(OsString::from("aotium"));
+    }
     command.push(request.exe.clone());
     command.extend(request.args.iter().cloned());
 
@@ -1128,6 +1352,7 @@ fn build_config(request: &Request) -> bwrap_core::Result<Config> {
 /// The game argv (including account tokens) is serialized to the helper's stdin
 /// instead of its command line. `arg0` alone is the helper marker, so the
 /// sandbox pid-1 reaper inherits a clean `/proc/1/cmdline`.
+#[allow(clippy::too_many_arguments)]
 pub fn wrapped_command(
     helper: &Path,
     root: &Path,
@@ -1136,8 +1361,14 @@ pub fn wrapped_command(
     args: &[String],
     cwd: &Path,
     die_with_parent: bool,
+    with_audio: bool,
 ) -> (Command, Vec<u8>) {
     let plan = detect_display_plan();
+    let audio = if with_audio {
+        detect_audio_plan()
+    } else {
+        AudioPlan::default()
+    };
     let request = Request {
         die_with_parent,
         isolate_abstract_unix: false,
@@ -1148,6 +1379,8 @@ pub fn wrapped_command(
             x11_display: plan.x11_display.clone(),
             ..plan
         },
+        audio,
+        audio_fifo_host: None,
         exe: absolute(exe).into_os_string(),
         args: args.iter().map(OsString::from).collect(),
     };
@@ -1157,7 +1390,12 @@ pub fn wrapped_command(
     // Trim the environment here, before the helper exists: the helper then
     // passes it through unchanged, including to bwrap's pid-1 reaper.
     command.env_clear();
-    command.envs(sanitized_env(root, version, &request.display));
+    command.envs(sanitized_env(
+        root,
+        version,
+        &request.display,
+        &request.audio,
+    ));
     command.stdin(Stdio::piped());
     (command, config)
 }
@@ -1178,6 +1416,7 @@ pub struct GamescopeLaunch<'a> {
     pub args: &'a [String],
     pub cwd: &'a Path,
     pub die_with_parent: bool,
+    pub with_audio: bool,
     pub width: u32,
     pub height: u32,
 }
@@ -1196,6 +1435,11 @@ pub fn wrapped_gamescope_command(
             t!("core_launch_013").to_string(),
         ));
     };
+    let audio = if launch.with_audio {
+        detect_audio_plan()
+    } else {
+        AudioPlan::default()
+    };
     let request = Request {
         die_with_parent: launch.die_with_parent,
         isolate_abstract_unix: true,
@@ -1206,6 +1450,8 @@ pub fn wrapped_gamescope_command(
             x11_display: plan.x11_display.clone(),
             ..plan.clone()
         },
+        audio,
+        audio_fifo_host: None,
         exe: absolute(launch.exe).into_os_string(),
         args: launch.args.iter().map(OsString::from).collect(),
     };
@@ -1460,6 +1706,24 @@ mod tests {
     }
 
     #[test]
+    fn seccomp_only_permits_fifo_mknod() {
+        let blocked = blocked_syscalls();
+        assert!(!blocked.contains(&(libc::SYS_mknod as u32)));
+        assert!(!blocked.contains(&(libc::SYS_mknodat as u32)));
+        let program = seccomp_program();
+        let ififo = (libc::S_IFIFO).to_ne_bytes();
+        let ifmt = (libc::S_IFMT).to_ne_bytes();
+        assert!(
+            program.windows(4).any(|window| window == ififo),
+            "the filter must check the FIFO file type"
+        );
+        assert!(
+            program.windows(4).any(|window| window == ifmt),
+            "the filter must mask the file type"
+        );
+    }
+
+    #[test]
     fn helper_request_round_trips_through_stdin_bytes() {
         let request = Request {
             die_with_parent: false,
@@ -1468,6 +1732,11 @@ mod tests {
             version: OsString::from("1.21.1"),
             cwd: PathBuf::from("/root/versions/1.21.1"),
             display: DisplayPlan::default(),
+            audio: AudioPlan {
+                host_pulse_host: Some(PathBuf::from("/run/user/1000/pulse/native")),
+                host_pulse_cookie: Some(PathBuf::from("/home/user/.config/pulse/cookie")),
+            },
+            audio_fifo_host: Some(PathBuf::from("/tmp/not-sent")),
             exe: OsString::from("/jdk/bin/java"),
             args: vec![OsString::from("-version")],
         };
@@ -1477,6 +1746,12 @@ mod tests {
         assert_eq!(parsed.version, request.version);
         assert_eq!(parsed.exe, request.exe);
         assert_eq!(parsed.args, request.args);
+        assert_eq!(parsed.audio.host_pulse_host, request.audio.host_pulse_host);
+        assert_eq!(
+            parsed.audio.host_pulse_cookie,
+            request.audio.host_pulse_cookie
+        );
+        assert!(parsed.audio_fifo_host.is_none());
         assert!(parsed.isolate_abstract_unix);
     }
 
@@ -1499,6 +1774,8 @@ mod tests {
             version: OsString::from("1.21.1"),
             cwd: root.join("versions/1.21.1"),
             display: DisplayPlan::default(),
+            audio: AudioPlan::default(),
+            audio_fifo_host: None,
             exe: exe.clone().into_os_string(),
             args: vec![OsString::from("-version")],
         };
@@ -1507,7 +1784,7 @@ mod tests {
             config.env_ops.is_empty(),
             "the helper must pass the already-trimmed environment through unchanged"
         );
-        let env = sanitized_env(&root, "1.21.1", &request.display);
+        let env = sanitized_env(&root, "1.21.1", &request.display, &request.audio);
         let allowed_env = [
             "HOME",
             "TMPDIR",
@@ -1520,8 +1797,7 @@ mod tests {
             "DISPLAY",
             "WAYLAND_DISPLAY",
             "XAUTHORITY",
-            "PULSE_SERVER",
-            "PULSE_COOKIE",
+            "PULSE_LATENCY_MSEC",
         ];
         for (name, _) in &env {
             assert!(
@@ -1584,25 +1860,108 @@ mod tests {
                 .any(|(path, _)| path == "/" || path == "/home" || path == "/root"),
             "the host root/home must not be mounted: {bind_targets:?}"
         );
+        assert!(
+            !bind_targets
+                .iter()
+                .any(|(path, _)| path.contains("pulse") || path.contains("pipewire")),
+            "no host PulseAudio/PipeWire socket may be mounted: {bind_targets:?}"
+        );
+        assert!(
+            !env.iter()
+                .any(|(name, _)| matches!(name.to_str(), Some("PULSE_SERVER" | "PULSE_COOKIE"))),
+            "audio was not enabled for this request"
+        );
     }
 
     #[test]
-    fn a_gamescope_display_replaces_host_display_but_keeps_audio() {
-        let inherited = DisplayPlan {
-            wayland_host: Some(PathBuf::from("/run/user/1000/wayland-0")),
-            wayland_display: Some(OsString::from("wayland-0")),
-            x11_host: Some(PathBuf::from("/tmp/.X11-unix/X0")),
-            x11_display: Some(OsString::from(":0")),
-            xauthority: Some(PathBuf::from("/home/user/.Xauthority")),
-            pulse_host: Some(PathBuf::from("/run/user/1000/pulse/native")),
-            pipewire_host: Some(PathBuf::from("/run/user/1000/pipewire-0")),
-            pulse_cookie: Some(PathBuf::from("/home/user/.config/pulse/cookie")),
+    fn private_audio_bridge_uses_only_the_private_socket_and_fifo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("game");
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::create_dir_all(root.join("libraries")).unwrap();
+        std::fs::create_dir_all(root.join("versions/1.21.1")).unwrap();
+        let exe = tmp.path().join("dependencies/java/28/bin/java");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+        let audio_fifo = tmp.path().join("audio.fifo");
+        let c_fifo = std::ffi::CString::new(audio_fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        let request = Request {
+            die_with_parent: false,
+            isolate_abstract_unix: false,
+            root: root.clone(),
+            version: OsString::from("1.21.1"),
+            cwd: root.join("versions/1.21.1"),
+            display: DisplayPlan::default(),
+            audio: AudioPlan {
+                host_pulse_host: Some(PathBuf::from("/run/user/1000/pulse/native")),
+                host_pulse_cookie: Some(PathBuf::from("/home/user/.config/pulse/cookie")),
+            },
+            audio_fifo_host: Some(audio_fifo.clone()),
+            exe: exe.clone().into_os_string(),
+            args: vec![OsString::from("-version")],
         };
-        let display = private_gamescope_display(
-            inherited,
-            OsString::from(":7"),
-            PathBuf::from("/tmp/.X11-unix/X7"),
+        let config = build_config(&request).unwrap();
+        let command: Vec<String> = config
+            .command
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(command[0], "/bin/sh");
+        assert_eq!(command[1], "-c");
+        assert!(command[2].contains("--disallow-module-loading=1"));
+        assert!(command[2].contains("/tmp/.aotium-runtime/private-pulse/native"));
+        assert!(command[2].contains("module-pipe-sink"));
+        assert!(command[2].contains("module-native-protocol-unix"));
+        assert!(
+            !command[2].contains("/run/user/"),
+            "the host PulseAudio socket must never appear in the sandbox entry"
         );
+        assert!(command.ends_with(&[exe.to_string_lossy().into_owned(), "-version".to_string()]));
+        let bind_targets: Vec<_> = config
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                SetupOp::Bind {
+                    src, dest, kind, ..
+                } => Some((src.to_string(), dest.to_string(), *kind)),
+                _ => None,
+            })
+            .collect();
+        assert!(bind_targets.iter().any(|(src, dest, kind)| {
+            src == &audio_fifo.to_string_lossy()
+                && dest == PRIVATE_AUDIO_FIFO
+                && *kind == BindKind::ReadWrite
+        }));
+        assert!(
+            !bind_targets
+                .iter()
+                .any(|(src, dest, _)| src.contains("pulse")
+                    || dest.contains("pulse")
+                    || src.contains("pipewire")
+                    || dest.contains("pipewire")),
+            "host PulseAudio/PipeWire must never be mounted: {bind_targets:?}"
+        );
+        let env = sanitized_env(&root, "1.21.1", &request.display, &request.audio);
+        let pulse_server = env
+            .iter()
+            .find(|(name, _)| name == "PULSE_SERVER")
+            .map(|(_, value)| value.to_string_lossy().into_owned());
+        assert_eq!(pulse_server.as_deref(), Some(PRIVATE_PULSE_SERVER));
+        assert!(env.iter().any(
+            |(name, value)| name == "PULSE_LATENCY_MSEC" && value == PRIVATE_AUDIO_LATENCY_MSEC
+        ));
+        assert!(!env.iter().any(|(name, _)| name == "PULSE_COOKIE"));
+        assert!(
+            env.iter().all(|(name, value)| name != "PULSE_SERVER"
+                || !value.to_string_lossy().contains("/run/user/")),
+            "the host PulseAudio socket path must never be exported"
+        );
+    }
+
+    #[test]
+    fn a_gamescope_display_replaces_the_host_display() {
+        let display = private_gamescope_display(PathBuf::from("/tmp/.X11-unix/X7"));
         assert!(display.wayland_host.is_none());
         assert!(display.wayland_display.is_none());
         assert!(display.xauthority.is_none());
@@ -1613,18 +1972,6 @@ mod tests {
         assert_eq!(
             display.x11_display.as_deref(),
             Some(OsStr::new("/tmp/.X11-unix/X7"))
-        );
-        assert_eq!(
-            display.pulse_host.as_deref(),
-            Some(Path::new("/run/user/1000/pulse/native"))
-        );
-        assert_eq!(
-            display.pipewire_host.as_deref(),
-            Some(Path::new("/run/user/1000/pipewire-0"))
-        );
-        assert_eq!(
-            display.pulse_cookie.as_deref(),
-            Some(Path::new("/home/user/.config/pulse/cookie"))
         );
     }
 
@@ -1702,7 +2049,6 @@ mod tests {
             x11_host: Some(PathBuf::from("/tmp/.X11-unix/X0")),
             x11_display: Some(OsString::from(":0")),
             xauthority: Some(PathBuf::from("/home/user/.Xauthority")),
-            ..DisplayPlan::default()
         };
         let command = gamescope_command(
             Path::new("/data/aotium"),

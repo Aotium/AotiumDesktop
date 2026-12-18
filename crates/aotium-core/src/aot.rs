@@ -270,6 +270,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         &prepared.cwd,
         options,
         true,
+        false,
     )?;
     command
         // The launcher is a GUI process, so a console child would allocate a
@@ -389,6 +390,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         &prepared.cwd,
         options,
         true,
+        false,
     )?;
     assembly.stdout(Stdio::null()).stderr(Stdio::null());
     isolate_process(&mut assembly);

@@ -624,6 +624,7 @@ fn gamescope_enabled_without_the_appimage_fails_before_spawning() {
         Path::new("/game/versions/1.21.1"),
         &options,
         false,
+        false,
     )
     .expect_err("a missing gamescope must be reported");
     assert!(error.to_string().contains("Gamescope"), "{error}");

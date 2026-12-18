@@ -492,6 +492,7 @@ fn detach(command: &mut std::process::Command) {
 /// On Linux the default is a self-reexec into the sandbox helper; non-Linux
 /// builds and the explicit "disable sandbox" setting spawn the Java binary
 /// directly.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn process_command(
     root: &Path,
     version: &str,
@@ -500,6 +501,7 @@ pub(crate) fn process_command(
     cwd: &Path,
     options: &Options,
     die_with_parent: bool,
+    with_audio: bool,
 ) -> Result<(std::process::Command, Option<Vec<u8>>)> {
     #[cfg(target_os = "linux")]
     if let Some(helper) =
@@ -521,17 +523,26 @@ pub(crate) fn process_command(
                     args,
                     cwd,
                     die_with_parent,
+                    with_audio,
                     width: options.width,
                     height: options.height,
                 })?;
             return Ok((command, Some(config)));
         }
-        let (command, config) =
-            crate::sandbox::wrapped_command(helper, root, version, exe, args, cwd, die_with_parent);
+        let (command, config) = crate::sandbox::wrapped_command(
+            helper,
+            root,
+            version,
+            exe,
+            args,
+            cwd,
+            die_with_parent,
+            with_audio,
+        );
         return Ok((command, Some(config)));
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = (root, version, options, die_with_parent);
+    let _ = (root, version, options, die_with_parent, with_audio);
     let mut command = std::process::Command::new(exe);
     command
         .args(args)
@@ -590,6 +601,7 @@ pub fn spawn_game(
             &prepared.cwd,
             &options,
             false,
+            true,
         ) {
             Ok(pair) => pair,
             Err(error) => {
