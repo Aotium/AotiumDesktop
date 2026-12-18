@@ -589,6 +589,20 @@ fn push_system_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
             Path::new("/sys"),
             BindKind::ReadOnly,
         )?;
+        // /sys/fs exposes host kernel filesystems: cgroup hierarchy, bpf, fuse,
+        // pstore, etc. Games never need it, but its presence leaks host state
+        // and may expose privileged interfaces. Mask the whole subtree with an
+        // empty read-only tmpfs (this also hides /sys/fs/cgroup).
+        if Path::new("/sys/fs").is_dir() {
+            ops.push(SetupOp::Tmpfs {
+                dest: sandbox_path("--tmpfs", Path::new("/sys/fs"))?,
+                perms: Mode::from_bits(0o555),
+                size: None,
+            });
+            ops.push(SetupOp::RemountRo {
+                dest: sandbox_path("--remount-ro", Path::new("/sys/fs"))?,
+            });
+        }
     }
 
     Ok(())
@@ -598,11 +612,12 @@ fn push_device_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
     ops.push(SetupOp::Dev {
         dest: sandbox_path("--dev", Path::new("/dev"))?,
     });
-    for path in ["/dev/snd", "/dev/input"] {
-        let source = Path::new(path);
-        if exists(source) {
-            push_bind_try(ops, source, source, BindKind::Dev)?;
-        }
+    // Sound device nodes are deliberately not exposed. Audio can still reach
+    // the host through the PulseAudio/PipeWire sockets when present, while the
+    // game has no direct ALSA/hardware access.
+    let input = Path::new("/dev/input");
+    if exists(input) {
+        push_bind_try(ops, input, input, BindKind::Dev)?;
     }
     // Only render nodes: card0/modesetting nodes are not needed by the game
     // and would allow more GPU control than render-only workloads require.
@@ -637,11 +652,16 @@ fn push_device_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
             }
         }
     }
-    // A private shm for Mesa/Wayland shared buffers; never the host's.
+    // Deny /dev/shm entirely: mount an empty, mode-0000 tmpfs over the
+    // placeholder created by setup_dev, then make it read-only. Games cannot
+    // read, list, create, or share anything through it.
     ops.push(SetupOp::Tmpfs {
         dest: sandbox_path("--tmpfs", Path::new("/dev/shm"))?,
-        perms: Mode::from_bits(0o1777),
+        perms: Mode::from_bits(0o000),
         size: None,
+    });
+    ops.push(SetupOp::RemountRo {
+        dest: sandbox_path("--remount-ro", Path::new("/dev/shm"))?,
     });
     Ok(())
 }
@@ -1380,6 +1400,64 @@ pub fn enabled(disable_sandbox: bool, helper: Option<&Path>) -> Option<&Path> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sys_fs_and_cgroup_are_masked_with_a_read_only_tmpfs() {
+        let mut ops = Vec::new();
+        push_system_mounts(&mut ops).unwrap();
+        let sys_bind = ops
+            .iter()
+            .position(|op| {
+                matches!(op, SetupOp::Bind { dest, kind: BindKind::ReadOnly, .. }
+                    if dest.to_string() == "/sys")
+            })
+            .expect("/sys must be mounted read-only");
+        let mask = ops
+            .iter()
+            .position(|op| {
+                matches!(op, SetupOp::Tmpfs { dest, perms, .. }
+                    if dest.to_string() == "/sys/fs" && perms.bits() == 0o555)
+            })
+            .expect("/sys/fs must be masked with an empty tmpfs");
+        let remount = ops
+            .iter()
+            .position(
+                |op| matches!(op, SetupOp::RemountRo { dest } if dest.to_string() == "/sys/fs"),
+            )
+            .expect("/sys/fs mask must be remounted read-only");
+        assert!(
+            sys_bind < mask && mask < remount,
+            "/sys/fs must be masked after mounting /sys and then made read-only"
+        );
+    }
+
+    #[test]
+    fn sound_and_shm_devices_are_not_exposed() {
+        let mut ops = Vec::new();
+        push_device_mounts(&mut ops).unwrap();
+        assert!(
+            !ops.iter().any(|op| matches!(
+                op,
+                SetupOp::Bind { src, dest, .. }
+                    if src.to_string() == "/dev/snd" || dest.to_string() == "/dev/snd"
+            )),
+            "/dev/snd must not be bound into the sandbox"
+        );
+        let shm = ops
+            .iter()
+            .position(|op| {
+                matches!(op, SetupOp::Tmpfs { dest, perms, .. }
+                    if dest.to_string() == "/dev/shm" && perms.bits() == 0)
+            })
+            .expect("/dev/shm must be masked with an inaccessible tmpfs");
+        let remount = ops
+            .iter()
+            .position(
+                |op| matches!(op, SetupOp::RemountRo { dest } if dest.to_string() == "/dev/shm"),
+            )
+            .expect("/dev/shm mask must be remounted read-only");
+        assert!(shm < remount);
+    }
 
     #[test]
     fn helper_request_round_trips_through_stdin_bytes() {
