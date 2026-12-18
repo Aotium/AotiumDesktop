@@ -1147,75 +1147,358 @@ fn push_launcher_assets(
     Ok(())
 }
 
-/// Syscalls that neither the JVM nor Minecraft needs and that are useful for
-/// escaping or inspecting the host. Returns EPERM for each.
-fn blocked_syscalls() -> Vec<u32> {
-    let mut calls = vec![
-        libc::SYS_ptrace,
-        libc::SYS_process_vm_readv,
-        libc::SYS_process_vm_writev,
-        libc::SYS_process_madvise,
-        libc::SYS_process_mrelease,
-        libc::SYS_pidfd_getfd,
-        libc::SYS_pidfd_open,
-        libc::SYS_mount,
-        libc::SYS_umount2,
-        libc::SYS_pivot_root,
-        libc::SYS_chroot,
-        libc::SYS_unshare,
-        libc::SYS_setns,
-        libc::SYS_open_tree,
-        libc::SYS_move_mount,
-        libc::SYS_fsopen,
-        libc::SYS_fsmount,
-        libc::SYS_fspick,
-        libc::SYS_mount_setattr,
-        libc::SYS_open_by_handle_at,
-        libc::SYS_name_to_handle_at,
-        libc::SYS_kexec_load,
-        libc::SYS_kexec_file_load,
-        libc::SYS_bpf,
-        libc::SYS_perf_event_open,
-        libc::SYS_keyctl,
-        libc::SYS_add_key,
-        libc::SYS_request_key,
-        libc::SYS_reboot,
-        libc::SYS_swapon,
-        libc::SYS_swapoff,
-        libc::SYS_acct,
-        libc::SYS_quotactl,
-        libc::SYS_init_module,
-        libc::SYS_finit_module,
-        libc::SYS_delete_module,
-        libc::SYS_syslog,
-        libc::SYS_io_uring_setup,
-        libc::SYS_io_uring_enter,
-        libc::SYS_io_uring_register,
-        libc::SYS_sethostname,
-        libc::SYS_setdomainname,
-        libc::SYS_clock_settime,
-        libc::SYS_settimeofday,
-        libc::SYS_clock_adjtime,
-    ];
-    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
-    calls.extend([libc::SYS_ioperm, libc::SYS_iopl]);
-    calls.into_iter().map(|call| call as u32).collect()
+/// Syscall allowlist copied from Modrinth's bubblewrap sandbox backend:
+/// https://github.com/modrinth/code/blob/main/packages/modrinth-sandbox/src/backend/linux/bubblewrap.rs
+///
+/// The source list itself references moby/profiles' default seccomp profile
+/// (https://github.com/moby/profiles/blob/fa50b7287199d1c781284d1a34d1395a62e57f1e/seccomp/default.json).
+/// Names that do not exist on x86_64 (32-bit-only aliases, time64 variants and
+/// riscv-specific calls) are omitted, matching `ScmpSyscall::from_name` skipping
+/// unknown names in the source filter. Conditional syscalls handled separately
+/// (`clone`, `clone3`, `socket`, `personality`, `mknod`, `mknodat`) are absent
+/// from this unconditional list.
+const ALLOWED_SYSCALLS: &[u32] = &[
+    libc::SYS_read as u32,
+    libc::SYS_write as u32,
+    libc::SYS_open as u32,
+    libc::SYS_close as u32,
+    libc::SYS_stat as u32,
+    libc::SYS_fstat as u32,
+    libc::SYS_lstat as u32,
+    libc::SYS_poll as u32,
+    libc::SYS_lseek as u32,
+    libc::SYS_mmap as u32,
+    libc::SYS_mprotect as u32,
+    libc::SYS_munmap as u32,
+    libc::SYS_brk as u32,
+    libc::SYS_rt_sigaction as u32,
+    libc::SYS_rt_sigprocmask as u32,
+    libc::SYS_rt_sigreturn as u32,
+    libc::SYS_ioctl as u32,
+    libc::SYS_pread64 as u32,
+    libc::SYS_pwrite64 as u32,
+    libc::SYS_readv as u32,
+    libc::SYS_writev as u32,
+    libc::SYS_access as u32,
+    libc::SYS_pipe as u32,
+    libc::SYS_select as u32,
+    libc::SYS_sched_yield as u32,
+    libc::SYS_mremap as u32,
+    libc::SYS_msync as u32,
+    libc::SYS_mincore as u32,
+    libc::SYS_madvise as u32,
+    libc::SYS_shmget as u32,
+    libc::SYS_shmat as u32,
+    libc::SYS_shmctl as u32,
+    libc::SYS_dup as u32,
+    libc::SYS_dup2 as u32,
+    libc::SYS_pause as u32,
+    libc::SYS_nanosleep as u32,
+    libc::SYS_getitimer as u32,
+    libc::SYS_alarm as u32,
+    libc::SYS_setitimer as u32,
+    libc::SYS_getpid as u32,
+    libc::SYS_sendfile as u32,
+    libc::SYS_connect as u32,
+    libc::SYS_accept as u32,
+    libc::SYS_sendto as u32,
+    libc::SYS_recvfrom as u32,
+    libc::SYS_sendmsg as u32,
+    libc::SYS_recvmsg as u32,
+    libc::SYS_shutdown as u32,
+    libc::SYS_bind as u32,
+    libc::SYS_listen as u32,
+    libc::SYS_getsockname as u32,
+    libc::SYS_getpeername as u32,
+    libc::SYS_socketpair as u32,
+    libc::SYS_setsockopt as u32,
+    libc::SYS_getsockopt as u32,
+    libc::SYS_fork as u32,
+    libc::SYS_vfork as u32,
+    libc::SYS_execve as u32,
+    libc::SYS_exit as u32,
+    libc::SYS_wait4 as u32,
+    libc::SYS_kill as u32,
+    libc::SYS_uname as u32,
+    libc::SYS_semget as u32,
+    libc::SYS_semop as u32,
+    libc::SYS_semctl as u32,
+    libc::SYS_shmdt as u32,
+    libc::SYS_msgget as u32,
+    libc::SYS_msgsnd as u32,
+    libc::SYS_msgrcv as u32,
+    libc::SYS_msgctl as u32,
+    libc::SYS_fcntl as u32,
+    libc::SYS_flock as u32,
+    libc::SYS_fsync as u32,
+    libc::SYS_fdatasync as u32,
+    libc::SYS_truncate as u32,
+    libc::SYS_ftruncate as u32,
+    libc::SYS_getdents as u32,
+    libc::SYS_getcwd as u32,
+    libc::SYS_chdir as u32,
+    libc::SYS_fchdir as u32,
+    libc::SYS_rename as u32,
+    libc::SYS_mkdir as u32,
+    libc::SYS_rmdir as u32,
+    libc::SYS_creat as u32,
+    libc::SYS_link as u32,
+    libc::SYS_unlink as u32,
+    libc::SYS_symlink as u32,
+    libc::SYS_readlink as u32,
+    libc::SYS_chmod as u32,
+    libc::SYS_fchmod as u32,
+    libc::SYS_chown as u32,
+    libc::SYS_fchown as u32,
+    libc::SYS_lchown as u32,
+    libc::SYS_umask as u32,
+    libc::SYS_gettimeofday as u32,
+    libc::SYS_getrlimit as u32,
+    libc::SYS_getrusage as u32,
+    libc::SYS_sysinfo as u32,
+    libc::SYS_times as u32,
+    libc::SYS_getuid as u32,
+    libc::SYS_getgid as u32,
+    libc::SYS_setuid as u32,
+    libc::SYS_setgid as u32,
+    libc::SYS_geteuid as u32,
+    libc::SYS_getegid as u32,
+    libc::SYS_setpgid as u32,
+    libc::SYS_getppid as u32,
+    libc::SYS_getpgrp as u32,
+    libc::SYS_setsid as u32,
+    libc::SYS_setreuid as u32,
+    libc::SYS_setregid as u32,
+    libc::SYS_getgroups as u32,
+    libc::SYS_setgroups as u32,
+    libc::SYS_setresuid as u32,
+    libc::SYS_getresuid as u32,
+    libc::SYS_setresgid as u32,
+    libc::SYS_getresgid as u32,
+    libc::SYS_getpgid as u32,
+    libc::SYS_setfsuid as u32,
+    libc::SYS_setfsgid as u32,
+    libc::SYS_getsid as u32,
+    libc::SYS_capget as u32,
+    libc::SYS_capset as u32,
+    libc::SYS_rt_sigpending as u32,
+    libc::SYS_rt_sigtimedwait as u32,
+    libc::SYS_rt_sigqueueinfo as u32,
+    libc::SYS_rt_sigsuspend as u32,
+    libc::SYS_sigaltstack as u32,
+    libc::SYS_utime as u32,
+    libc::SYS_statfs as u32,
+    libc::SYS_fstatfs as u32,
+    libc::SYS_getpriority as u32,
+    libc::SYS_setpriority as u32,
+    libc::SYS_sched_setparam as u32,
+    libc::SYS_sched_getparam as u32,
+    libc::SYS_sched_setscheduler as u32,
+    libc::SYS_sched_getscheduler as u32,
+    libc::SYS_sched_get_priority_max as u32,
+    libc::SYS_sched_get_priority_min as u32,
+    libc::SYS_sched_rr_get_interval as u32,
+    libc::SYS_mlock as u32,
+    libc::SYS_munlock as u32,
+    libc::SYS_mlockall as u32,
+    libc::SYS_munlockall as u32,
+    libc::SYS_prctl as u32,
+    libc::SYS_arch_prctl as u32,
+    libc::SYS_adjtimex as u32,
+    libc::SYS_setrlimit as u32,
+    libc::SYS_sync as u32,
+    libc::SYS_gettid as u32,
+    libc::SYS_readahead as u32,
+    libc::SYS_setxattr as u32,
+    libc::SYS_lsetxattr as u32,
+    libc::SYS_fsetxattr as u32,
+    libc::SYS_getxattr as u32,
+    libc::SYS_lgetxattr as u32,
+    libc::SYS_fgetxattr as u32,
+    libc::SYS_listxattr as u32,
+    libc::SYS_llistxattr as u32,
+    libc::SYS_flistxattr as u32,
+    libc::SYS_removexattr as u32,
+    libc::SYS_lremovexattr as u32,
+    libc::SYS_fremovexattr as u32,
+    libc::SYS_tkill as u32,
+    libc::SYS_time as u32,
+    libc::SYS_futex as u32,
+    libc::SYS_sched_setaffinity as u32,
+    libc::SYS_sched_getaffinity as u32,
+    libc::SYS_set_thread_area as u32,
+    libc::SYS_io_setup as u32,
+    libc::SYS_io_destroy as u32,
+    libc::SYS_io_getevents as u32,
+    libc::SYS_io_submit as u32,
+    libc::SYS_io_cancel as u32,
+    libc::SYS_get_thread_area as u32,
+    libc::SYS_epoll_create as u32,
+    libc::SYS_epoll_ctl_old as u32,
+    libc::SYS_epoll_wait_old as u32,
+    libc::SYS_remap_file_pages as u32,
+    libc::SYS_getdents64 as u32,
+    libc::SYS_set_tid_address as u32,
+    libc::SYS_restart_syscall as u32,
+    libc::SYS_semtimedop as u32,
+    libc::SYS_fadvise64 as u32,
+    libc::SYS_timer_create as u32,
+    libc::SYS_timer_settime as u32,
+    libc::SYS_timer_gettime as u32,
+    libc::SYS_timer_getoverrun as u32,
+    libc::SYS_timer_delete as u32,
+    libc::SYS_clock_gettime as u32,
+    libc::SYS_clock_getres as u32,
+    libc::SYS_clock_nanosleep as u32,
+    libc::SYS_exit_group as u32,
+    libc::SYS_epoll_wait as u32,
+    libc::SYS_epoll_ctl as u32,
+    libc::SYS_tgkill as u32,
+    libc::SYS_utimes as u32,
+    libc::SYS_mq_open as u32,
+    libc::SYS_mq_unlink as u32,
+    libc::SYS_mq_timedsend as u32,
+    libc::SYS_mq_timedreceive as u32,
+    libc::SYS_mq_notify as u32,
+    libc::SYS_mq_getsetattr as u32,
+    libc::SYS_waitid as u32,
+    libc::SYS_ioprio_set as u32,
+    libc::SYS_ioprio_get as u32,
+    libc::SYS_inotify_init as u32,
+    libc::SYS_inotify_add_watch as u32,
+    libc::SYS_inotify_rm_watch as u32,
+    libc::SYS_openat as u32,
+    libc::SYS_mkdirat as u32,
+    libc::SYS_fchownat as u32,
+    libc::SYS_futimesat as u32,
+    libc::SYS_newfstatat as u32,
+    libc::SYS_unlinkat as u32,
+    libc::SYS_renameat as u32,
+    libc::SYS_linkat as u32,
+    libc::SYS_symlinkat as u32,
+    libc::SYS_readlinkat as u32,
+    libc::SYS_fchmodat as u32,
+    libc::SYS_faccessat as u32,
+    libc::SYS_pselect6 as u32,
+    libc::SYS_ppoll as u32,
+    libc::SYS_set_robust_list as u32,
+    libc::SYS_get_robust_list as u32,
+    libc::SYS_splice as u32,
+    libc::SYS_tee as u32,
+    libc::SYS_sync_file_range as u32,
+    libc::SYS_vmsplice as u32,
+    libc::SYS_utimensat as u32,
+    libc::SYS_epoll_pwait as u32,
+    libc::SYS_signalfd as u32,
+    libc::SYS_timerfd_create as u32,
+    libc::SYS_eventfd as u32,
+    libc::SYS_fallocate as u32,
+    libc::SYS_timerfd_settime as u32,
+    libc::SYS_timerfd_gettime as u32,
+    libc::SYS_accept4 as u32,
+    libc::SYS_signalfd4 as u32,
+    libc::SYS_eventfd2 as u32,
+    libc::SYS_epoll_create1 as u32,
+    libc::SYS_dup3 as u32,
+    libc::SYS_pipe2 as u32,
+    libc::SYS_inotify_init1 as u32,
+    libc::SYS_preadv as u32,
+    libc::SYS_pwritev as u32,
+    libc::SYS_rt_tgsigqueueinfo as u32,
+    libc::SYS_recvmmsg as u32,
+    libc::SYS_fanotify_mark as u32,
+    libc::SYS_prlimit64 as u32,
+    libc::SYS_name_to_handle_at as u32,
+    libc::SYS_clock_adjtime as u32,
+    libc::SYS_syncfs as u32,
+    libc::SYS_sendmmsg as u32,
+    libc::SYS_getcpu as u32,
+    libc::SYS_sched_setattr as u32,
+    libc::SYS_sched_getattr as u32,
+    libc::SYS_renameat2 as u32,
+    libc::SYS_seccomp as u32,
+    libc::SYS_getrandom as u32,
+    libc::SYS_memfd_create as u32,
+    libc::SYS_execveat as u32,
+    libc::SYS_membarrier as u32,
+    libc::SYS_mlock2 as u32,
+    libc::SYS_copy_file_range as u32,
+    libc::SYS_preadv2 as u32,
+    libc::SYS_pwritev2 as u32,
+    libc::SYS_pkey_mprotect as u32,
+    libc::SYS_pkey_alloc as u32,
+    libc::SYS_pkey_free as u32,
+    libc::SYS_statx as u32,
+    333, // io_pgetevents
+    libc::SYS_rseq as u32,
+    335, // uretprobe
+    libc::SYS_pidfd_send_signal as u32,
+    libc::SYS_pidfd_open as u32,
+    libc::SYS_close_range as u32,
+    libc::SYS_openat2 as u32,
+    libc::SYS_faccessat2 as u32,
+    libc::SYS_epoll_pwait2 as u32,
+    libc::SYS_landlock_create_ruleset as u32,
+    libc::SYS_landlock_add_rule as u32,
+    libc::SYS_landlock_restrict_self as u32,
+    libc::SYS_memfd_secret as u32,
+    libc::SYS_process_mrelease as u32,
+    libc::SYS_futex_waitv as u32,
+    451, // cachestat
+    libc::SYS_fchmodat2 as u32,
+    453, // map_shadow_stack
+    454, // futex_wake
+    455, // futex_wait
+    456, // futex_requeue
+    457, // statmount
+    458, // listmount
+    libc::SYS_mseal as u32,
+    463, // setxattrat
+    464, // getxattrat
+    465, // listxattrat
+    466, // removexattrat
+];
+
+const CLONE_NAMESPACE_FLAGS: u32 = (libc::CLONE_NEWNS
+    | libc::CLONE_NEWUTS
+    | libc::CLONE_NEWIPC
+    | libc::CLONE_NEWUSER
+    | libc::CLONE_NEWPID
+    | libc::CLONE_NEWNET
+    | libc::CLONE_NEWCGROUP) as u32;
+
+/// Every syscall the filter can allow, including conditional ones. Used by
+/// tests to keep allowlist and denial expectations in sync.
+#[cfg(test)]
+fn allowed_syscalls() -> Vec<u32> {
+    let mut calls = ALLOWED_SYSCALLS.to_vec();
+    for call in [
+        libc::SYS_clone,
+        libc::SYS_clone3,
+        libc::SYS_socket,
+        libc::SYS_personality,
+        libc::SYS_mknod,
+        libc::SYS_mknodat,
+    ] {
+        calls.push(call as u32);
+    }
+    calls
 }
 
 /// Classic-BPF bytes accepted by bwrap's `--seccomp`/`SeccompSource::Single`.
+///
+/// Default action is EPERM; only explicit allowlist entries return ALLOW.
 fn seccomp_program() -> Vec<u8> {
     const LD_W_ABS: u16 = 0x20;
     const ALU_AND_K: u16 = 0x54;
     const JEQ_K: u16 = 0x15;
     const RET_K: u16 = 0x06;
     const RET_ERRNO_EPERM: u32 = 0x0005_0001;
+    const RET_ERRNO_ENOSYS: u32 = 0x0005_0000 | libc::ENOSYS as u32;
     const RET_ALLOW: u32 = 0x7fff_0000;
+    const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
 
-    let mut instructions: Vec<(u16, u8, u8, u32)> = vec![(LD_W_ABS, 0, 0, 0)];
-    // module-pipe-sink unconditionally calls mkfifo() (mknodat on modern glibc)
-    // and ignores EEXIST. Allow only FIFO creation so PulseAudio can open the
-    // host-created FIFO, while character/block device nodes stay denied.
-    let arg_offset = |arg: u32| -> u32 {
+    let arg_low_offset = |arg: u32| -> u32 {
         let low = 16 + 8 * arg;
         if cfg!(target_endian = "little") {
             low
@@ -1223,21 +1506,75 @@ fn seccomp_program() -> Vec<u8> {
             low + 4
         }
     };
+
+    // Refuse foreign syscall ABIs (such as 32-bit int 0x80 on x86_64) instead
+    // of letting their different syscall numbering hit this allowlist.
+    let mut instructions: Vec<(u16, u8, u8, u32)> = vec![
+        (LD_W_ABS, 0, 0, 4),
+        (JEQ_K, 1, 0, AUDIT_ARCH_X86_64),
+        (RET_K, 0, 0, RET_ERRNO_EPERM),
+        (LD_W_ABS, 0, 0, 0),
+    ];
+    for &call in ALLOWED_SYSCALLS {
+        instructions.push((JEQ_K, 0, 1, call));
+        instructions.push((RET_K, 0, 0, RET_ALLOW));
+    }
+
+    // clone: deny namespace creation, matching the Modrinth allowlist rule.
+    instructions.push((LD_W_ABS, 0, 0, 0));
+    instructions.push((JEQ_K, 0, 5, libc::SYS_clone as u32));
+    instructions.push((LD_W_ABS, 0, 0, arg_low_offset(0)));
+    instructions.push((ALU_AND_K, 0, 0, CLONE_NAMESPACE_FLAGS));
+    instructions.push((JEQ_K, 1, 0, 0));
+    instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
+    instructions.push((RET_K, 0, 0, RET_ALLOW));
+
+    // clone3: return ENOSYS so glibc falls back to clone, as in the source.
+    instructions.push((LD_W_ABS, 0, 0, 0));
+    instructions.push((JEQ_K, 0, 1, libc::SYS_clone3 as u32));
+    instructions.push((RET_K, 0, 0, RET_ERRNO_ENOSYS));
+
+    // module-pipe-sink unconditionally calls mkfifo() (mknodat on modern glibc)
+    // and ignores EEXIST. Allow only FIFO creation so PulseAudio can open the
+    // host-created FIFO, while character/block device nodes stay denied.
     for (call, mode_arg) in [
         (libc::SYS_mknod as u32, 1u32),
         (libc::SYS_mknodat as u32, 2u32),
     ] {
-        instructions.push((JEQ_K, 0, 4, call));
-        instructions.push((LD_W_ABS, 0, 0, arg_offset(mode_arg)));
+        instructions.push((LD_W_ABS, 0, 0, 0));
+        instructions.push((JEQ_K, 0, 5, call));
+        instructions.push((LD_W_ABS, 0, 0, arg_low_offset(mode_arg)));
         instructions.push((ALU_AND_K, 0, 0, libc::S_IFMT));
         instructions.push((JEQ_K, 1, 0, libc::S_IFIFO));
         instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
+        instructions.push((RET_K, 0, 0, RET_ALLOW));
     }
-    for call in blocked_syscalls() {
-        instructions.push((JEQ_K, 0, 1, call));
-        instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
-    }
+
+    // socket: deny AF_VSOCK connections, matching the Modrinth allowlist rule.
+    instructions.push((LD_W_ABS, 0, 0, 0));
+    instructions.push((JEQ_K, 0, 4, libc::SYS_socket as u32));
+    instructions.push((LD_W_ABS, 0, 0, arg_low_offset(0)));
+    instructions.push((JEQ_K, 0, 1, libc::AF_VSOCK as u32));
+    instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
     instructions.push((RET_K, 0, 0, RET_ALLOW));
+
+    // personality: allow only the personalities the source filter permits.
+    instructions.push((LD_W_ABS, 0, 0, 0));
+    instructions.push((JEQ_K, 0, 8, libc::SYS_personality as u32));
+    instructions.push((LD_W_ABS, 0, 0, arg_low_offset(0)));
+    for (value, skip) in [
+        (0x0u32, 5u8),
+        (0x8, 4),
+        (0x20000, 3),
+        (0x20008, 2),
+        (0xffff_ffff, 1),
+    ] {
+        instructions.push((JEQ_K, skip, 0, value));
+    }
+    instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
+    instructions.push((RET_K, 0, 0, RET_ALLOW));
+
+    instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
 
     let mut bytes = Vec::with_capacity(instructions.len() * 8);
     for (code, jt, jf, k) in instructions {
@@ -1736,8 +2073,26 @@ mod tests {
     }
 
     #[test]
-    fn seccomp_blocks_ptrace_process_vm_and_io_uring() {
-        let blocked = blocked_syscalls();
+    fn seccomp_uses_an_allowlist_and_denies_dangerous_syscalls() {
+        let allowed = allowed_syscalls();
+        for call in [
+            libc::SYS_read,
+            libc::SYS_write,
+            libc::SYS_openat,
+            libc::SYS_mmap,
+            libc::SYS_execve,
+            libc::SYS_clone,
+            libc::SYS_clone3,
+            libc::SYS_socket,
+            libc::SYS_personality,
+            libc::SYS_mknod,
+            libc::SYS_mknodat,
+        ] {
+            assert!(
+                allowed.contains(&(call as u32)),
+                "the allowlist must include syscall {call}"
+            );
+        }
         for call in [
             libc::SYS_ptrace,
             libc::SYS_process_vm_readv,
@@ -1745,19 +2100,35 @@ mod tests {
             libc::SYS_io_uring_setup,
             libc::SYS_io_uring_enter,
             libc::SYS_io_uring_register,
+            libc::SYS_mount,
+            libc::SYS_unshare,
+            libc::SYS_bpf,
+            libc::SYS_keyctl,
+            libc::SYS_open_by_handle_at,
         ] {
             assert!(
-                blocked.contains(&(call as u32)),
-                "seccomp must block syscall {call}"
+                !allowed.contains(&(call as u32)),
+                "the allowlist must not include syscall {call}"
             );
         }
+        let program = seccomp_program();
+        let eperm = 0x0005_0001u32.to_ne_bytes();
+        let allow = 0x7fff_0000u32.to_ne_bytes();
+        assert!(
+            program.windows(4).any(|window| window == eperm),
+            "the filter must return EPERM by default"
+        );
+        assert!(
+            program.windows(4).any(|window| window == allow),
+            "the filter must allow listed syscalls"
+        );
     }
 
     #[test]
     fn seccomp_only_permits_fifo_mknod() {
-        let blocked = blocked_syscalls();
-        assert!(!blocked.contains(&(libc::SYS_mknod as u32)));
-        assert!(!blocked.contains(&(libc::SYS_mknodat as u32)));
+        let allowed = allowed_syscalls();
+        assert!(allowed.contains(&(libc::SYS_mknod as u32)));
+        assert!(allowed.contains(&(libc::SYS_mknodat as u32)));
         let program = seccomp_program();
         let ififo = (libc::S_IFIFO).to_ne_bytes();
         let ifmt = (libc::S_IFMT).to_ne_bytes();
