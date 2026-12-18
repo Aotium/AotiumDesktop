@@ -806,10 +806,8 @@ fn push_device_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
     // Sound device nodes are deliberately not exposed. Audio can still reach
     // the host through the PulseAudio/PipeWire sockets when present, while the
     // game has no direct ALSA/hardware access.
-    let input = Path::new("/dev/input");
-    if exists(input) {
-        push_bind_try(ops, input, input, BindKind::Dev)?;
-    }
+    // /dev/input is not exposed at all: the host input devices stay invisible
+    // and the directory does not exist in the sandbox.
     // Only render nodes: card0/modesetting nodes are not needed by the game
     // and would allow more GPU control than render-only workloads require.
     if let Ok(entries) = std::fs::read_dir("/dev/dri") {
@@ -1712,6 +1710,14 @@ mod tests {
                     if src.to_string() == "/dev/snd" || dest.to_string() == "/dev/snd"
             )),
             "/dev/snd must not be bound into the sandbox"
+        );
+        assert!(
+            !ops.iter().any(|op| matches!(
+                op,
+                SetupOp::Bind { src, dest, .. }
+                    if src.to_string() == "/dev/input" || dest.to_string() == "/dev/input"
+            )),
+            "/dev/input must not be bound into the sandbox"
         );
         let shm = ops
             .iter()
