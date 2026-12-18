@@ -262,7 +262,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     if cancel.load(Ordering::Relaxed) {
         return Err(Error::process(t!("core_aot_005").to_string()));
     }
-    let mut command = crate::launch::process_command(
+    let (mut command, helper_config) = crate::launch::process_command(
         root,
         version,
         &prepared.exe,
@@ -274,13 +274,13 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     command
         // The launcher is a GUI process, so a console child would allocate a
         // visible console window for the whole training run.
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     isolate_process(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| Error::process(t!("core_aot_006", error = error).to_string()))?;
+    crate::launch::send_helper_config(&mut child, helper_config);
     // The game's own log file is the marker source for modern versions, but
     // 1.0–1.5.2 do not write one at all: their progress only shows up on
     // stdout, which has to be drained.
@@ -381,7 +381,7 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         format!("-XX:AOTCache={}", staging_rel.display()),
         format!("-Xlog:aot=info:file={}", aot_log_rel.display()),
     ]);
-    let mut assembly = crate::launch::process_command(
+    let (mut assembly, helper_config) = crate::launch::process_command(
         root,
         version,
         &prepared.exe,
@@ -390,14 +390,12 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         options,
         true,
     );
-    assembly
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    assembly.stdout(Stdio::null()).stderr(Stdio::null());
     isolate_process(&mut assembly);
     let mut assembler = assembly
         .spawn()
         .map_err(|error| Error::process(t!("core_aot_010", error = error).to_string()))?;
+    crate::launch::send_helper_config(&mut assembler, helper_config);
     let started = Instant::now();
     let mut last_assembly_report = started;
     loop {

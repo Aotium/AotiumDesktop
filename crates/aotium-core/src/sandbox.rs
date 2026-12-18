@@ -15,11 +15,13 @@
 //! credentials and other versions are not mounted.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{Seek, SeekFrom, Write};
-use std::os::fd::{FromRawFd, IntoRawFd, RawFd};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::FileTypeExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use bwrap_core::privs::StartupPrivs;
 use bwrap_core::run::{run, ExecutionPlan};
@@ -58,11 +60,6 @@ struct Request {
     args: Vec<OsString>,
 }
 
-fn next_arg(it: &mut impl Iterator<Item = OsString>, what: &str) -> Result<OsString, String> {
-    it.next()
-        .ok_or_else(|| format!("sandbox helper: missing {what}"))
-}
-
 fn optional_path(value: OsString) -> Option<PathBuf> {
     if value.is_empty() {
         None
@@ -79,43 +76,134 @@ fn optional_os(value: OsString) -> Option<OsString> {
     }
 }
 
-fn optional_arg(value: Option<&OsStr>) -> OsString {
-    value.map(OsStr::to_os_string).unwrap_or_default()
-}
-
 /// Handle the hidden helper mode at the very start of `main`.
 ///
 /// Returns `Some(exit_code)` when this process was started as the sandbox
 /// helper, `None` for a normal launcher start.
 pub fn run_helper_if_requested() -> Option<i32> {
-    let mut argv = std::env::args_os();
-    let _program = argv.next();
-    if argv.next().as_deref() != Some(OsStr::new(HELPER_ARG)) {
+    let program = std::env::args_os().next();
+    if program.as_deref() != Some(OsStr::new(HELPER_ARG)) {
         return None;
     }
-    Some(run_helper(argv.collect()))
+    Some(run_helper())
 }
 
-fn parse_request(args: Vec<OsString>) -> Result<Request, String> {
-    let mut it = args.into_iter();
-    let mode = next_arg(&mut it, "lifetime mode")?;
-    let die_with_parent = match mode.to_str() {
-        Some("die") => true,
-        Some("keep") => false,
-        _ => return Err("sandbox helper: invalid lifetime mode".to_string()),
-    };
-    let root = PathBuf::from(next_arg(&mut it, "data root")?);
-    let version = next_arg(&mut it, "version name")?;
-    let cwd = PathBuf::from(next_arg(&mut it, "working directory")?);
-    let wayland_host = optional_path(next_arg(&mut it, "wayland socket")?);
-    let wayland_display = optional_os(next_arg(&mut it, "wayland display")?);
-    let x11_host = optional_path(next_arg(&mut it, "X11 socket")?);
-    let xauthority = optional_path(next_arg(&mut it, "Xauthority")?);
-    let pulse_host = optional_path(next_arg(&mut it, "Pulse socket")?);
-    let pipewire_host = optional_path(next_arg(&mut it, "PipeWire socket")?);
-    let pulse_cookie = optional_path(next_arg(&mut it, "Pulse cookie")?);
-    let exe = next_arg(&mut it, "executable")?;
-    let args = it.collect();
+fn encode_os(out: &mut Vec<u8>, value: &OsStr) {
+    let bytes = value.as_bytes();
+    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(bytes);
+}
+
+fn encode_request(request: &Request) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(u8::from(request.die_with_parent));
+    encode_os(&mut out, request.root.as_os_str());
+    encode_os(&mut out, &request.version);
+    encode_os(&mut out, request.cwd.as_os_str());
+    encode_os(
+        &mut out,
+        request
+            .display
+            .wayland_host
+            .as_deref()
+            .map_or(OsStr::new(""), Path::as_os_str),
+    );
+    encode_os(
+        &mut out,
+        request
+            .display
+            .wayland_display
+            .as_deref()
+            .unwrap_or(OsStr::new("")),
+    );
+    encode_os(
+        &mut out,
+        request
+            .display
+            .x11_host
+            .as_deref()
+            .map_or(OsStr::new(""), Path::as_os_str),
+    );
+    encode_os(
+        &mut out,
+        request
+            .display
+            .xauthority
+            .as_deref()
+            .map_or(OsStr::new(""), Path::as_os_str),
+    );
+    encode_os(
+        &mut out,
+        request
+            .display
+            .pulse_host
+            .as_deref()
+            .map_or(OsStr::new(""), Path::as_os_str),
+    );
+    encode_os(
+        &mut out,
+        request
+            .display
+            .pipewire_host
+            .as_deref()
+            .map_or(OsStr::new(""), Path::as_os_str),
+    );
+    encode_os(
+        &mut out,
+        request
+            .display
+            .pulse_cookie
+            .as_deref()
+            .map_or(OsStr::new(""), Path::as_os_str),
+    );
+    encode_os(&mut out, &request.exe);
+    out.extend_from_slice(&(request.args.len() as u32).to_le_bytes());
+    for arg in &request.args {
+        encode_os(&mut out, arg);
+    }
+    out
+}
+
+fn take_bytes<'a>(bytes: &'a [u8], pos: &mut usize, len: usize) -> Result<&'a [u8], String> {
+    let end = pos
+        .checked_add(len)
+        .filter(|end| *end <= bytes.len())
+        .ok_or_else(|| "sandbox helper: truncated request".to_string())?;
+    let slice = &bytes[*pos..end];
+    *pos = end;
+    Ok(slice)
+}
+
+fn take_os(bytes: &[u8], pos: &mut usize) -> Result<OsString, String> {
+    let raw = take_bytes(bytes, pos, 4)?;
+    let len = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
+    Ok(OsString::from_vec(take_bytes(bytes, pos, len)?.to_vec()))
+}
+
+fn parse_request(bytes: &[u8]) -> Result<Request, String> {
+    let mut pos = 0usize;
+    let die_with_parent = *take_bytes(bytes, &mut pos, 1)?
+        .first()
+        .ok_or_else(|| "sandbox helper: truncated request".to_string())?
+        != 0;
+    let root = PathBuf::from(take_os(bytes, &mut pos)?);
+    let version = take_os(bytes, &mut pos)?;
+    let cwd = PathBuf::from(take_os(bytes, &mut pos)?);
+    let wayland_host = optional_path(take_os(bytes, &mut pos)?);
+    let wayland_display = optional_os(take_os(bytes, &mut pos)?);
+    let x11_host = optional_path(take_os(bytes, &mut pos)?);
+    let xauthority = optional_path(take_os(bytes, &mut pos)?);
+    let pulse_host = optional_path(take_os(bytes, &mut pos)?);
+    let pipewire_host = optional_path(take_os(bytes, &mut pos)?);
+    let pulse_cookie = optional_path(take_os(bytes, &mut pos)?);
+    let exe = take_os(bytes, &mut pos)?;
+    let count_raw = take_bytes(bytes, &mut pos, 4)?;
+    let count =
+        u32::from_le_bytes([count_raw[0], count_raw[1], count_raw[2], count_raw[3]]) as usize;
+    let mut args = Vec::with_capacity(count.min(4096));
+    for _ in 0..count {
+        args.push(take_os(bytes, &mut pos)?);
+    }
     Ok(Request {
         die_with_parent,
         root,
@@ -140,17 +228,26 @@ fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn run_helper(args: Vec<OsString>) -> i32 {
+fn run_helper() -> i32 {
     // Undo the Rust runtime's SIGPIPE/SIGCHLD changes before anything else,
     // matching the startup order of bwrap-rs's own CLI.
     bwrap_sys::process::reset_runtime_signal_state();
-    let request = match parse_request(args) {
+    let mut request_bytes = Vec::new();
+    if let Err(error) = std::io::stdin().read_to_end(&mut request_bytes) {
+        eprintln!("aotium sandbox: reading request: {error}");
+        return 2;
+    }
+    let request = match parse_request(&request_bytes) {
         Ok(request) => request,
         Err(error) => {
             eprintln!("aotium sandbox: {error}");
             return 2;
         }
     };
+    // The stdin pipe carried the request; give the game a quiet /dev/null.
+    if let Ok(devnull) = std::fs::File::open("/dev/null") {
+        let _ = unsafe { libc::dup2(devnull.as_raw_fd(), 0) };
+    }
     let privs = match StartupPrivs::acquire() {
         Ok(privs) => privs,
         Err(error) => {
@@ -816,6 +913,10 @@ fn build_config(request: &Request) -> bwrap_core::Result<Config> {
 
 /// Build the command that re-executes `helper` (the launcher binary itself) in
 /// its hidden sandbox-helper mode.
+///
+/// The game argv (including account tokens) is serialized to the helper's stdin
+/// instead of its command line. `arg0` alone is the helper marker, so the
+/// sandbox pid-1 reaper inherits a clean `/proc/1/cmdline`.
 pub fn wrapped_command(
     helper: &Path,
     root: &Path,
@@ -824,39 +925,29 @@ pub fn wrapped_command(
     args: &[String],
     cwd: &Path,
     die_with_parent: bool,
-) -> Command {
+) -> (Command, Vec<u8>) {
     let plan = detect_display_plan();
+    let request = Request {
+        die_with_parent,
+        root: absolute(root),
+        version: OsString::from(version),
+        cwd: absolute(cwd),
+        display: DisplayPlan {
+            x11_display: plan.x11_display.clone(),
+            ..plan
+        },
+        exe: absolute(exe).into_os_string(),
+        args: args.iter().map(OsString::from).collect(),
+    };
+    let config = encode_request(&request);
     let mut command = Command::new(helper);
+    command.arg0(HELPER_ARG);
     // Trim the environment here, before the helper exists: the helper then
     // passes it through unchanged, including to bwrap's pid-1 reaper.
     command.env_clear();
-    command.envs(sanitized_env(root, version, &plan));
-    command
-        .arg(HELPER_ARG)
-        .arg(if die_with_parent { "die" } else { "keep" })
-        .arg(absolute(root))
-        .arg(version)
-        .arg(absolute(cwd))
-        .arg(optional_arg(
-            plan.wayland_host.as_deref().map(Path::as_os_str),
-        ))
-        .arg(optional_arg(plan.wayland_display.as_deref()))
-        .arg(optional_arg(plan.x11_host.as_deref().map(Path::as_os_str)))
-        .arg(optional_arg(
-            plan.xauthority.as_deref().map(Path::as_os_str),
-        ))
-        .arg(optional_arg(
-            plan.pulse_host.as_deref().map(Path::as_os_str),
-        ))
-        .arg(optional_arg(
-            plan.pipewire_host.as_deref().map(Path::as_os_str),
-        ))
-        .arg(optional_arg(
-            plan.pulse_cookie.as_deref().map(Path::as_os_str),
-        ))
-        .arg(absolute(exe));
-    command.args(args);
-    command
+    command.envs(sanitized_env(root, version, &request.display));
+    command.stdin(Stdio::piped());
+    (command, config)
 }
 
 /// Find the host PID of the spawned JVM among the helper's descendants.
@@ -942,24 +1033,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn helper_flag_is_recognised_only_as_the_second_argument() {
-        let _ = HELPER_ARG;
-        assert!(parse_request(vec![
-            OsString::from("keep"),
-            OsString::from("/root"),
-            OsString::from("1.21.1"),
-            OsString::from("/root/versions/1.21.1"),
-            OsString::new(),
-            OsString::new(),
-            OsString::new(),
-            OsString::new(),
-            OsString::new(),
-            OsString::new(),
-            OsString::new(),
-            OsString::from("/jdk/bin/java"),
-            OsString::from("-version"),
-        ])
-        .is_ok());
+    fn helper_request_round_trips_through_stdin_bytes() {
+        let request = Request {
+            die_with_parent: false,
+            root: PathBuf::from("/root"),
+            version: OsString::from("1.21.1"),
+            cwd: PathBuf::from("/root/versions/1.21.1"),
+            display: DisplayPlan::default(),
+            exe: OsString::from("/jdk/bin/java"),
+            args: vec![OsString::from("-version")],
+        };
+        let encoded = encode_request(&request);
+        let parsed = parse_request(&encoded).unwrap();
+        assert_eq!(parsed.root, request.root);
+        assert_eq!(parsed.version, request.version);
+        assert_eq!(parsed.exe, request.exe);
+        assert_eq!(parsed.args, request.args);
     }
 
     #[test]

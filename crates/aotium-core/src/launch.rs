@@ -450,7 +450,6 @@ fn quote(text: &str) -> String {
 /// the JVM its own session, and a null stdin keeps it from ever reading the
 /// launcher's terminal.
 fn detach(command: &mut std::process::Command) {
-    command.stdin(std::process::Stdio::null());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -490,26 +489,34 @@ pub(crate) fn process_command(
     cwd: &Path,
     options: &Options,
     die_with_parent: bool,
-) -> std::process::Command {
+) -> (std::process::Command, Option<Vec<u8>>) {
     #[cfg(target_os = "linux")]
     if let Some(helper) =
         crate::sandbox::enabled(options.disable_sandbox, options.sandbox_helper.as_deref())
     {
-        return crate::sandbox::wrapped_command(
-            helper,
-            root,
-            version,
-            exe,
-            args,
-            cwd,
-            die_with_parent,
-        );
+        let (command, config) =
+            crate::sandbox::wrapped_command(helper, root, version, exe, args, cwd, die_with_parent);
+        return (command, Some(config));
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (root, version, options, die_with_parent);
     let mut command = std::process::Command::new(exe);
-    command.args(args).current_dir(cwd);
     command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null());
+    (command, None)
+}
+
+/// Feed the sandbox helper's stdin request and close the pipe.
+pub(crate) fn send_helper_config(child: &mut std::process::Child, config: Option<Vec<u8>>) {
+    let Some(config) = config else {
+        return;
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        return;
+    };
+    let _ = std::io::Write::write_all(&mut stdin, &config);
 }
 
 /// Prepare, spawn and reap one version on a worker thread.
@@ -541,7 +548,7 @@ pub fn spawn_game(
         let sandboxed =
             crate::sandbox::enabled(options.disable_sandbox, options.sandbox_helper.as_deref())
                 .is_some();
-        let mut command = process_command(
+        let (mut command, helper_config) = process_command(
             &root,
             &version_dir,
             &prepared.exe,
@@ -558,6 +565,7 @@ pub fn spawn_game(
         detach(&mut command);
         match command.spawn() {
             Ok(mut child) => {
+                send_helper_config(&mut child, helper_config);
                 let helper_pid = child.id();
                 // The sandbox helper is the direct parent of the Java process
                 // after the pid namespace was removed (needed for attach).
