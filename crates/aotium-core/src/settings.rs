@@ -115,6 +115,11 @@ pub struct Settings {
     /// only hides the preview (and stops its renderer); the account and its
     /// cached textures are untouched.
     pub show_player_model: bool,
+    /// Disable the Linux bubblewrap sandbox. Defaults to false (sandbox on).
+    /// The field does not exist on non-Linux builds, where the sandbox feature
+    /// itself is compiled out.
+    #[cfg(target_os = "linux")]
+    pub disable_sandbox: bool,
     /// The kind filter last chosen on the download screen (全部 / 正式版 /
     /// 快照 / 旧版). The search text is deliberately not persisted: a leftover
     /// query would make the next visit look like an empty version list.
@@ -137,6 +142,8 @@ impl Default for Settings {
             accent: Settings::DEFAULT_ACCENT.to_string(),
             sidebar_mode: SidebarMode::Full,
             show_player_model: true,
+            #[cfg(target_os = "linux")]
+            disable_sandbox: false,
             download_filter: crate::app::VersionFilter::All,
             account: String::new(),
         }
@@ -321,6 +328,8 @@ mod tests {
         let (settings, note) = load(Path::new("/nonexistent/config.toml"));
         assert_eq!(settings, Settings::default());
         assert!(note.is_none());
+        #[cfg(target_os = "linux")]
+        assert!(!settings.disable_sandbox, "the sandbox is on by default");
     }
 
     #[test]
@@ -338,6 +347,8 @@ mod tests {
             accent: "#C7534E".into(),
             sidebar_mode: SidebarMode::Hover,
             show_player_model: false,
+            #[cfg(target_os = "linux")]
+            disable_sandbox: true,
             download_filter: crate::app::VersionFilter::Snapshot,
             account: "Steve (1).json".into(),
         };
@@ -348,6 +359,8 @@ mod tests {
         assert!(text.contains("download_filter = \"snapshot\""), "{text}");
         assert!(text.contains("accent = \"#C7534E\""), "{text}");
         assert!(text.contains("language = \"en_us\""), "{text}");
+        #[cfg(target_os = "linux")]
+        assert!(text.contains("disable_sandbox = true"), "{text}");
         assert!(!path.with_extension("toml.tmp").exists());
     }
 

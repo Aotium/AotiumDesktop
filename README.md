@@ -4,9 +4,12 @@
 
 ## 许可
 
-GPL-3.0-or-later。其中 `vendor/mdt-minecraft` 为 MIT，`vendor/minecraft-auth` 为 LGPL-3.0-or-later；
-`assets/icons` 里 vendor 的像素图标为 MIT（Gerrit Halfmann 的 pixelarticons，来源与版本见
-`assets/icons/NOTICE.md`）。
+GPL-3.0-or-later。其中 `vendor/bwrap-rs` 为 LGPL-2.1-or-later（上游
+<https://github.com/bramheerink/bwrap-rs>，版本 `0.1.5-alpha`，commit
+`8659442f885ef6e78d53e144f9e181341f3845b7`，仅在 Linux 构建中启用，来源与本地改动见
+`vendor/bwrap-rs/VENDORED.md`）；`vendor/mdt-minecraft` 为 MIT，`vendor/minecraft-auth` 为
+LGPL-3.0-or-later；`assets/icons` 里 vendor 的像素图标为 MIT（Gerrit Halfmann 的
+pixelarticons，来源与版本见 `assets/icons/NOTICE.md`）。完整第三方声明见根目录 `NOTICE`。
 
 ## 构建
 

@@ -4,6 +4,21 @@ use super::*;
 use crate::platform::{gui_key, gui_mnemonic, Key};
 
 impl Launcher {
+    fn close_sandbox_warning(&mut self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            let open = self.chrome.sandbox_warning;
+            if open {
+                self.chrome.sandbox_warning = false;
+            }
+            open
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
     /// Keyboard navigation for the custom-drawn UI.
     ///
     /// Tab walks the focus queue, Enter runs the highlighted element, and
@@ -69,7 +84,8 @@ impl Launcher {
                 if self.chrome.about_open {
                     self.close_about(cx);
                     cx.notify();
-                } else if self.chrome.titlebar_menu.take().is_some() {
+                } else if self.close_sandbox_warning() || self.chrome.titlebar_menu.take().is_some()
+                {
                     cx.notify();
                 }
             }
@@ -800,13 +816,27 @@ fn token_warning() -> String {
     t!("gui_runtime_011").to_string()
 }
 
+/// Copied commands and exported scripts run Java directly, outside the
+/// launcher's sandbox. On Linux builds where the sandbox exists, say so in the
+/// same warning line as the token warning.
+fn output_warning() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        format!("{}; {}", token_warning(), t!("gui_runtime_022"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        token_warning()
+    }
+}
+
 fn deliver_command(launcher: &mut Launcher, event: launch::CommandEvent) {
     match event {
         launch::CommandEvent::Ready(command) => {
             launcher.state.feed.status = t!("gui_runtime_012").to_string();
             launcher.state.request_ui(UiRequest::Copy {
                 text: launch::format_command(&command),
-                warning: Some(token_warning()),
+                warning: Some(output_warning()),
             });
         }
         launch::CommandEvent::Failed(reason) => {
@@ -826,7 +856,7 @@ fn deliver_script(launcher: &mut Launcher, event: launch::ScriptEvent) {
                 t!(
                     "gui_runtime_016",
                     arg1 = path.display(),
-                    TOKEN_WARNING = token_warning()
+                    TOKEN_WARNING = output_warning()
                 )
                 .to_string(),
             );

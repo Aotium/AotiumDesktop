@@ -27,6 +27,9 @@ pub(crate) enum Icon {
     Package,
     Music,
     Blocks,
+    /// The sandbox settings section (Linux only).
+    #[cfg(target_os = "linux")]
+    Shield,
     Settings,
     /// The music transport.
     Play,
@@ -47,13 +50,15 @@ pub(crate) enum Icon {
 impl Icon {
     /// Every icon, for the test that guards the grid they are drawn on.
     #[cfg(test)]
-    const ALL: [Icon; 16] = [
+    const ALL: &[Icon] = &[
         Icon::Home,
         Icon::User,
         Icon::Download,
         Icon::Package,
         Icon::Music,
         Icon::Blocks,
+        #[cfg(target_os = "linux")]
+        Icon::Shield,
         Icon::Settings,
         Icon::Play,
         Icon::Pause,
@@ -78,6 +83,8 @@ impl Icon {
             Icon::Package => include_bytes!("../../../assets/icons/package.svg"),
             Icon::Music => include_bytes!("../../../assets/icons/music.svg"),
             Icon::Blocks => include_bytes!("../../../assets/icons/blocks.svg"),
+            #[cfg(target_os = "linux")]
+            Icon::Shield => include_bytes!("../../../assets/icons/shield.svg"),
             Icon::Settings => include_bytes!("../../../assets/icons/settings-2.svg"),
             Icon::Play => include_bytes!("../../../assets/icons/play.svg"),
             Icon::Pause => include_bytes!("../../../assets/icons/pause.svg"),
@@ -133,7 +140,7 @@ mod tests {
     /// viewBox, so those attributes are checked only when present.
     #[test]
     fn every_icon_is_drawn_on_the_grid_it_is_rendered_at() {
-        for kind in Icon::ALL {
+        for &kind in Icon::ALL {
             let document = std::str::from_utf8(kind.data()).expect("an SVG is UTF-8");
             for attribute in [
                 r#"viewBox="0 0 24 24""#,

@@ -290,24 +290,37 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
                 });
                 return;
             };
-            if !status.success() || text.contains("attach fail") || text.contains("[ERROR]") {
-                let _ = sender.send(Event::Failed {
-                    reason: t!("core_arthas_006", status = status, arg1 = tail(&text)).to_string(),
-                });
-                return;
-            }
-
-            let started = Instant::now();
             let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-            while started.elapsed() < LISTEN_TIMEOUT {
-                if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
+            let failed =
+                !status.success() || text.contains("attach fail") || text.contains("[ERROR]");
+            if failed {
+                // In a cross-mount-namespace attach Arthas may report that the
+                // in-target server did not bind even though it did. Probe the
+                // port before refusing: a live listener is the real proof.
+                let grace = if text.contains("server did NOT start") {
+                    Duration::from_secs(2)
+                } else {
+                    Duration::from_millis(200)
+                };
+                if wait_listening(address, grace) {
                     let _ = sender.send(Event::Ready {
                         port,
                         url: ui_url(port),
                     });
                     return;
                 }
-                thread::sleep(LISTEN_POLL);
+                let _ = sender.send(Event::Failed {
+                    reason: t!("core_arthas_006", status = status, arg1 = tail(&text)).to_string(),
+                });
+                return;
+            }
+
+            if wait_listening(address, LISTEN_TIMEOUT) {
+                let _ = sender.send(Event::Ready {
+                    port,
+                    url: ui_url(port),
+                });
+                return;
             }
             let _ = sender.send(Event::Failed {
                 reason: t!(
@@ -324,6 +337,18 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
         });
     }
     receiver
+}
+
+/// Wait until something accepts a loopback connection on `address`.
+fn wait_listening(address: SocketAddr, timeout: Duration) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < timeout {
+        if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
+            return true;
+        }
+        thread::sleep(LISTEN_POLL);
+    }
+    false
 }
 
 /// Forward one pipe to the log while keeping the last few kilobytes for failure

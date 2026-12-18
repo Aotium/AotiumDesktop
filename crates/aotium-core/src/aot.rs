@@ -262,10 +262,16 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
     if cancel.load(Ordering::Relaxed) {
         return Err(Error::process(t!("core_aot_005").to_string()));
     }
-    let mut command = Command::new(&prepared.exe);
+    let mut command = crate::launch::process_command(
+        root,
+        version,
+        &prepared.exe,
+        &args,
+        &prepared.cwd,
+        options,
+        true,
+    );
     command
-        .args(&args)
-        .current_dir(&prepared.cwd)
         // The launcher is a GUI process, so a console child would allocate a
         // visible console window for the whole training run.
         .stdin(Stdio::null())
@@ -359,28 +365,32 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         elapsed_secs: 0,
     });
 
-    let mut assembly = Command::new(&prepared.exe);
-    // Derived from the training command line itself, so profile flags, GC and
-    // heap settings — and `AOT_JVM_OPTIONS` — cannot drift between the run that
-    // recorded the configuration and the run that assembles it.
-    assembly.args(assembly_jvm_options(&args));
+    let mut assembly_args = assembly_jvm_options(&args);
     if let Some(classpath) = &classpath {
         // The create JVM checks the command line's class path against the one
         // recorded in the configuration, so give it the exact same string.
-        assembly.args(["-cp", classpath]);
+        assembly_args.extend(["-cp".to_string(), classpath.clone()]);
     }
+    // The training JVM has the preloader agent, which puts
+    // `java.instrument` in its module graph. The create JVM disables
+    // agents, so add the module explicitly instead of loading the agent.
+    assembly_args.extend(["--add-modules".to_string(), "java.instrument".to_string()]);
+    assembly_args.extend([
+        "-XX:AOTMode=create".to_string(),
+        format!("-XX:AOTConfiguration={}", staging_config_rel.display()),
+        format!("-XX:AOTCache={}", staging_rel.display()),
+        format!("-Xlog:aot=info:file={}", aot_log_rel.display()),
+    ]);
+    let mut assembly = crate::launch::process_command(
+        root,
+        version,
+        &prepared.exe,
+        &assembly_args,
+        &prepared.cwd,
+        options,
+        true,
+    );
     assembly
-        // The training JVM has the preloader agent, which puts
-        // `java.instrument` in its module graph. The create JVM disables
-        // agents, so add the module explicitly instead of loading the agent.
-        .args(["--add-modules", "java.instrument"])
-        .args([
-            "-XX:AOTMode=create".to_string(),
-            format!("-XX:AOTConfiguration={}", staging_config_rel.display()),
-            format!("-XX:AOTCache={}", staging_rel.display()),
-            format!("-Xlog:aot=info:file={}", aot_log_rel.display()),
-        ])
-        .current_dir(&prepared.cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

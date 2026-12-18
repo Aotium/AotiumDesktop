@@ -524,12 +524,13 @@ impl Launcher {
                     .child(disk_note),
             );
 
-        div()
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+        let mut page = div()
             .v_flex()
             .id("settings")
             .flex_1()
             .min_h(px(0.0))
-            // Four panels do not fit the minimum window height, and the smallest
+            // The panels do not fit the minimum window height, and the smallest
             // one still has to be reachable.
             .overflow_y_scroll()
             .gap(px(space::MD))
@@ -557,6 +558,114 @@ impl Launcher {
                 Some(crate::icons::Icon::Trash),
                 &t!("gui_screens_settings_030"),
                 disk,
-            ))
+            ));
+        #[cfg(target_os = "linux")]
+        {
+            let sandbox = div()
+                .v_flex()
+                .gap(px(space::XXS))
+                .p(px(space::LG))
+                .child(checkbox(
+                    &t!("gui_screens_settings_035"),
+                    self.state.config.settings.disable_sandbox,
+                    cx,
+                    |this: &mut Launcher, cx| {
+                        if this.state.config.settings.disable_sandbox {
+                            this.state.config.settings.disable_sandbox = false;
+                            this.state.config.launch_options.disable_sandbox = false;
+                        } else {
+                            // Turning the sandbox off is dangerous: ask for an
+                            // explicit confirmation before changing the setting.
+                            this.chrome.sandbox_warning = true;
+                        }
+                        this.refresh(cx);
+                    },
+                ))
+                .child(
+                    div()
+                        .text_size(px(font::CAPTION))
+                        .text_color(rgb(colors.text_secondary))
+                        .child(t!("gui_screens_settings_034").to_string()),
+                );
+            page = page.child(panel_fit_icon(
+                colors,
+                Some(crate::icons::Icon::Shield),
+                &t!("gui_screens_settings_033"),
+                sandbox,
+            ));
+        }
+        page
+    }
+
+    /// The explicit warning shown before the Linux sandbox can be disabled.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn sandbox_warning_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.chrome.sandbox_warning {
+            return None;
+        }
+        let colors = theme::colors(cx);
+        focus::reset(cx);
+        let body = div()
+            .v_flex()
+            .gap(px(space::MD))
+            .p(px(space::XL))
+            .rounded(px(radius::MD))
+            .bg(rgb(colors.surface))
+            .border(px(stroke::THIN))
+            .border_color(rgb(colors.border_default))
+            .w(px(layout::DIALOG))
+            .child(
+                div()
+                    .text_size(px(font::BODY))
+                    .text_color(rgb(colors.text_primary))
+                    .child(t!("gui_screens_settings_036").to_string()),
+            )
+            .child(
+                div()
+                    .text_size(px(font::CAPTION))
+                    .text_color(rgb(colors.status_warning))
+                    .child(t!("gui_screens_settings_037").to_string()),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .gap(px(space::MD))
+                    .child(danger_button(
+                        &t!("gui_screens_settings_038"),
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.state.config.settings.disable_sandbox = true;
+                            this.state.config.launch_options.disable_sandbox = true;
+                            this.chrome.sandbox_warning = false;
+                            this.refresh(cx);
+                        },
+                    ))
+                    .child(button(
+                        &t!("gui_screens_settings_039"),
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            this.chrome.sandbox_warning = false;
+                            this.refresh(cx);
+                        },
+                    )),
+            );
+        Some(
+            deferred(
+                div()
+                    .id("sandbox-warning-scrim")
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgba(colors.backdrop))
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|_, _, _, _| {}))
+                    .child(body),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
     }
 }

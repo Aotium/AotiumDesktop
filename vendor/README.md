@@ -1,7 +1,9 @@
 # vendor
 
-两个 crate 的源码直接放在这里（含本地修改），不走 crates.io。
+第三方 crate 的源码直接放在这里（含本地修改），不走 crates.io。
 
+- `bwrap-rs/` — 上游 `https://github.com/bramheerink/bwrap-rs`，LGPL-2.1-or-later，
+  版本 `0.1.5-alpha`，commit `8659442f885ef6e78d53e144f9e181341f3845b7`，见其 `VENDORED.md`
 - `mdt-minecraft/` — 上游 MIT，本地改动见 `mdt-minecraft/VENDORED.md`
 - `minecraft-auth/` — 上游 LGPL-3.0-or-later，本地改动见其 `README.md`
 

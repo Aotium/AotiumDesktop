@@ -1,0 +1,45 @@
+Aotium Desktop
+Copyright (C) the Aotium Desktop contributors
+
+Aotium Desktop is licensed under the GNU General Public License, version 3 or
+later (GPL-3.0-or-later). See LICENSE for the full text.
+
+Third-party components vendored in this repository
+==================================================
+
+vendor/bwrap-rs
+---------------
+A Rust implementation of bubblewrap (bwrap-rs), used on Linux for the optional
+game sandbox.
+
+Upstream:  https://github.com/bramheerink/bwrap-rs
+Commit:    8659442f885ef6e78d53e144f9e181341f3845b7
+Version:   0.1.5-alpha
+License:   GNU Lesser General Public License, version 2.1 or later
+           (LGPL-2.1-or-later)
+License text: vendor/bwrap-rs/LICENSE
+Vendoring notes: vendor/bwrap-rs/VENDORED.md
+Local changes: one internal `SetupOp::HardenedProc` addition for a hardened
+read-only procfs (fresh hidepid=2 mount, fresh read-only fallback inside a pid
+namespace, or read-only host proc bind without one); documentation, fuzzing and
+test harnesses outside the three crates were omitted when vendoring.
+
+vendor/mdt-minecraft
+--------------------
+Upstream:  https://github.com/Lavaver/Minecraft-Download-Toolkit
+License:   MIT
+Notes:     vendor/mdt-minecraft/VENDORED.md
+
+vendor/minecraft-auth
+---------------------
+License:   LGPL-3.0-or-later
+Notes:     vendor/minecraft-auth/README.md
+
+assets/icons
+------------
+pixelarticons by Gerrit Halfmann, MIT.
+Source, version and license details: assets/icons/NOTICE.md
+
+assets/fonts
+------------
+Source, version and license details: assets/fonts/NOTICE.md

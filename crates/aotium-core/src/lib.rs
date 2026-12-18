@@ -39,6 +39,8 @@ pub mod paths;
 pub mod profile;
 pub mod remap;
 pub mod repair;
+#[cfg(target_os = "linux")]
+pub mod sandbox;
 pub mod session;
 pub mod settings;
 pub mod skin;

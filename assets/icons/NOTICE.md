@@ -14,7 +14,7 @@ lookup, no `assets/` tree at startup.
   `svg/chevron-right.svg`, `svg/colors-swatch.svg`, `svg/download.svg`,
   `svg/home.svg`, `svg/inbox.svg`, `svg/memory-stick.svg`, `svg/music.svg`,
   `svg/package.svg`, `svg/pause.svg`, `svg/play.svg`, `svg/settings-2.svg`,
-  `svg/trash.svg`, `svg/user.svg`, `svg/volume-2.svg`.
+  `svg/shield.svg`, `svg/trash.svg`, `svg/user.svg`, `svg/volume-2.svg`.
 - Changes: none. The artwork, the file names and the `<path>` data are
   upstream's, byte for byte.
 - Only the **free** set was taken. pixelarticons also sells a Pro set; nothing

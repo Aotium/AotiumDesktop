@@ -194,6 +194,13 @@ pub struct Options {
     /// way to point a launch at some other Java — every instance runs on a runtime
     /// the launcher downloaded, so the version is known and explainable.
     pub runtimes: Option<PathBuf>,
+    /// Disable the Linux bubblewrap sandbox. Defaults to false (sandbox on).
+    #[cfg(target_os = "linux")]
+    pub disable_sandbox: bool,
+    /// The launcher binary, re-executed with a hidden flag as the single-threaded
+    /// sandbox helper. Only the GUI sets this; tests without it spawn directly.
+    #[cfg(target_os = "linux")]
+    pub sandbox_helper: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -204,6 +211,10 @@ impl Default for Options {
             width: 854,
             height: 480,
             runtimes: None,
+            #[cfg(target_os = "linux")]
+            disable_sandbox: false,
+            #[cfg(target_os = "linux")]
+            sandbox_helper: None,
         }
     }
 }
@@ -466,6 +477,41 @@ fn detach(command: &mut std::process::Command) {
     }
 }
 
+/// Build the process command for a game or an AOT phase.
+///
+/// On Linux the default is a self-reexec into the sandbox helper; non-Linux
+/// builds and the explicit "disable sandbox" setting spawn the Java binary
+/// directly.
+pub(crate) fn process_command(
+    root: &Path,
+    version: &str,
+    exe: &Path,
+    args: &[String],
+    cwd: &Path,
+    options: &Options,
+    die_with_parent: bool,
+) -> std::process::Command {
+    #[cfg(target_os = "linux")]
+    if let Some(helper) =
+        crate::sandbox::enabled(options.disable_sandbox, options.sandbox_helper.as_deref())
+    {
+        return crate::sandbox::wrapped_command(
+            helper,
+            root,
+            version,
+            exe,
+            args,
+            cwd,
+            die_with_parent,
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (root, version, options, die_with_parent);
+    let mut command = std::process::Command::new(exe);
+    command.args(args).current_dir(cwd);
+    command
+}
+
 /// Prepare, spawn and reap one version on a worker thread.
 ///
 /// The whole sequence is here so the UI thread never pays for [`prepare`] (which
@@ -491,10 +537,20 @@ pub fn spawn_game(
                 return;
             }
         };
-        let mut command = std::process::Command::new(&prepared.exe);
+        #[cfg(target_os = "linux")]
+        let sandboxed =
+            crate::sandbox::enabled(options.disable_sandbox, options.sandbox_helper.as_deref())
+                .is_some();
+        let mut command = process_command(
+            &root,
+            &version_dir,
+            &prepared.exe,
+            &prepared.args,
+            &prepared.cwd,
+            &options,
+            false,
+        );
         command
-            .args(&prepared.args)
-            .current_dir(&prepared.cwd)
             // The game writes its own output; inheriting stdio would
             // scribble over whatever the front-end is showing.
             .stdout(std::process::Stdio::null())
@@ -502,7 +558,24 @@ pub fn spawn_game(
         detach(&mut command);
         match command.spawn() {
             Ok(mut child) => {
-                let pid = child.id();
+                let helper_pid = child.id();
+                // The sandbox helper is the direct parent of the Java process
+                // after the pid namespace was removed (needed for attach).
+                // Report the Java pid so Arthas attaches to the game rather
+                // than to the launcher's helper process.
+                #[cfg(target_os = "linux")]
+                let pid = if sandboxed {
+                    crate::sandbox::wait_for_game_pid(
+                        helper_pid,
+                        &prepared.exe,
+                        std::time::Duration::from_secs(2),
+                    )
+                    .unwrap_or(helper_pid)
+                } else {
+                    helper_pid
+                };
+                #[cfg(not(target_os = "linux"))]
+                let pid = helper_pid;
                 let _ = sender.send(GameEvent::Started {
                     dir: version_dir.clone(),
                     pid,

@@ -212,6 +212,11 @@ impl Launcher {
         // The picker opens on the kind filter last used; the list itself is
         // fetched later, and `apply_filter` honours this value when it arrives.
         state.pages.download.filter = settings.download_filter;
+        #[cfg(target_os = "linux")]
+        {
+            state.config.launch_options.disable_sandbox = settings.disable_sandbox;
+            state.config.launch_options.sandbox_helper = std::env::current_exe().ok();
+        }
         state.config.settings = settings;
         // Apply the persisted scheme before the first frame, then bring back the
         // account the user last switched to.
@@ -387,7 +392,11 @@ impl Launcher {
     /// hover and stops taking clicks, and its floating layer is drawn under the
     /// scrim.
     fn modal_open(&self) -> bool {
-        self.chrome.about_open || self.state.uninstall_pending()
+        #[cfg(target_os = "linux")]
+        let sandbox_warning = self.chrome.sandbox_warning;
+        #[cfg(not(target_os = "linux"))]
+        let sandbox_warning = false;
+        self.chrome.about_open || self.state.uninstall_pending() || sandbox_warning
     }
 
     fn close_about(&mut self, cx: &mut Context<Self>) {
@@ -780,6 +789,11 @@ fn resize_overlay() -> Div {
 }
 
 fn main() {
+    // Linux sandbox helper: must run before GPUI/Tokio create any threads.
+    #[cfg(target_os = "linux")]
+    if let Some(code) = aotium_core::sandbox::run_helper_if_requested() {
+        std::process::exit(code);
+    }
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         // The expanded Unifont is cached next to the downloads: the text system

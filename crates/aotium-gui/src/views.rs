@@ -257,6 +257,9 @@ pub(crate) struct Chrome {
     pub(crate) titlebar_menu: Option<TitlebarMenu>,
     /// The Help → About dialog is on screen.
     pub(crate) about_open: bool,
+    /// The "disable sandbox" warning dialog is on screen (Linux only).
+    #[cfg(target_os = "linux")]
+    pub(crate) sandbox_warning: bool,
     /// Games this window started, in start order; the debug menu attaches to
     /// the newest one that is still running.
     pub(crate) running_games: Vec<debug::GameRun>,

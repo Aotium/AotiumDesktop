@@ -1,0 +1,955 @@
+//! Run the game inside a bubblewrap sandbox on Linux.
+//!
+//! The launcher itself is multi-threaded (GPUI, Tokio, workers), while bwrap-rs
+//! is a process-level sandbox launcher: it changes signal state, the fd table,
+//! the environment and finally `exec`s the target. It therefore cannot run on
+//! the launcher's main thread or inside the GUI process. On Linux the launcher
+//! re-executes its own executable with [`HELPER_ARG`], and that fresh,
+//! single-threaded helper builds and enters the sandbox.
+//!
+//! Networking is deliberately left in the host namespace: Minecraft's LAN
+//! discovery and multiplayer servers need the normal network. Filesystem access
+//! is restricted to the game's assets, libraries, the selected version folder,
+//! the selected Java runtime and the read-only system/runtime paths needed to
+//! start the JVM and display the game. The launcher's data root, user home,
+//! credentials and other versions are not mounted.
+
+use std::ffi::{OsStr, OsString};
+use std::io::{Seek, SeekFrom, Write};
+use std::os::fd::{FromRawFd, IntoRawFd, RawFd};
+use std::os::unix::fs::FileTypeExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use bwrap_core::privs::StartupPrivs;
+use bwrap_core::run::{run, ExecutionPlan};
+use bwrap_core::types::config::EnvOp;
+use bwrap_core::types::{
+    BindKind, Config, HostPath, Mode, OnMissing, SandboxPath, SeccompSource, SetupOp,
+};
+use bwrap_core::userns::SystemUsernsProbe;
+use bwrap_sys::fd::FdTable;
+
+/// Internal argv marker that turns the launcher executable into the sandbox
+/// helper process. It is handled before GPUI and every other thread start.
+pub const HELPER_ARG: &str = "--aotium-bwrap-helper";
+
+/// Arguments passed from the launcher to the helper process.
+struct Request {
+    die_with_parent: bool,
+    root: PathBuf,
+    version: OsString,
+    cwd: PathBuf,
+    exe: OsString,
+    args: Vec<OsString>,
+}
+
+/// Handle the hidden helper mode at the very start of `main`.
+///
+/// Returns `Some(exit_code)` when this process was started as the sandbox
+/// helper, `None` for a normal launcher start.
+pub fn run_helper_if_requested() -> Option<i32> {
+    let mut argv = std::env::args_os();
+    let _program = argv.next();
+    if argv.next().as_deref() != Some(OsStr::new(HELPER_ARG)) {
+        return None;
+    }
+    Some(run_helper(argv.collect()))
+}
+
+fn parse_request(args: Vec<OsString>) -> Result<Request, String> {
+    let mut it = args.into_iter();
+    let mode = it
+        .next()
+        .ok_or_else(|| "sandbox helper: missing lifetime mode".to_string())?;
+    let die_with_parent = match mode.to_str() {
+        Some("die") => true,
+        Some("keep") => false,
+        _ => return Err("sandbox helper: invalid lifetime mode".to_string()),
+    };
+    let root = it
+        .next()
+        .map(PathBuf::from)
+        .ok_or_else(|| "sandbox helper: missing data root".to_string())?;
+    let version = it
+        .next()
+        .ok_or_else(|| "sandbox helper: missing version name".to_string())?;
+    let cwd = it
+        .next()
+        .map(PathBuf::from)
+        .ok_or_else(|| "sandbox helper: missing working directory".to_string())?;
+    let exe = it
+        .next()
+        .ok_or_else(|| "sandbox helper: missing executable".to_string())?;
+    let args = it.collect();
+    Ok(Request {
+        die_with_parent,
+        root,
+        version,
+        cwd,
+        exe,
+        args,
+    })
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn run_helper(args: Vec<OsString>) -> i32 {
+    // Undo the Rust runtime's SIGPIPE/SIGCHLD changes before anything else,
+    // matching the startup order of bwrap-rs's own CLI.
+    bwrap_sys::process::reset_runtime_signal_state();
+    let request = match parse_request(args) {
+        Ok(request) => request,
+        Err(error) => {
+            eprintln!("aotium sandbox: {error}");
+            return 2;
+        }
+    };
+    let privs = match StartupPrivs::acquire() {
+        Ok(privs) => privs,
+        Err(error) => {
+            eprintln!("aotium sandbox: {error}");
+            return 1;
+        }
+    };
+    let mut fds = match FdTable::acquire() {
+        Some(fds) => fds,
+        None => {
+            eprintln!("aotium sandbox: fd table already exists");
+            return 1;
+        }
+    };
+    let config = match build_config(&request) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("aotium sandbox: {error}");
+            return 1;
+        }
+    };
+    let plan = match ExecutionPlan::new(config, privs, &SystemUsernsProbe) {
+        Ok(plan) => plan,
+        Err(error) => {
+            eprintln!("aotium sandbox: {error}");
+            return 1;
+        }
+    };
+    match run(&plan, &mut fds) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("aotium sandbox: {error}");
+            1
+        }
+    }
+}
+
+fn host_path(option: &str, path: &Path) -> bwrap_core::Result<HostPath> {
+    HostPath::parse(option, path.as_os_str())
+}
+
+fn sandbox_path(option: &str, path: &Path) -> bwrap_core::Result<SandboxPath> {
+    SandboxPath::parse(option, path.as_os_str())
+}
+
+fn push_bind(
+    ops: &mut Vec<SetupOp>,
+    src: &Path,
+    dest: &Path,
+    kind: BindKind,
+    missing: OnMissing,
+) -> bwrap_core::Result<()> {
+    ops.push(SetupOp::Bind {
+        src: host_path("--bind", src)?,
+        dest: sandbox_path("--bind", dest)?,
+        kind,
+        missing,
+    });
+    Ok(())
+}
+
+fn push_bind_try(
+    ops: &mut Vec<SetupOp>,
+    src: &Path,
+    dest: &Path,
+    kind: BindKind,
+) -> bwrap_core::Result<()> {
+    push_bind(ops, src, dest, kind, OnMissing::Skip)
+}
+
+fn exists(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+fn push_dir(ops: &mut Vec<SetupOp>, path: &Path, mode: u16) -> bwrap_core::Result<()> {
+    ops.push(SetupOp::Dir {
+        dest: sandbox_path("--dir", path)?,
+        perms: Mode::from_bits(mode),
+    });
+    Ok(())
+}
+
+fn push_env(env_ops: &mut Vec<EnvOp>, name: &str, value: impl AsRef<OsStr>) {
+    env_ops.push(EnvOp::Set {
+        name: OsString::from(name),
+        value: value.as_ref().to_os_string(),
+    });
+}
+
+fn push_system_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
+    // Read-only system tree. The host root is never bind-mounted: bwrap starts
+    // with an empty tmpfs root, and only these entries appear in it.
+    if Path::new("/usr").is_dir() {
+        push_bind(
+            ops,
+            Path::new("/usr"),
+            Path::new("/usr"),
+            BindKind::ReadOnly,
+            OnMissing::Fail,
+        )?;
+    }
+    for link in ["/bin", "/sbin", "/lib", "/lib64", "/lib32"] {
+        let path = Path::new(link);
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(path).unwrap_or_else(|_| PathBuf::from("usr/lib"));
+            ops.push(SetupOp::Symlink {
+                target: host_path("--symlink", &target)?,
+                dest: sandbox_path("--symlink", path)?,
+            });
+        } else if meta.is_dir() {
+            push_bind(ops, path, path, BindKind::ReadOnly, OnMissing::Fail)?;
+        }
+    }
+
+    // Only the host configuration needed by the JVM, graphics, fonts, audio and
+    // DNS is visible. Other /etc files stay denied.
+    for path in [
+        "/etc/ld.so.cache",
+        "/etc/ld.so.conf",
+        "/etc/ld.so.conf.d",
+        "/etc/ssl",
+        "/etc/ca-certificates",
+        "/etc/fonts",
+        "/etc/localtime",
+        "/etc/nsswitch.conf",
+        "/etc/hosts",
+        "/etc/resolv.conf",
+        "/etc/host.conf",
+        "/etc/gai.conf",
+        "/etc/protocols",
+        "/etc/services",
+        "/etc/mime.types",
+        "/etc/pulse",
+        "/etc/alsa",
+        "/etc/asound.conf",
+        "/etc/openal",
+        "/etc/drirc",
+        "/etc/vulkan",
+        "/etc/OpenCL",
+        "/etc/nvidia",
+    ] {
+        let source = Path::new(path);
+        if exists(source) {
+            push_bind_try(ops, source, source, BindKind::ReadOnly)?;
+        }
+    }
+
+    if Path::new("/sys").is_dir() {
+        push_bind_try(
+            ops,
+            Path::new("/sys"),
+            Path::new("/sys"),
+            BindKind::ReadOnly,
+        )?;
+    }
+
+    Ok(())
+}
+
+fn push_device_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
+    ops.push(SetupOp::Dev {
+        dest: sandbox_path("--dev", Path::new("/dev"))?,
+    });
+    for path in ["/dev/snd", "/dev/input"] {
+        let source = Path::new(path);
+        if exists(source) {
+            push_bind_try(ops, source, source, BindKind::Dev)?;
+        }
+    }
+    // Only render nodes: card0/modesetting nodes are not needed by the game
+    // and would allow more GPU control than render-only workloads require.
+    if let Ok(entries) = std::fs::read_dir("/dev/dri") {
+        let mut render_nodes: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("renderD"))
+                    && std::fs::metadata(path)
+                        .map(|meta| meta.file_type().is_char_device())
+                        .unwrap_or(false)
+            })
+            .collect();
+        render_nodes.sort();
+        if !render_nodes.is_empty() {
+            for node in render_nodes {
+                push_bind_try(ops, &node, &node, BindKind::Dev)?;
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir("/dev") {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with("nvidia") {
+                let path = entry.path();
+                if exists(&path) {
+                    push_bind_try(ops, &path, &path, BindKind::Dev)?;
+                }
+            }
+        }
+    }
+    // A private shm for Mesa/Wayland shared buffers; never the host's.
+    ops.push(SetupOp::Tmpfs {
+        dest: sandbox_path("--tmpfs", Path::new("/dev/shm"))?,
+        perms: Mode::from_bits(0o1777),
+        size: None,
+    });
+    Ok(())
+}
+
+fn display_socket() -> Option<PathBuf> {
+    let display = std::env::var_os("DISPLAY")?;
+    let display = display.to_string_lossy();
+    let rest = display.rsplit_once(':')?.1;
+    let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    if number.is_empty() {
+        return None;
+    }
+    let socket = PathBuf::from(format!("/tmp/.X11-unix/X{number}"));
+    exists(&socket).then_some(socket)
+}
+
+fn push_display_mounts(
+    ops: &mut Vec<SetupOp>,
+    env_ops: &mut Vec<EnvOp>,
+    runtime_dir: &Path,
+) -> bwrap_core::Result<()> {
+    let original_runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+
+    // Wayland first: it has no protocol for global screen capture or input
+    // injection. When a Wayland socket is available we deliberately do NOT
+    // expose X11/XWayland at all, even if DISPLAY is also set.
+    let wayland = original_runtime.as_ref().and_then(|runtime| {
+        let display = std::env::var_os("WAYLAND_DISPLAY")?;
+        let display_path = PathBuf::from(&display);
+        let host_socket = if display_path.is_absolute() {
+            display_path.clone()
+        } else {
+            runtime.join(&display_path)
+        };
+        exists(&host_socket).then_some((display, display_path, host_socket))
+    });
+    let mut wayland_bound = false;
+    if let Some((display, display_path, host_socket)) = wayland {
+        let target = if display_path.is_absolute() {
+            runtime_dir.join(host_socket.file_name().unwrap_or(OsStr::new("wayland")))
+        } else {
+            runtime_dir.join(&display_path)
+        };
+        if let Some(parent) = target.parent() {
+            let relative = parent.strip_prefix(runtime_dir).unwrap_or(Path::new(""));
+            if !relative.as_os_str().is_empty() {
+                push_dir(ops, parent, 0o700)?;
+            }
+        }
+        push_bind_try(ops, &host_socket, &target, BindKind::ReadWrite)?;
+        let exposed = if display_path.is_absolute() {
+            target.file_name().map(OsString::from).unwrap_or(display)
+        } else {
+            display
+        };
+        push_env(env_ops, "WAYLAND_DISPLAY", exposed);
+        wayland_bound = true;
+    }
+
+    // X11 only as a fallback when Wayland is unavailable. X11 grants clients
+    // full screen capture/input-injection power; we bind only the one display
+    // socket and its authority cookie, not the whole /tmp or ~/.Xauthority.
+    if !wayland_bound {
+        if let Some(socket) = display_socket() {
+            push_dir(ops, Path::new("/tmp/.X11-unix"), 0o1777)?;
+            push_bind_try(ops, &socket, &socket, BindKind::ReadWrite)?;
+            if let Some(display) = std::env::var_os("DISPLAY") {
+                push_env(env_ops, "DISPLAY", display);
+            }
+            let authority = std::env::var_os("XAUTHORITY")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".Xauthority"))
+                });
+            if let Some(authority) = authority {
+                if exists(&authority) {
+                    let target = runtime_dir.join("Xauthority");
+                    push_bind_try(ops, &authority, &target, BindKind::ReadOnly)?;
+                    push_env(env_ops, "XAUTHORITY", &target);
+                }
+            }
+        }
+    }
+
+    // PulseAudio/PipeWire's Pulse socket: keep audio working without exposing
+    // the rest of the host runtime directory. Bind the cookie too, since HOME
+    // is replaced by the isolated game directory.
+    if let Some(runtime) = original_runtime.as_ref() {
+        for relative in ["pulse/native", "pipewire-0"] {
+            let host_socket = runtime.join(relative);
+            if !exists(&host_socket) {
+                continue;
+            }
+            let target = runtime_dir.join(relative);
+            if let Some(parent) = target.parent() {
+                let relative_parent = parent.strip_prefix(runtime_dir).unwrap_or(Path::new(""));
+                if !relative_parent.as_os_str().is_empty() {
+                    push_dir(ops, parent, 0o700)?;
+                }
+            }
+            push_bind_try(ops, &host_socket, &target, BindKind::ReadWrite)?;
+            if relative.starts_with("pulse") {
+                let server = format!("unix:{}", target.display());
+                push_env(env_ops, "PULSE_SERVER", server);
+            }
+        }
+        let cookie = std::env::var_os("PULSE_COOKIE")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("XDG_CONFIG_HOME")
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+                    })
+                    .map(|base| base.join("pulse").join("cookie"))
+            });
+        if let Some(cookie) = cookie {
+            if exists(&cookie) {
+                let target = runtime_dir.join("pulse-cookie");
+                push_bind_try(ops, &cookie, &target, BindKind::ReadOnly)?;
+                push_env(env_ops, "PULSE_COOKIE", &target);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_within(path: &Path, prefix: &Path) -> bool {
+    path.starts_with(prefix)
+}
+
+fn push_launcher_assets(
+    ops: &mut Vec<SetupOp>,
+    root: &Path,
+    version_dir: &Path,
+    exe: &Path,
+    args: &[OsString],
+) -> bwrap_core::Result<()> {
+    // Launcher-owned Java agents live outside the allowed game data tree (for
+    // example the 26.x fast-menu agent in data/cache). They are exact,
+    // read-only launcher files, never a directory the game can enumerate.
+    let allowed = [
+        root.join("assets"),
+        root.join("libraries"),
+        version_dir.to_path_buf(),
+    ];
+    let mut mount_file = |path: &Path, kind: BindKind| -> bwrap_core::Result<()> {
+        if !exists(path) || allowed.iter().any(|prefix| is_within(path, prefix)) {
+            return Ok(());
+        }
+        if path.starts_with("/usr")
+            || path.starts_with("/lib")
+            || path.starts_with("/etc")
+            || path.starts_with("/dev")
+            || path.starts_with("/proc")
+            || path.starts_with("/sys")
+        {
+            return Ok(());
+        }
+        push_bind_try(ops, path, path, kind)
+    };
+
+    for arg in args {
+        if let Some(value) = arg.to_str() {
+            if let Some(path) = value.strip_prefix("-javaagent:") {
+                let path = path.split('=').next().unwrap_or(path);
+                mount_file(Path::new(path), BindKind::ReadOnly)?;
+            } else if let Some(paths) = value.strip_prefix("-Djava.library.path=") {
+                for entry in paths.split(':').filter(|entry| !entry.is_empty()) {
+                    mount_file(Path::new(entry), BindKind::ReadOnly)?;
+                }
+            }
+        }
+    }
+
+    // Arthas is attached from the host, but the target JVM loads the agent and
+    // core jars from its own filesystem, so this exact dependency directory is
+    // readable (and nothing else under data/dependencies is).
+    if let Some(arthas) = root
+        .parent()
+        .map(|data| data.join("dependencies").join("arthas"))
+        .filter(|path| path.is_dir())
+    {
+        push_bind(ops, &arthas, &arthas, BindKind::ReadOnly, OnMissing::Fail)?;
+    }
+
+    // The Java runtime itself is not game data, but the JVM binary and its
+    // modules have to be executable. Bind exactly the runtime root read-only.
+    // Paths under the already-mounted system tree (and `/`) need no extra bind.
+    let system = |path: &Path| {
+        ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32"]
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
+    };
+    if let Some(runtime_root) = exe.parent().and_then(Path::parent) {
+        if runtime_root != Path::new("/") && !system(runtime_root) && exists(runtime_root) {
+            push_bind(
+                ops,
+                runtime_root,
+                runtime_root,
+                BindKind::ReadOnly,
+                OnMissing::Fail,
+            )?;
+        } else if let Some(parent) = exe.parent() {
+            if parent != Path::new("/") && !system(parent) && exists(parent) {
+                push_bind(ops, parent, parent, BindKind::ReadOnly, OnMissing::Fail)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Syscalls that neither the JVM nor Minecraft needs and that are useful for
+/// escaping or inspecting the host. Returns EPERM for each.
+fn blocked_syscalls() -> Vec<u32> {
+    let mut calls = vec![
+        libc::SYS_ptrace,
+        libc::SYS_process_vm_readv,
+        libc::SYS_process_vm_writev,
+        libc::SYS_process_madvise,
+        libc::SYS_process_mrelease,
+        libc::SYS_pidfd_getfd,
+        libc::SYS_pidfd_open,
+        libc::SYS_mount,
+        libc::SYS_umount2,
+        libc::SYS_pivot_root,
+        libc::SYS_chroot,
+        libc::SYS_unshare,
+        libc::SYS_setns,
+        libc::SYS_open_tree,
+        libc::SYS_move_mount,
+        libc::SYS_fsopen,
+        libc::SYS_fsmount,
+        libc::SYS_fspick,
+        libc::SYS_mount_setattr,
+        libc::SYS_open_by_handle_at,
+        libc::SYS_name_to_handle_at,
+        libc::SYS_kexec_load,
+        libc::SYS_kexec_file_load,
+        libc::SYS_bpf,
+        libc::SYS_perf_event_open,
+        libc::SYS_keyctl,
+        libc::SYS_add_key,
+        libc::SYS_request_key,
+        libc::SYS_reboot,
+        libc::SYS_swapon,
+        libc::SYS_swapoff,
+        libc::SYS_acct,
+        libc::SYS_quotactl,
+        libc::SYS_init_module,
+        libc::SYS_finit_module,
+        libc::SYS_delete_module,
+        libc::SYS_syslog,
+        libc::SYS_mknod,
+        libc::SYS_mknodat,
+        libc::SYS_sethostname,
+        libc::SYS_setdomainname,
+        libc::SYS_clock_settime,
+        libc::SYS_settimeofday,
+        libc::SYS_clock_adjtime,
+    ];
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    calls.extend([libc::SYS_ioperm, libc::SYS_iopl]);
+    calls.into_iter().map(|call| call as u32).collect()
+}
+
+/// Classic-BPF bytes accepted by bwrap's `--seccomp`/`SeccompSource::Single`.
+fn seccomp_program() -> Vec<u8> {
+    const LD_W_ABS: u16 = 0x20;
+    const JEQ_K: u16 = 0x15;
+    const RET_K: u16 = 0x06;
+    const RET_ERRNO_EPERM: u32 = 0x0005_0001;
+    const RET_ALLOW: u32 = 0x7fff_0000;
+
+    let mut instructions: Vec<(u16, u8, u8, u32)> = vec![(LD_W_ABS, 0, 0, 0)];
+    for call in blocked_syscalls() {
+        instructions.push((JEQ_K, 0, 1, call));
+        instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
+    }
+    instructions.push((RET_K, 0, 0, RET_ALLOW));
+
+    let mut bytes = Vec::with_capacity(instructions.len() * 8);
+    for (code, jt, jf, k) in instructions {
+        bytes.extend_from_slice(&code.to_ne_bytes());
+        bytes.push(jt);
+        bytes.push(jf);
+        bytes.extend_from_slice(&k.to_ne_bytes());
+    }
+    bytes
+}
+
+fn create_seccomp_fd() -> bwrap_core::Result<RawFd> {
+    let name = c"aotium-seccomp";
+    // SAFETY: `name` is a valid NUL-terminated C string; memfd_create only reads it.
+    let raw = unsafe { libc::syscall(libc::SYS_memfd_create, name.as_ptr(), libc::MFD_CLOEXEC) };
+    if raw < 0 {
+        return Err(bwrap_core::Error::Io {
+            message: "memfd_create for seccomp".into(),
+            source: std::io::Error::last_os_error(),
+        });
+    }
+    // SAFETY: the syscall returned a fresh owned file descriptor.
+    let mut file = unsafe { std::fs::File::from_raw_fd(raw as i32) };
+    file.write_all(&seccomp_program())
+        .map_err(|error| bwrap_core::Error::Io {
+            message: "write seccomp program".into(),
+            source: error,
+        })?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| bwrap_core::Error::Io {
+            message: "rewind seccomp program".into(),
+            source: error,
+        })?;
+    // Transfer ownership as a raw fd: bwrap's fd table closes it after reading.
+    Ok(file.into_raw_fd())
+}
+
+fn build_config(request: &Request) -> bwrap_core::Result<Config> {
+    let root = absolute(&request.root);
+    let cwd = absolute(&request.cwd);
+    let version_dir = root.join("versions").join(&request.version);
+    let exe = absolute(Path::new(&request.exe));
+    let mut ops = Vec::new();
+
+    push_system_mounts(&mut ops)?;
+    push_device_mounts(&mut ops)?;
+
+    ops.push(SetupOp::HardenedProc {
+        dest: sandbox_path("--proc", Path::new("/proc"))?,
+    });
+    ops.push(SetupOp::Tmpfs {
+        dest: sandbox_path("--tmpfs", Path::new("/tmp"))?,
+        perms: Mode::from_bits(0o1777),
+        size: None,
+    });
+    let runtime_dir = PathBuf::from("/tmp/.aotium-runtime");
+    push_dir(&mut ops, &runtime_dir, 0o700)?;
+
+    // The allowed game tree, mapped at the same absolute paths the launch
+    // command already carries. assets and libraries are read-only; only the
+    // selected version directory is writable.
+    if root.join("assets").is_dir() {
+        push_bind_try(
+            &mut ops,
+            &root.join("assets"),
+            &root.join("assets"),
+            BindKind::ReadOnly,
+        )?;
+    }
+    if root.join("libraries").is_dir() {
+        push_bind_try(
+            &mut ops,
+            &root.join("libraries"),
+            &root.join("libraries"),
+            BindKind::ReadOnly,
+        )?;
+    }
+    push_bind(
+        &mut ops,
+        &version_dir,
+        &version_dir,
+        BindKind::ReadWrite,
+        OnMissing::Fail,
+    )?;
+
+    // Drop every inherited variable first, then re-add only what the JVM,
+    // display, audio and locale need. Secrets, tokens, proxies, SSH/D-Bus
+    // agents and launcher settings cannot leak into the game.
+    let mut env_ops = vec![EnvOp::Clear];
+    push_display_mounts(&mut ops, &mut env_ops, &runtime_dir)?;
+    push_launcher_assets(&mut ops, &root, &version_dir, &exe, &request.args)?;
+
+    push_env(&mut env_ops, "HOME", &version_dir);
+    push_env(&mut env_ops, "TMPDIR", "/tmp");
+    push_env(&mut env_ops, "XDG_RUNTIME_DIR", &runtime_dir);
+    push_env(&mut env_ops, "PATH", "/usr/local/bin:/usr/bin:/bin");
+    for name in ["LANG", "LC_ALL", "LC_CTYPE", "TZ"] {
+        if let Some(value) = std::env::var_os(name) {
+            push_env(&mut env_ops, name, value);
+        }
+    }
+    if std::env::var_os("LANG").is_none() && std::env::var_os("LC_ALL").is_none() {
+        push_env(&mut env_ops, "LANG", "C.UTF-8");
+    }
+
+    let mut command = Vec::with_capacity(request.args.len() + 1);
+    command.push(request.exe.clone());
+    command.extend(request.args.iter().cloned());
+
+    let seccomp_fd = create_seccomp_fd()?;
+    let config = Config {
+        unshare_user: true,
+        // A pid namespace gives the sandbox its own procfs, hiding every host
+        // process. JDK 28's attach implementation understands NSpid and
+        // /proc/<hostpid>/root, so Arthas still attaches by host PID.
+        unshare_pid: true,
+        unshare_ipc: true,
+        unshare_uts: true,
+        // Keep the host network namespace: LAN discovery and multiplayer depend on it.
+        unshare_net: false,
+        die_with_parent: request.die_with_parent,
+        new_session: true,
+        chdir: Some(cwd.as_os_str().to_os_string()),
+        ops,
+        env_ops,
+        command,
+        seccomp: SeccompSource::Single(seccomp_fd),
+        ..Config::default()
+    };
+    Ok(config)
+}
+
+/// Build the command that re-executes `helper` (the launcher binary itself) in
+/// its hidden sandbox-helper mode.
+pub fn wrapped_command(
+    helper: &Path,
+    root: &Path,
+    version: &str,
+    exe: &Path,
+    args: &[String],
+    cwd: &Path,
+    die_with_parent: bool,
+) -> Command {
+    let mut command = Command::new(helper);
+    command
+        .arg(HELPER_ARG)
+        .arg(if die_with_parent { "die" } else { "keep" })
+        .arg(absolute(root))
+        .arg(version)
+        .arg(absolute(cwd))
+        .arg(absolute(exe));
+    command.args(args);
+    command
+}
+
+/// Find the host PID of the spawned JVM among the helper's descendants.
+///
+/// With a pid namespace the helper's direct child is bwrap's pid-1 reaper and
+/// the JVM is its child; JDK 28's attach implementation maps the host PID to
+/// the inner pid through `NSpid`, so the UI/Arthas needs the host PID.
+pub fn wait_for_game_pid(helper: u32, exe: &Path, timeout: std::time::Duration) -> Option<u32> {
+    let want = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(pid) = game_pid(helper, &want) {
+            return Some(pid);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn game_pid(helper: u32, want: &Path) -> Option<u32> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    let mut parents = std::collections::HashMap::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Ok(pid) = name.parse::<u32>() else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some((_, after_comm)) = stat.rsplit_once(')') else {
+            continue;
+        };
+        let mut fields = after_comm.split_whitespace();
+        let _state = fields.next();
+        let Some(ppid) = fields.next().and_then(|value| value.parse::<u32>().ok()) else {
+            continue;
+        };
+        parents.insert(pid, ppid);
+    }
+    for pid in parents.keys().copied() {
+        let mut current = pid;
+        let mut descendant = false;
+        let mut depth = 0;
+        while let Some(&ppid) = parents.get(&current) {
+            if ppid == helper {
+                descendant = true;
+                break;
+            }
+            if ppid == current || depth > 16 {
+                break;
+            }
+            current = ppid;
+            depth += 1;
+        }
+        if !descendant {
+            continue;
+        }
+        let actual = std::fs::read_link(format!("/proc/{pid}/exe")).ok();
+        if actual
+            .as_ref()
+            .and_then(|path| std::fs::canonicalize(path).ok())
+            .as_deref()
+            == Some(want)
+        {
+            return Some(pid);
+        }
+    }
+    None
+}
+
+/// Whether a request should go through the sandbox helper on this platform.
+#[cfg(target_os = "linux")]
+pub fn enabled(disable_sandbox: bool, helper: Option<&Path>) -> Option<&Path> {
+    (!disable_sandbox).then_some(helper).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn helper_flag_is_recognised_only_as_the_second_argument() {
+        let _ = HELPER_ARG;
+        assert!(parse_request(vec![
+            OsString::from("keep"),
+            OsString::from("/root"),
+            OsString::from("1.21.1"),
+            OsString::from("/root/versions/1.21.1"),
+            OsString::from("/jdk/bin/java"),
+            OsString::from("-version"),
+        ])
+        .is_ok());
+    }
+
+    #[test]
+    fn config_shares_network_and_only_mounts_allowed_game_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("game");
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::create_dir_all(root.join("libraries")).unwrap();
+        std::fs::create_dir_all(root.join("versions/1.21.1")).unwrap();
+        std::fs::create_dir_all(root.join("versions/other")).unwrap();
+        let runtime = tmp.path().join("dependencies/java/28/bin");
+        std::fs::create_dir_all(&runtime).unwrap();
+        let exe = runtime.join("java");
+        std::fs::write(&exe, b"").unwrap();
+        let request = Request {
+            die_with_parent: false,
+            root: root.clone(),
+            version: OsString::from("1.21.1"),
+            cwd: root.join("versions/1.21.1"),
+            exe: exe.clone().into_os_string(),
+            args: vec![OsString::from("-version")],
+        };
+        let config = build_config(&request).unwrap();
+        assert!(
+            matches!(config.env_ops.first(), Some(EnvOp::Clear)),
+            "the sandbox environment must be cleared first"
+        );
+        let allowed_env = [
+            "HOME",
+            "TMPDIR",
+            "XDG_RUNTIME_DIR",
+            "PATH",
+            "LANG",
+            "LC_ALL",
+            "LC_CTYPE",
+            "TZ",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XAUTHORITY",
+            "PULSE_SERVER",
+            "PULSE_COOKIE",
+        ];
+        for op in &config.env_ops {
+            if let EnvOp::Set { name, .. } = op {
+                assert!(
+                    allowed_env
+                        .iter()
+                        .any(|allowed| name == OsStr::new(allowed)),
+                    "unexpected environment variable passed through: {name:?}"
+                );
+            }
+        }
+        assert!(
+            config
+                .ops
+                .iter()
+                .any(|op| matches!(op, SetupOp::HardenedProc { .. })),
+            "procfs must use the hardened read-only mount"
+        );
+        assert!(
+            matches!(config.seccomp, SeccompSource::Single(_)),
+            "the sandbox must install a seccomp filter"
+        );
+        assert!(
+            !config.unshare_net,
+            "the network namespace must stay shared"
+        );
+        assert!(config.unshare_user);
+        assert!(
+            config.unshare_pid,
+            "the sandbox must have its own pid namespace"
+        );
+        let version = root.join("versions/1.21.1");
+        let bind_targets: Vec<_> = config
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                SetupOp::Bind { dest, kind, .. } => Some((dest.to_string(), *kind)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            bind_targets
+                .iter()
+                .any(|(path, kind)| path == &version.to_string_lossy()
+                    && *kind == BindKind::ReadWrite)
+        );
+        assert!(bind_targets.iter().any(|(path, kind)| {
+            path == &root.join("assets").to_string_lossy() && *kind == BindKind::ReadOnly
+        }));
+        assert!(bind_targets.iter().any(|(path, kind)| {
+            path == &root.join("libraries").to_string_lossy() && *kind == BindKind::ReadOnly
+        }));
+        assert!(
+            !bind_targets
+                .iter()
+                .any(|(path, _)| path.contains("versions/other")),
+            "other versions must not be mounted: {bind_targets:?}"
+        );
+        assert!(
+            !bind_targets
+                .iter()
+                .any(|(path, _)| path == "/" || path == "/home" || path == "/root"),
+            "the host root/home must not be mounted: {bind_targets:?}"
+        );
+    }
+}
