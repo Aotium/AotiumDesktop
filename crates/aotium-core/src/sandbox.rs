@@ -23,7 +23,6 @@ use std::process::Command;
 
 use bwrap_core::privs::StartupPrivs;
 use bwrap_core::run::{run, ExecutionPlan};
-use bwrap_core::types::config::EnvOp;
 use bwrap_core::types::{
     BindKind, Config, HostPath, Mode, OnMissing, SandboxPath, SeccompSource, SetupOp,
 };
@@ -34,14 +33,54 @@ use bwrap_sys::fd::FdTable;
 /// helper process. It is handled before GPUI and every other thread start.
 pub const HELPER_ARG: &str = "--aotium-bwrap-helper";
 
+/// Host display/audio paths computed once by the launcher. The helper mounts
+/// these paths and never reads or filters the environment itself.
+#[derive(Debug, Default, Clone)]
+struct DisplayPlan {
+    wayland_host: Option<PathBuf>,
+    wayland_display: Option<OsString>,
+    x11_host: Option<PathBuf>,
+    x11_display: Option<OsString>,
+    xauthority: Option<PathBuf>,
+    pulse_host: Option<PathBuf>,
+    pipewire_host: Option<PathBuf>,
+    pulse_cookie: Option<PathBuf>,
+}
+
 /// Arguments passed from the launcher to the helper process.
 struct Request {
     die_with_parent: bool,
     root: PathBuf,
     version: OsString,
     cwd: PathBuf,
+    display: DisplayPlan,
     exe: OsString,
     args: Vec<OsString>,
+}
+
+fn next_arg(it: &mut impl Iterator<Item = OsString>, what: &str) -> Result<OsString, String> {
+    it.next()
+        .ok_or_else(|| format!("sandbox helper: missing {what}"))
+}
+
+fn optional_path(value: OsString) -> Option<PathBuf> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(value))
+    }
+}
+
+fn optional_os(value: OsString) -> Option<OsString> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn optional_arg(value: Option<&OsStr>) -> OsString {
+    value.map(OsStr::to_os_string).unwrap_or_default()
 }
 
 /// Handle the hidden helper mode at the very start of `main`.
@@ -59,34 +98,39 @@ pub fn run_helper_if_requested() -> Option<i32> {
 
 fn parse_request(args: Vec<OsString>) -> Result<Request, String> {
     let mut it = args.into_iter();
-    let mode = it
-        .next()
-        .ok_or_else(|| "sandbox helper: missing lifetime mode".to_string())?;
+    let mode = next_arg(&mut it, "lifetime mode")?;
     let die_with_parent = match mode.to_str() {
         Some("die") => true,
         Some("keep") => false,
         _ => return Err("sandbox helper: invalid lifetime mode".to_string()),
     };
-    let root = it
-        .next()
-        .map(PathBuf::from)
-        .ok_or_else(|| "sandbox helper: missing data root".to_string())?;
-    let version = it
-        .next()
-        .ok_or_else(|| "sandbox helper: missing version name".to_string())?;
-    let cwd = it
-        .next()
-        .map(PathBuf::from)
-        .ok_or_else(|| "sandbox helper: missing working directory".to_string())?;
-    let exe = it
-        .next()
-        .ok_or_else(|| "sandbox helper: missing executable".to_string())?;
+    let root = PathBuf::from(next_arg(&mut it, "data root")?);
+    let version = next_arg(&mut it, "version name")?;
+    let cwd = PathBuf::from(next_arg(&mut it, "working directory")?);
+    let wayland_host = optional_path(next_arg(&mut it, "wayland socket")?);
+    let wayland_display = optional_os(next_arg(&mut it, "wayland display")?);
+    let x11_host = optional_path(next_arg(&mut it, "X11 socket")?);
+    let xauthority = optional_path(next_arg(&mut it, "Xauthority")?);
+    let pulse_host = optional_path(next_arg(&mut it, "Pulse socket")?);
+    let pipewire_host = optional_path(next_arg(&mut it, "PipeWire socket")?);
+    let pulse_cookie = optional_path(next_arg(&mut it, "Pulse cookie")?);
+    let exe = next_arg(&mut it, "executable")?;
     let args = it.collect();
     Ok(Request {
         die_with_parent,
         root,
         version,
         cwd,
+        display: DisplayPlan {
+            wayland_host,
+            wayland_display,
+            x11_host,
+            x11_display: None,
+            xauthority,
+            pulse_host,
+            pipewire_host,
+            pulse_cookie,
+        },
         exe,
         args,
     })
@@ -187,13 +231,6 @@ fn push_dir(ops: &mut Vec<SetupOp>, path: &Path, mode: u16) -> bwrap_core::Resul
         perms: Mode::from_bits(mode),
     });
     Ok(())
-}
-
-fn push_env(env_ops: &mut Vec<EnvOp>, name: &str, value: impl AsRef<OsStr>) {
-    env_ops.push(EnvOp::Set {
-        name: OsString::from(name),
-        value: value.as_ref().to_os_string(),
-    });
 }
 
 fn push_system_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
@@ -321,8 +358,7 @@ fn push_device_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
     Ok(())
 }
 
-fn display_socket() -> Option<PathBuf> {
-    let display = std::env::var_os("DISPLAY")?;
+fn x11_socket_for(display: &OsStr) -> Option<PathBuf> {
     let display = display.to_string_lossy();
     let rest = display.rsplit_once(':')?.1;
     let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
@@ -333,95 +369,62 @@ fn display_socket() -> Option<PathBuf> {
     exists(&socket).then_some(socket)
 }
 
-fn push_display_mounts(
-    ops: &mut Vec<SetupOp>,
-    env_ops: &mut Vec<EnvOp>,
-    runtime_dir: &Path,
-) -> bwrap_core::Result<()> {
+/// Inspect the launcher's host environment once and derive both the display
+/// mounts and the sanitized environment handed to the helper.
+fn detect_display_plan() -> DisplayPlan {
     let original_runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let mut plan = DisplayPlan::default();
 
     // Wayland first: it has no protocol for global screen capture or input
     // injection. When a Wayland socket is available we deliberately do NOT
     // expose X11/XWayland at all, even if DISPLAY is also set.
-    let wayland = original_runtime.as_ref().and_then(|runtime| {
-        let display = std::env::var_os("WAYLAND_DISPLAY")?;
-        let display_path = PathBuf::from(&display);
-        let host_socket = if display_path.is_absolute() {
-            display_path.clone()
-        } else {
-            runtime.join(&display_path)
-        };
-        exists(&host_socket).then_some((display, display_path, host_socket))
-    });
-    let mut wayland_bound = false;
-    if let Some((display, display_path, host_socket)) = wayland {
-        let target = if display_path.is_absolute() {
-            runtime_dir.join(host_socket.file_name().unwrap_or(OsStr::new("wayland")))
-        } else {
-            runtime_dir.join(&display_path)
-        };
-        if let Some(parent) = target.parent() {
-            let relative = parent.strip_prefix(runtime_dir).unwrap_or(Path::new(""));
-            if !relative.as_os_str().is_empty() {
-                push_dir(ops, parent, 0o700)?;
-            }
-        }
-        push_bind_try(ops, &host_socket, &target, BindKind::ReadWrite)?;
-        let exposed = if display_path.is_absolute() {
-            target.file_name().map(OsString::from).unwrap_or(display)
-        } else {
-            display
-        };
-        push_env(env_ops, "WAYLAND_DISPLAY", exposed);
-        wayland_bound = true;
-    }
-
-    // X11 only as a fallback when Wayland is unavailable. X11 grants clients
-    // full screen capture/input-injection power; we bind only the one display
-    // socket and its authority cookie, not the whole /tmp or ~/.Xauthority.
-    if !wayland_bound {
-        if let Some(socket) = display_socket() {
-            push_dir(ops, Path::new("/tmp/.X11-unix"), 0o1777)?;
-            push_bind_try(ops, &socket, &socket, BindKind::ReadWrite)?;
-            if let Some(display) = std::env::var_os("DISPLAY") {
-                push_env(env_ops, "DISPLAY", display);
-            }
-            let authority = std::env::var_os("XAUTHORITY")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".Xauthority"))
-                });
-            if let Some(authority) = authority {
-                if exists(&authority) {
-                    let target = runtime_dir.join("Xauthority");
-                    push_bind_try(ops, &authority, &target, BindKind::ReadOnly)?;
-                    push_env(env_ops, "XAUTHORITY", &target);
-                }
-            }
-        }
-    }
-
-    // PulseAudio/PipeWire's Pulse socket: keep audio working without exposing
-    // the rest of the host runtime directory. Bind the cookie too, since HOME
-    // is replaced by the isolated game directory.
     if let Some(runtime) = original_runtime.as_ref() {
-        for relative in ["pulse/native", "pipewire-0"] {
-            let host_socket = runtime.join(relative);
-            if !exists(&host_socket) {
-                continue;
+        if let Some(display) = std::env::var_os("WAYLAND_DISPLAY") {
+            let display_path = PathBuf::from(&display);
+            let host_socket = if display_path.is_absolute() {
+                display_path.clone()
+            } else {
+                runtime.join(&display_path)
+            };
+            if exists(&host_socket) {
+                plan.wayland_host = Some(host_socket.clone());
+                plan.wayland_display = Some(if display_path.is_absolute() {
+                    host_socket
+                        .file_name()
+                        .map(OsString::from)
+                        .unwrap_or(display)
+                } else {
+                    display
+                });
             }
-            let target = runtime_dir.join(relative);
-            if let Some(parent) = target.parent() {
-                let relative_parent = parent.strip_prefix(runtime_dir).unwrap_or(Path::new(""));
-                if !relative_parent.as_os_str().is_empty() {
-                    push_dir(ops, parent, 0o700)?;
+        }
+    }
+
+    if plan.wayland_host.is_none() {
+        if let Some(display) = std::env::var_os("DISPLAY") {
+            if let Some(socket) = x11_socket_for(&display) {
+                plan.x11_host = Some(socket);
+                plan.x11_display = Some(display);
+                let authority = std::env::var_os("XAUTHORITY")
+                    .map(PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".Xauthority"))
+                    });
+                if let Some(authority) = authority.filter(|path| exists(path)) {
+                    plan.xauthority = Some(authority);
                 }
             }
-            push_bind_try(ops, &host_socket, &target, BindKind::ReadWrite)?;
-            if relative.starts_with("pulse") {
-                let server = format!("unix:{}", target.display());
-                push_env(env_ops, "PULSE_SERVER", server);
-            }
+        }
+    }
+
+    if let Some(runtime) = original_runtime.as_ref() {
+        let pulse = runtime.join("pulse/native");
+        if exists(&pulse) {
+            plan.pulse_host = Some(pulse);
+        }
+        let pipewire = runtime.join("pipewire-0");
+        if exists(&pipewire) {
+            plan.pipewire_host = Some(pipewire);
         }
         let cookie = std::env::var_os("PULSE_COOKIE")
             .map(PathBuf::from)
@@ -433,13 +436,113 @@ fn push_display_mounts(
                     })
                     .map(|base| base.join("pulse").join("cookie"))
             });
-        if let Some(cookie) = cookie {
-            if exists(&cookie) {
-                let target = runtime_dir.join("pulse-cookie");
-                push_bind_try(ops, &cookie, &target, BindKind::ReadOnly)?;
-                push_env(env_ops, "PULSE_COOKIE", &target);
+        if let Some(cookie) = cookie.filter(|path| exists(path)) {
+            plan.pulse_cookie = Some(cookie);
+        }
+    }
+    plan
+}
+
+/// Environment for both the helper process and the sandboxed JVM. It is built
+/// in the launcher before the helper starts, so even the sandbox's pid-1 reaper
+/// never carries the launcher's original environment in `/proc/1/environ`.
+fn sanitized_env(root: &Path, version: &str, plan: &DisplayPlan) -> Vec<(OsString, OsString)> {
+    let runtime_dir = PathBuf::from("/tmp/.aotium-runtime");
+    let version_dir = absolute(root).join("versions").join(version);
+    let mut env: Vec<(OsString, OsString)> = Vec::new();
+    let pair = |name: &str, value: &OsStr| (OsString::from(name), value.to_os_string());
+    env.push(pair("HOME", version_dir.as_os_str()));
+    env.push(pair("TMPDIR", OsStr::new("/tmp")));
+    env.push(pair("XDG_RUNTIME_DIR", runtime_dir.as_os_str()));
+    env.push(pair("PATH", OsStr::new("/usr/local/bin:/usr/bin:/bin")));
+    for name in ["LANG", "LC_ALL", "LC_CTYPE", "TZ"] {
+        if let Some(value) = std::env::var_os(name) {
+            env.push((OsString::from(name), value));
+        }
+    }
+    if std::env::var_os("LANG").is_none() && std::env::var_os("LC_ALL").is_none() {
+        env.push(pair("LANG", OsStr::new("C.UTF-8")));
+    }
+    if plan.wayland_host.is_some() {
+        if let Some(display) = &plan.wayland_display {
+            env.push((OsString::from("WAYLAND_DISPLAY"), display.clone()));
+        }
+    } else if plan.x11_host.is_some() {
+        if let Some(display) = &plan.x11_display {
+            env.push((OsString::from("DISPLAY"), display.clone()));
+        }
+        if plan.xauthority.is_some() {
+            env.push(pair(
+                "XAUTHORITY",
+                runtime_dir.join("Xauthority").as_os_str(),
+            ));
+        }
+    }
+    if plan.pulse_host.is_some() {
+        let server = format!("unix:{}", runtime_dir.join("pulse/native").display());
+        env.push(pair("PULSE_SERVER", OsStr::new(&server)));
+    }
+    if plan.pulse_cookie.is_some() {
+        env.push(pair(
+            "PULSE_COOKIE",
+            runtime_dir.join("pulse-cookie").as_os_str(),
+        ));
+    }
+    env
+}
+
+fn push_display_mounts(
+    ops: &mut Vec<SetupOp>,
+    runtime_dir: &Path,
+    display: &DisplayPlan,
+) -> bwrap_core::Result<()> {
+    // Wayland socket.
+    if let (Some(host_socket), Some(display_name)) =
+        (&display.wayland_host, &display.wayland_display)
+    {
+        let target = runtime_dir.join(display_name);
+        if let Some(parent) = target.parent() {
+            let relative = parent.strip_prefix(runtime_dir).unwrap_or(Path::new(""));
+            if !relative.as_os_str().is_empty() {
+                push_dir(ops, parent, 0o700)?;
             }
         }
+        push_bind_try(ops, host_socket, &target, BindKind::ReadWrite)?;
+    }
+
+    // X11 fallback: only the one display socket and its authority cookie.
+    if let Some(socket) = &display.x11_host {
+        push_dir(ops, Path::new("/tmp/.X11-unix"), 0o1777)?;
+        push_bind_try(ops, socket, socket, BindKind::ReadWrite)?;
+        if let Some(authority) = &display.xauthority {
+            let target = runtime_dir.join("Xauthority");
+            push_bind_try(ops, authority, &target, BindKind::ReadOnly)?;
+        }
+    }
+
+    // PulseAudio/PipeWire sockets and cookie.
+    if let Some(host_socket) = &display.pulse_host {
+        let target = runtime_dir.join("pulse/native");
+        if let Some(parent) = target.parent() {
+            push_dir(ops, parent, 0o700)?;
+        }
+        push_bind_try(ops, host_socket, &target, BindKind::ReadWrite)?;
+    }
+    if let Some(host_socket) = &display.pipewire_host {
+        push_bind_try(
+            ops,
+            host_socket,
+            &runtime_dir.join("pipewire-0"),
+            BindKind::ReadWrite,
+        )?;
+    }
+    if let Some(cookie) = &display.pulse_cookie {
+        push_bind_try(
+            ops,
+            cookie,
+            &runtime_dir.join("pulse-cookie"),
+            BindKind::ReadOnly,
+        )?;
     }
     Ok(())
 }
@@ -682,25 +785,8 @@ fn build_config(request: &Request) -> bwrap_core::Result<Config> {
         OnMissing::Fail,
     )?;
 
-    // Drop every inherited variable first, then re-add only what the JVM,
-    // display, audio and locale need. Secrets, tokens, proxies, SSH/D-Bus
-    // agents and launcher settings cannot leak into the game.
-    let mut env_ops = vec![EnvOp::Clear];
-    push_display_mounts(&mut ops, &mut env_ops, &runtime_dir)?;
+    push_display_mounts(&mut ops, &runtime_dir, &request.display)?;
     push_launcher_assets(&mut ops, &root, &version_dir, &exe, &request.args)?;
-
-    push_env(&mut env_ops, "HOME", &version_dir);
-    push_env(&mut env_ops, "TMPDIR", "/tmp");
-    push_env(&mut env_ops, "XDG_RUNTIME_DIR", &runtime_dir);
-    push_env(&mut env_ops, "PATH", "/usr/local/bin:/usr/bin:/bin");
-    for name in ["LANG", "LC_ALL", "LC_CTYPE", "TZ"] {
-        if let Some(value) = std::env::var_os(name) {
-            push_env(&mut env_ops, name, value);
-        }
-    }
-    if std::env::var_os("LANG").is_none() && std::env::var_os("LC_ALL").is_none() {
-        push_env(&mut env_ops, "LANG", "C.UTF-8");
-    }
 
     let mut command = Vec::with_capacity(request.args.len() + 1);
     command.push(request.exe.clone());
@@ -721,7 +807,6 @@ fn build_config(request: &Request) -> bwrap_core::Result<Config> {
         new_session: true,
         chdir: Some(cwd.as_os_str().to_os_string()),
         ops,
-        env_ops,
         command,
         seccomp: SeccompSource::Single(seccomp_fd),
         ..Config::default()
@@ -740,13 +825,35 @@ pub fn wrapped_command(
     cwd: &Path,
     die_with_parent: bool,
 ) -> Command {
+    let plan = detect_display_plan();
     let mut command = Command::new(helper);
+    // Trim the environment here, before the helper exists: the helper then
+    // passes it through unchanged, including to bwrap's pid-1 reaper.
+    command.env_clear();
+    command.envs(sanitized_env(root, version, &plan));
     command
         .arg(HELPER_ARG)
         .arg(if die_with_parent { "die" } else { "keep" })
         .arg(absolute(root))
         .arg(version)
         .arg(absolute(cwd))
+        .arg(optional_arg(
+            plan.wayland_host.as_deref().map(Path::as_os_str),
+        ))
+        .arg(optional_arg(plan.wayland_display.as_deref()))
+        .arg(optional_arg(plan.x11_host.as_deref().map(Path::as_os_str)))
+        .arg(optional_arg(
+            plan.xauthority.as_deref().map(Path::as_os_str),
+        ))
+        .arg(optional_arg(
+            plan.pulse_host.as_deref().map(Path::as_os_str),
+        ))
+        .arg(optional_arg(
+            plan.pipewire_host.as_deref().map(Path::as_os_str),
+        ))
+        .arg(optional_arg(
+            plan.pulse_cookie.as_deref().map(Path::as_os_str),
+        ))
         .arg(absolute(exe));
     command.args(args);
     command
@@ -842,6 +949,13 @@ mod tests {
             OsString::from("/root"),
             OsString::from("1.21.1"),
             OsString::from("/root/versions/1.21.1"),
+            OsString::new(),
+            OsString::new(),
+            OsString::new(),
+            OsString::new(),
+            OsString::new(),
+            OsString::new(),
+            OsString::new(),
             OsString::from("/jdk/bin/java"),
             OsString::from("-version"),
         ])
@@ -865,14 +979,16 @@ mod tests {
             root: root.clone(),
             version: OsString::from("1.21.1"),
             cwd: root.join("versions/1.21.1"),
+            display: DisplayPlan::default(),
             exe: exe.clone().into_os_string(),
             args: vec![OsString::from("-version")],
         };
         let config = build_config(&request).unwrap();
         assert!(
-            matches!(config.env_ops.first(), Some(EnvOp::Clear)),
-            "the sandbox environment must be cleared first"
+            config.env_ops.is_empty(),
+            "the helper must pass the already-trimmed environment through unchanged"
         );
+        let env = sanitized_env(&root, "1.21.1", &request.display);
         let allowed_env = [
             "HOME",
             "TMPDIR",
@@ -888,15 +1004,13 @@ mod tests {
             "PULSE_SERVER",
             "PULSE_COOKIE",
         ];
-        for op in &config.env_ops {
-            if let EnvOp::Set { name, .. } = op {
-                assert!(
-                    allowed_env
-                        .iter()
-                        .any(|allowed| name == OsStr::new(allowed)),
-                    "unexpected environment variable passed through: {name:?}"
-                );
-            }
+        for (name, _) in &env {
+            assert!(
+                allowed_env
+                    .iter()
+                    .any(|allowed| name == OsStr::new(allowed)),
+                "unexpected environment variable passed through: {name:?}"
+            );
         }
         assert!(
             config
