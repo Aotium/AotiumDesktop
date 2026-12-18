@@ -369,12 +369,7 @@ impl Launcher {
                     .child(field(
                         colors,
                         &t!("gui_screens_home_008"),
-                        version.dir.clone(),
-                    ))
-                    .child(field(
-                        colors,
-                        &t!("gui_screens_home_009"),
-                        version.kind.label().to_string(),
+                        version.base_version().to_string(),
                     ))
                     .child(field(
                         colors,
