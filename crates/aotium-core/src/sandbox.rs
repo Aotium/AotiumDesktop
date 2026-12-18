@@ -40,6 +40,22 @@ pub const HELPER_ARG: &str = "--aotium-bwrap-helper";
 /// leading-dash child argument is rejected as an unknown gamescope option.
 const GAMESCOPE_HELPER_ARG: &str = "aotium-gamescope-helper";
 
+/// Keep this helper process out of `/proc/<pid>/mem`, ptrace and other
+/// same-UID introspection. The game runs in its own pid namespace, but the
+/// helper still carries the request (including host audio paths) in memory.
+fn hide_helper_process() {
+    // SAFETY: prctl(PR_SET_DUMPABLE, 0) only changes this process's dumpability.
+    let _ = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+}
+
+/// The kernel requires the process to be dumpable while bwrap writes the new
+/// uid/gid map for the user namespace. bwrap-rs clears dumpability again in its
+/// `drop_privs` before the sandbox monitor/pid-1 runs.
+fn allow_helper_setup() {
+    // SAFETY: prctl(PR_SET_DUMPABLE, 1) only changes this process's dumpability.
+    let _ = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0) };
+}
+
 /// Sandbox-private PulseAudio socket and the host-shared FIFO directory.
 const PRIVATE_PULSE_SERVER: &str = "unix:/tmp/.aotium-runtime/private-pulse/native";
 const PRIVATE_PULSE_DIR: &str = "/tmp/.aotium-runtime/private-pulse";
@@ -168,6 +184,7 @@ pub fn run_helper_if_requested() -> Option<i32> {
 /// with [`HELPER_ARG`] as argv[0]. The request moves across the exec through a
 /// memfd on stdin, so no command-line argument carries the game command.
 fn run_gamescope_helper() -> i32 {
+    hide_helper_process();
     let mut request_bytes = Vec::new();
     if let Err(error) = std::io::stdin().read_to_end(&mut request_bytes) {
         eprintln!("aotium sandbox: reading request: {error}");
@@ -507,6 +524,7 @@ fn create_private_audio_dir() -> Option<PathBuf> {
 }
 
 fn run_helper() -> i32 {
+    hide_helper_process();
     // Undo the Rust runtime's SIGPIPE/SIGCHLD changes before anything else,
     // matching the startup order of bwrap-rs's own CLI.
     bwrap_sys::process::reset_runtime_signal_state();
@@ -564,6 +582,7 @@ fn run_helper() -> i32 {
             return 1;
         }
     }
+    allow_helper_setup();
     let code = match run(&plan, &mut fds) {
         Ok(code) => code,
         Err(error) => {
@@ -1171,6 +1190,9 @@ fn blocked_syscalls() -> Vec<u32> {
         libc::SYS_finit_module,
         libc::SYS_delete_module,
         libc::SYS_syslog,
+        libc::SYS_io_uring_setup,
+        libc::SYS_io_uring_enter,
+        libc::SYS_io_uring_register,
         libc::SYS_sethostname,
         libc::SYS_setdomainname,
         libc::SYS_clock_settime,
@@ -1705,6 +1727,24 @@ mod tests {
             )
             .expect("/dev/shm mask must be remounted read-only");
         assert!(shm < remount);
+    }
+
+    #[test]
+    fn seccomp_blocks_ptrace_process_vm_and_io_uring() {
+        let blocked = blocked_syscalls();
+        for call in [
+            libc::SYS_ptrace,
+            libc::SYS_process_vm_readv,
+            libc::SYS_process_vm_writev,
+            libc::SYS_io_uring_setup,
+            libc::SYS_io_uring_enter,
+            libc::SYS_io_uring_register,
+        ] {
+            assert!(
+                blocked.contains(&(call as u32)),
+                "seccomp must block syscall {call}"
+            );
+        }
     }
 
     #[test]

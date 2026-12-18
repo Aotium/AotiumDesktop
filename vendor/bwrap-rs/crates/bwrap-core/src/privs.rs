@@ -96,15 +96,19 @@ pub fn switch_to_user_with_privs(
     Ok(())
 }
 
-/// Drop capabilities and mark the process dumpable (bwrap's `drop_privs`).
+/// Drop capabilities and keep the process non-dumpable (bwrap's `drop_privs`).
 ///
 /// `keep` is `Some(requested)` to keep exactly the requested caps (the sandbox
 /// side), or `None` to drop everything (the launcher side). `cap_add_or_drop_used`
 /// and `is_root` carry bwrap's quirks through [`drop_all_caps`].
+///
+/// Aotium local change: bwrap normally marks the process dumpable here so
+/// `/proc/self` is owned by the user. The helper monitor and pid-1 reaper must
+/// stay non-dumpable instead; the game process regains normal dumpability when
+/// it `exec`s.
 pub fn drop_privs(keep: Option<CapSet>, cap_add_or_drop_used: bool, is_root: bool) -> Result<()> {
     drop_all_caps(keep, cap_add_or_drop_used, is_root)?;
-    // No privs now, so make us dumpable: /proc/self is then owned by the user.
-    set_dumpable(true).context("can't set dumpable")?;
+    set_dumpable(false).context("can't clear dumpable")?;
     Ok(())
 }
 

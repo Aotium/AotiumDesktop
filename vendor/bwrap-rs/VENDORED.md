@@ -19,3 +19,8 @@ tries to mount a fresh read-only `hidepid=2` procfs. Inside a pid namespace it
 retries a fresh read-only procfs without `hidepid` if the kernel refuses that
 option; without a pid namespace it falls back to a read-only bind of the host
 procfs.
+
+Local change: `drop_privs` keeps the helper monitor and sandbox pid-1 reaper
+non-dumpable (`PR_SET_DUMPABLE=0`) instead of marking them dumpable, so
+`/proc/<pid>/mem` and similar same-UID introspection stay unavailable to the
+sandbox. The game process regains normal dumpability on `exec`.
