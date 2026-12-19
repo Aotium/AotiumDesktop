@@ -509,20 +509,61 @@ fn absolute(path: &Path) -> PathBuf {
 /// Point the sandboxed command's stdin at `script`, or at `/dev/null` when there
 /// is none.
 ///
-/// The script is a memfd, already rewound, and `dup2` clears `FD_CLOEXEC` on the
-/// new descriptor, so it survives bwrap's exec and is still there for `/bin/sh`.
-/// bwrap only closes descriptors above 2, so nothing else can take fd 0 away.
+/// `dup2` clears `FD_CLOEXEC` on the new descriptor, so the source survives
+/// bwrap's exec and is still there for `/bin/sh`; bwrap only closes descriptors
+/// above 2, so nothing else can take fd 0 away.
 fn prepare_command_stdin(script: &[u8]) -> std::io::Result<()> {
-    let file = if script.is_empty() {
+    let source = if script.is_empty() {
         std::fs::File::open("/dev/null")?
     } else {
-        create_config_memfd(script)?
+        match script_pipe(script)? {
+            Some(pipe) => pipe,
+            // Too big for a pipe buffer: a memfd still launches the game, but it
+            // stays readable through `/proc/<shell>/fd` for the whole session.
+            None => create_config_memfd(script)?,
+        }
     };
     // SAFETY: `dup2` only replaces this process's fd 0 with a valid descriptor.
-    if unsafe { libc::dup2(file.as_raw_fd(), 0) } < 0 {
+    if unsafe { libc::dup2(source.as_raw_fd(), 0) } < 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Hand the script over through a pipe whose write end is already closed.
+///
+/// A seekable file is the wrong channel: `dash` moves its script descriptor to a
+/// number >= 10 with `savefd` and keeps it for the session, so a memfd — or a
+/// `--file` path — stays readable at `/proc/<shell>/fd/10` long after the script
+/// was parsed, which is exactly what an argv-free entry was meant to stop. A
+/// pipe is consumed by the read; by the time the game runs, only the trailing
+/// `STATUS`/`cleanup` lines can still be buffered.
+///
+/// `None` when the script does not fit: the write would block with no reader
+/// alive yet, so the caller has to fall back.
+fn script_pipe(script: &[u8]) -> std::io::Result<Option<std::fs::File>> {
+    let mut fds = [0i32; 2];
+    // SAFETY: `fds` is a two-element array the kernel fills with a valid pair.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: both numbers are fresh from `pipe2` and owned from here on.
+    let read_end = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+    let mut write_end = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    // A modded classpath makes the script tens of kilobytes. Grow the buffer as
+    // far as an unprivileged process may; the default 64 KiB is already enough
+    // for a vanilla launch.
+    let want = i32::try_from(script.len()).unwrap_or(i32::MAX);
+    // SAFETY: `fcntl` only adjusts the pipe's buffer, which this process owns.
+    let _ = unsafe { libc::fcntl(fds[1], libc::F_SETPIPE_SZ, want) };
+    let capacity = unsafe { libc::fcntl(fds[1], libc::F_GETPIPE_SZ) };
+    if capacity < 0 || script.len() > capacity as usize {
+        return Ok(None);
+    }
+    write_end.write_all(script)?;
+    // EOF for the reader, and no second reference to the bytes is left.
+    drop(write_end);
+    Ok(Some(read_end))
 }
 
 /// Host-side audio bridge: the only process outside the sandbox that talks to
@@ -2688,6 +2729,25 @@ mod tests {
         let text = error.to_string();
         assert!(text.contains("X11 display socket"), "{text}");
         assert!(text.contains("X9"), "{text}");
+    }
+
+    #[test]
+    fn the_entry_script_arrives_through_a_consumed_pipe() {
+        // `dash` moves its script descriptor to a number >= 10 and keeps it for
+        // the whole session, so a seekable script stays readable at
+        // `/proc/<shell>/fd/10` for as long as the game runs. A pipe is spent by
+        // the read that parses it, which is what makes the entry private.
+        let script = b"echo hi\n";
+        let mut pipe = script_pipe(script).unwrap().expect("a small script fits");
+        let mut first = Vec::new();
+        pipe.read_to_end(&mut first).unwrap();
+        assert_eq!(first, script);
+        // Nothing left for whoever opens the descriptor next.
+        let mut second = Vec::new();
+        pipe.read_to_end(&mut second).unwrap();
+        assert!(second.is_empty(), "the script must not be re-readable");
+        // And the same descriptor cannot be rewound the way a memfd can.
+        assert!(pipe.seek(SeekFrom::Start(0)).is_err());
     }
 
     #[test]
