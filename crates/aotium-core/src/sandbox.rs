@@ -87,6 +87,25 @@ const PRIVATE_AUDIO_LATENCY_MSEC: &str = "30";
 /// only exposes a private Unix socket and a pipe sink to the host-created FIFO,
 /// waits for the private socket (or abandons audio if PA failed), then execs
 /// the game unchanged.
+///
+/// PulseAudio must never outlive this shell. The shell is what closes the
+/// sandbox: bwrap's pid-1 reaper only returns once `wait(-1)` says ECHILD, so a
+/// PulseAudio orphaned by a shell that died without running the trap would keep
+/// pid 1, the helper and the host-side `pacat` bridge alive forever. The trap
+/// covers HUP/INT/TERM only, so PulseAudio is additionally given a parent-death
+/// signal, which the kernel delivers however the shell dies (OOM kill, SIGKILL
+/// from inside the sandbox, ...).
+///
+/// `--exit-idle-time` is deliberately not used for that job: PulseAudio counts
+/// "idle" as *zero connected clients* and arms the timer at startup, so a short
+/// idle time kills audio during a slow JVM or modpack start (and the socket is
+/// unlinked, with nothing restarting it).
+///
+/// This is only the head of the script. The game command carries the account
+/// token, so it is appended by [`audio_entry_script`] and the whole script
+/// reaches the shell on stdin: `/bin/sh` alone is its command line, the way
+/// bwrap's pid-1 reaper is only its marker. Anything on a command line is
+/// world-readable through `/proc/<pid>/cmdline` inside the sandbox.
 const PRIVATE_AUDIO_ENTRY: &str = r#"P=/tmp/.aotium-runtime/private-pulse/native
 D=/tmp/.aotium-runtime
 PA=
@@ -99,7 +118,11 @@ cleanup() {
 }
 trap 'cleanup; exit 143' HUP INT TERM
 export PULSE_RUNTIME_PATH="$D/private-pulse"
-pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disable-shm=1 --disallow-module-loading=1 --disallow-exit=1 --no-cpu-limit=1 --log-target=stderr --log-level=error --load="module-pipe-sink file=$D/audio.fifo format=s16le rate=48000 channels=2 sink_name=aotium" --load="module-native-protocol-unix socket=$P auth-anonymous=1" >/dev/null 2>&1 &
+TETHER=
+if setpriv --pdeathsig KILL /bin/sh -c : 2>/dev/null; then
+  TETHER="setpriv --pdeathsig KILL"
+fi
+$TETHER pulseaudio -n --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disable-shm=1 --disallow-module-loading=1 --disallow-exit=1 --no-cpu-limit=1 --log-target=stderr --log-level=error --load="module-pipe-sink file=$D/audio.fifo format=s16le rate=48000 channels=2 sink_name=aotium" --load="module-native-protocol-unix socket=$P auth-anonymous=1" >/dev/null 2>&1 &
 PA=$!
 i=0
 while [ ! -S "$P" ] && [ "$i" -lt 150 ] && kill -0 "$PA" 2>/dev/null; do
@@ -113,11 +136,45 @@ else
   export PULSE_LATENCY_MSEC=30
   unset PULSE_COOKIE
 fi
-"$@"
-STATUS=$?
-cleanup
-exit "$STATUS"
 "#;
+
+/// Quote one word for `sh` as raw bytes.
+///
+/// Not `to_string_lossy`: a path or argument that is not UTF-8 must reach the
+/// game unchanged, and a single quote has to be spliced in from outside the
+/// quotes. The game argv is otherwise only ever passed as bytes.
+fn quote_os(out: &mut Vec<u8>, value: &OsStr) {
+    out.push(b'\'');
+    for &byte in value.as_bytes() {
+        if byte == b'\'' {
+            out.extend_from_slice(b"'\\''");
+        } else {
+            out.push(byte);
+        }
+    }
+    out.push(b'\'');
+}
+
+/// The full audio entry script: [`PRIVATE_AUDIO_ENTRY`] plus the exact game
+/// command, ready to be handed to the sandboxed shell on stdin.
+///
+/// The game is started as a child rather than `exec`'d so the cleanup trap can
+/// still kill PulseAudio afterwards. Its stdin is `/dev/null`, which is what the
+/// sandbox used to give it before the script took over the shell's stdin.
+fn audio_entry_script(cwd: &Path, exe: &OsStr, args: &[OsString]) -> Vec<u8> {
+    let mut script = Vec::with_capacity(PRIVATE_AUDIO_ENTRY.len() + 256);
+    script.extend_from_slice(PRIVATE_AUDIO_ENTRY.as_bytes());
+    script.extend_from_slice(b"cd ");
+    quote_os(&mut script, cwd.as_os_str());
+    script.extend_from_slice(b" || exit 1\n");
+    quote_os(&mut script, exe);
+    for arg in args {
+        script.push(b' ');
+        quote_os(&mut script, arg);
+    }
+    script.extend_from_slice(b" </dev/null\nSTATUS=$?\ncleanup\nexit \"$STATUS\"\n");
+    script
+}
 
 /// Host audio bridge configuration. These host paths are used only by the
 /// helper process to run the host-side `pacat` bridge; they are never mounted
@@ -218,13 +275,17 @@ fn run_gamescope_helper() -> i32 {
         eprintln!("{HELPER_DIAGNOSTIC_PREFIX}reading the helper request: {error}");
         return 2;
     }
-    let mut request = match parse_request(&request_bytes) {
-        Ok(request) => request,
+    let (mut request, request_len) = match parse_request(&request_bytes) {
+        Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("{HELPER_DIAGNOSTIC_PREFIX}parsing the helper request: {error}");
             return 2;
         }
     };
+    // The audio entry script (if any) follows the request; it has to survive the
+    // re-encode below, or the gamescope path would launch the game with a shell
+    // reading an empty stdin.
+    let entry_script = request_bytes[request_len..].to_vec();
     let display = match std::env::var_os("DISPLAY") {
         Some(display) if !display.is_empty() => display,
         _ => {
@@ -241,7 +302,8 @@ fn run_gamescope_helper() -> i32 {
         return 2;
     };
     request.display = private_gamescope_display(socket);
-    let encoded = encode_request(&request);
+    let mut encoded = encode_request(&request);
+    encoded.extend_from_slice(&entry_script);
     let file = match create_config_memfd(&encoded) {
         Ok(file) => file,
         Err(error) => {
@@ -379,7 +441,10 @@ fn take_os(bytes: &[u8], pos: &mut usize) -> Result<OsString, String> {
     Ok(OsString::from_vec(take_bytes(bytes, pos, len)?.to_vec()))
 }
 
-fn parse_request(bytes: &[u8]) -> Result<Request, String> {
+/// Parse the helper request. The returned offset is where it ended: the audio
+/// entry script, when there is one, follows it in the same stream and never
+/// travels on a command line.
+fn parse_request(bytes: &[u8]) -> Result<(Request, usize), String> {
     let mut pos = 0usize;
     let die_with_parent = *take_bytes(bytes, &mut pos, 1)?
         .first()
@@ -410,32 +475,54 @@ fn parse_request(bytes: &[u8]) -> Result<Request, String> {
     for _ in 0..count {
         args.push(take_os(bytes, &mut pos)?);
     }
-    Ok(Request {
-        die_with_parent,
-        with_audio,
-        isolate_abstract_unix,
-        root,
-        version,
-        cwd,
-        display: DisplayPlan {
-            wayland_host,
-            wayland_display,
-            x11_host,
-            x11_display: None,
-            xauthority,
+    Ok((
+        Request {
+            die_with_parent,
+            with_audio,
+            isolate_abstract_unix,
+            root,
+            version,
+            cwd,
+            display: DisplayPlan {
+                wayland_host,
+                wayland_display,
+                x11_host,
+                x11_display: None,
+                xauthority,
+            },
+            audio: AudioPlan {
+                host_pulse_host,
+                host_pulse_cookie,
+            },
+            audio_fifo_host: None,
+            exe,
+            args,
         },
-        audio: AudioPlan {
-            host_pulse_host,
-            host_pulse_cookie,
-        },
-        audio_fifo_host: None,
-        exe,
-        args,
-    })
+        pos,
+    ))
 }
 
 fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Point the sandboxed command's stdin at `script`, or at `/dev/null` when there
+/// is none.
+///
+/// The script is a memfd, already rewound, and `dup2` clears `FD_CLOEXEC` on the
+/// new descriptor, so it survives bwrap's exec and is still there for `/bin/sh`.
+/// bwrap only closes descriptors above 2, so nothing else can take fd 0 away.
+fn prepare_command_stdin(script: &[u8]) -> std::io::Result<()> {
+    let file = if script.is_empty() {
+        std::fs::File::open("/dev/null")?
+    } else {
+        create_config_memfd(script)?
+    };
+    // SAFETY: `dup2` only replaces this process's fd 0 with a valid descriptor.
+    if unsafe { libc::dup2(file.as_raw_fd(), 0) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Host-side audio bridge: the only process outside the sandbox that talks to
@@ -602,20 +689,27 @@ fn run_helper() -> i32 {
         eprintln!("{HELPER_DIAGNOSTIC_PREFIX}reading the helper request: {error}");
         return 2;
     }
-    let mut request = match parse_request(&request_bytes) {
-        Ok(request) => request,
+    let (mut request, request_len) = match parse_request(&request_bytes) {
+        Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("{HELPER_DIAGNOSTIC_PREFIX}parsing the helper request: {error}");
             return 2;
         }
     };
-    // The stdin pipe carried the request; give the game a quiet /dev/null.
-    if let Ok(devnull) = std::fs::File::open("/dev/null") {
-        let _ = unsafe { libc::dup2(devnull.as_raw_fd(), 0) };
-    }
+    // Whatever follows the request is the audio entry script. It stays off the
+    // command line: the sandboxed shell gets it on stdin, so `/proc/<pid>/cmdline`
+    // (readable by every process in the sandbox) shows only `/bin/sh`.
+    let entry_script = request_bytes.get(request_len..).unwrap_or_default();
     let bridge = AudioBridge::start(&request.audio, request.with_audio);
     if let Some(bridge) = &bridge {
         request.audio_fifo_host = Some(bridge.fifo.clone());
+    }
+    // The stdin pipe carried the request. Replace it before bwrap starts: with
+    // the entry script when audio is bridged, with a quiet /dev/null otherwise.
+    let script = if bridge.is_some() { entry_script } else { &[] };
+    if let Err(error) = prepare_command_stdin(script) {
+        eprintln!("{HELPER_DIAGNOSTIC_PREFIX}preparing the sandbox stdin: {error}");
+        return 2;
     }
     let privs = match StartupPrivs::acquire() {
         Ok(privs) => privs,
@@ -631,7 +725,7 @@ fn run_helper() -> i32 {
             return 1;
         }
     };
-    let config = match build_config(&request) {
+    let config = match build_config(&request, !script.is_empty()) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("{HELPER_DIAGNOSTIC_PREFIX}building the sandbox configuration: {error}");
@@ -1715,7 +1809,7 @@ fn create_seccomp_fd() -> bwrap_core::Result<RawFd> {
     Ok(file.into_raw_fd())
 }
 
-fn build_config(request: &Request) -> bwrap_core::Result<Config> {
+fn build_config(request: &Request, with_entry_script: bool) -> bwrap_core::Result<Config> {
     let root = absolute(&request.root);
     let cwd = absolute(&request.cwd);
     let version_dir = root.join("versions").join(&request.version);
@@ -1777,14 +1871,16 @@ fn build_config(request: &Request) -> bwrap_core::Result<Config> {
     push_launcher_assets(&mut ops, &root, &version_dir, &exe, &request.args)?;
 
     let mut command = Vec::new();
-    if request.audio_fifo_host.is_some() {
+    if with_entry_script {
+        // No `-c`, no operands: the script and the game argv arrive on stdin, so
+        // the shell's command line is exactly `/bin/sh`. bwrap has already
+        // chdir'd, and the script cd's to the same place before it starts the
+        // game.
         command.push(OsString::from("/bin/sh"));
-        command.push(OsString::from("-c"));
-        command.push(OsString::from(PRIVATE_AUDIO_ENTRY));
-        command.push(OsString::from("aotium"));
+    } else {
+        command.push(request.exe.clone());
+        command.extend(request.args.iter().cloned());
     }
-    command.push(request.exe.clone());
-    command.extend(request.args.iter().cloned());
 
     let seccomp_fd = create_seccomp_fd()?;
     let config = Config {
@@ -1847,7 +1943,17 @@ pub fn wrapped_command(
         exe: absolute(exe).into_os_string(),
         args: args.iter().map(OsString::from).collect(),
     };
-    let config = encode_request(&request);
+    let mut config = encode_request(&request);
+    // The entry script rides behind the request, never on a command line: it
+    // carries the game argv, the account token included. It is appended whenever
+    // audio was asked for; the helper uses it only if the bridge started.
+    if request.with_audio {
+        config.extend_from_slice(&audio_entry_script(
+            &request.cwd,
+            &request.exe,
+            &request.args,
+        ));
+    }
     let mut command = Command::new(helper);
     command.arg0(HELPER_ARG);
     // Trim the environment here, before the helper exists: the helper then
@@ -1919,7 +2025,14 @@ pub fn wrapped_gamescope_command(
         exe: absolute(launch.exe).into_os_string(),
         args: launch.args.iter().map(OsString::from).collect(),
     };
-    let config = encode_request(&request);
+    let mut config = encode_request(&request);
+    if request.with_audio {
+        config.extend_from_slice(&audio_entry_script(
+            &request.cwd,
+            &request.exe,
+            &request.args,
+        ));
+    }
     let command = gamescope_command(
         launch.helper,
         launch.gamescope,
@@ -2309,8 +2422,11 @@ mod tests {
             exe: OsString::from("/jdk/bin/java"),
             args: vec![OsString::from("-version")],
         };
-        let encoded = encode_request(&request);
-        let parsed = parse_request(&encoded).unwrap();
+        let mut encoded = encode_request(&request);
+        let tail = b"echo payload";
+        encoded.extend_from_slice(tail);
+        let (parsed, request_len) = parse_request(&encoded).unwrap();
+        assert_eq!(&encoded[request_len..], tail);
         assert_eq!(parsed.root, request.root);
         assert_eq!(parsed.version, request.version);
         assert_eq!(parsed.exe, request.exe);
@@ -2349,7 +2465,7 @@ mod tests {
             exe: exe.clone().into_os_string(),
             args: vec![OsString::from("-version")],
         };
-        let config = build_config(&request).unwrap();
+        let config = build_config(&request, false).unwrap();
         assert!(
             config.env_ops.is_empty(),
             "the helper must pass the already-trimmed environment through unchanged"
@@ -2473,23 +2589,47 @@ mod tests {
             exe: exe.clone().into_os_string(),
             args: vec![OsString::from("-version")],
         };
-        let config = build_config(&request).unwrap();
+        let config = build_config(&request, true).unwrap();
+        // The shell's command line is only `/bin/sh`: the script (and with it the
+        // game argv) travels on stdin, so `/proc/<shell>/cmdline` inside the
+        // sandbox reveals nothing.
         let command: Vec<String> = config
             .command
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(command[0], "/bin/sh");
-        assert_eq!(command[1], "-c");
-        assert!(command[2].contains("--disallow-module-loading=1"));
-        assert!(command[2].contains("/tmp/.aotium-runtime/private-pulse/native"));
-        assert!(command[2].contains("module-pipe-sink"));
-        assert!(command[2].contains("module-native-protocol-unix"));
+        assert_eq!(command, vec!["/bin/sh"]);
+        let script = String::from_utf8(audio_entry_script(
+            &request.cwd,
+            &request.exe,
+            &request.args,
+        ))
+        .unwrap();
+        assert!(script.contains("--disallow-module-loading=1"));
+        assert!(script.contains("/tmp/.aotium-runtime/private-pulse/native"));
+        assert!(script.contains("module-pipe-sink"));
+        assert!(script.contains("module-native-protocol-unix"));
+        // Audio must die with the shell whatever kills it, not idle out: a short
+        // exit-idle-time would quit PA (and unlink its socket) during a slow game
+        // start, while exit-idle-time=-1 leaves it running until the sandbox is
+        // torn down. The parent-death signal is the teardown guarantee.
+        assert!(script.contains("--exit-idle-time=-1"));
+        assert!(script.contains("setpriv --pdeathsig KILL"));
+        assert!(script.contains("TETHER=\"setpriv --pdeathsig KILL\""));
+        assert!(script.contains("trap 'cleanup; exit 143' HUP INT TERM"));
         assert!(
-            !command[2].contains("/run/user/"),
+            !script.contains("/run/user/"),
             "the host PulseAudio socket must never appear in the sandbox entry"
         );
-        assert!(command.ends_with(&[exe.to_string_lossy().into_owned(), "-version".to_string()]));
+        // The game is a child, not an `exec`, so cleanup still runs; its stdin is
+        // the /dev/null the sandbox used to give it. Nothing about the game may
+        // appear before the command tail.
+        let tail_start = script
+            .find("\ncd '")
+            .expect("the script ends with the game command");
+        assert!(!script[..tail_start].contains(exe.to_string_lossy().as_ref()));
+        assert!(script.contains(" </dev/null\nSTATUS=$?\ncleanup\nexit \"$STATUS\"\n"));
+        assert!(!script.contains("exec "));
         let bind_targets: Vec<_> = config
             .ops
             .iter()
@@ -2548,6 +2688,45 @@ mod tests {
         let text = error.to_string();
         assert!(text.contains("X11 display socket"), "{text}");
         assert!(text.contains("X9"), "{text}");
+    }
+
+    #[test]
+    fn the_entry_script_survives_quoting_and_never_lands_on_a_command_line() {
+        // A single quote, a space, a newline, a `$`, a leading `-` and non-UTF-8
+        // bytes all have to reach the game untouched, because the game is started
+        // by a shell instead of an argv.
+        let cwd = Path::new("/tmp/ga'me dir/$home");
+        let exe = OsStr::new("/jdk/bin/ja'va");
+        let args: Vec<OsString> = vec![
+            OsString::from("-cp"),
+            OsString::from("a b:c"),
+            OsString::from("it's\ntwo lines"),
+            OsString::from("--accessToken"),
+            OsString::from("eyJ+x/y=="),
+            OsString::from("--flag"),
+            OsString::from(""),
+            {
+                use std::os::unix::ffi::OsStringExt;
+                OsString::from_vec(b"raw-\xff-bytes".to_vec())
+            },
+        ];
+        let script = audio_entry_script(cwd, exe, &args);
+        // The shell alone gets to parse it: this fails loudly on a quoting bug.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("entry.sh");
+        std::fs::write(&path, &script).unwrap();
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-n")
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "the entry script is not valid sh");
+        // Nothing that identifies the game may appear before the shell reads the
+        // script: it is all on stdin.
+        let text = String::from_utf8_lossy(&script);
+        assert!(text.contains("'/jdk/bin/ja'\\''va'"));
+        assert!(text.contains("'it'\\''s\ntwo lines'"));
+        assert!(text.ends_with("exit \"$STATUS\"\n"));
     }
 
     #[test]
