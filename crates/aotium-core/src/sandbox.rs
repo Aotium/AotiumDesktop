@@ -40,12 +40,28 @@ pub const HELPER_ARG: &str = "--aotium-bwrap-helper";
 /// leading-dash child argument is rejected as an unknown gamescope option.
 const GAMESCOPE_HELPER_ARG: &str = "aotium-gamescope-helper";
 
+/// Every diagnostic the helper prints starts with this. The launcher forwards
+/// only these lines into the log pane and the log file: the game's own stderr
+/// would flood them, while a sandbox setup failure must never be dropped on the
+/// floor as a bare "exited with code 1".
+pub const HELPER_DIAGNOSTIC_PREFIX: &str = "aotium sandbox: ";
+
 /// Keep this helper process out of `/proc/<pid>/mem`, ptrace and other
 /// same-UID introspection. The game runs in its own pid namespace, but the
 /// helper still carries the request (including host audio paths) in memory.
-fn hide_helper_process() {
+///
+/// Failing here is fatal for the launch instead of a warning: the helper holds
+/// the request (host audio paths, and the game command line) in its own memory,
+/// so a helper that stays dumpable is a way around the sandbox for any process
+/// running as the same user.
+fn hide_helper_process() -> std::io::Result<()> {
     // SAFETY: prctl(PR_SET_DUMPABLE, 0) only changes this process's dumpability.
-    let _ = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    let result = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 /// The kernel requires the process to be dumpable while bwrap writes the new
@@ -126,6 +142,9 @@ struct DisplayPlan {
 /// Arguments passed from the launcher to the helper process.
 struct Request {
     die_with_parent: bool,
+    /// Audio was asked for by the launcher. Only used so the helper can say why
+    /// the bridge is missing instead of silently launching a silent game.
+    with_audio: bool,
     /// Block connections to abstract Unix sockets created outside this Landlock
     /// domain. Used for the private-Xwayland path so the host X server's
     /// abstract socket cannot be reached; direct host-X11 fallback leaves it
@@ -163,6 +182,13 @@ fn optional_os(value: OsString) -> Option<OsString> {
 ///
 /// Returns `Some(exit_code)` when this process was started as the sandbox
 /// helper, `None` for a normal launcher start.
+fn refuse_when_helper_cannot_hide(error: std::io::Error) -> i32 {
+    eprintln!(
+        "{HELPER_DIAGNOSTIC_PREFIX}cannot hide the helper process from other processes: {error}"
+    );
+    2
+}
+
 pub fn run_helper_if_requested() -> Option<i32> {
     let mut argv = std::env::args_os();
     let program = argv.next();
@@ -184,28 +210,34 @@ pub fn run_helper_if_requested() -> Option<i32> {
 /// with [`HELPER_ARG`] as argv[0]. The request moves across the exec through a
 /// memfd on stdin, so no command-line argument carries the game command.
 fn run_gamescope_helper() -> i32 {
-    hide_helper_process();
+    if let Err(error) = hide_helper_process() {
+        return refuse_when_helper_cannot_hide(error);
+    }
     let mut request_bytes = Vec::new();
     if let Err(error) = std::io::stdin().read_to_end(&mut request_bytes) {
-        eprintln!("aotium sandbox: reading request: {error}");
+        eprintln!("{HELPER_DIAGNOSTIC_PREFIX}reading the helper request: {error}");
         return 2;
     }
     let mut request = match parse_request(&request_bytes) {
         Ok(request) => request,
         Err(error) => {
-            eprintln!("aotium sandbox: {error}");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}parsing the helper request: {error}");
             return 2;
         }
     };
     let display = match std::env::var_os("DISPLAY") {
         Some(display) if !display.is_empty() => display,
         _ => {
-            eprintln!("aotium sandbox: gamescope did not set DISPLAY");
+            eprintln!(
+                "{HELPER_DIAGNOSTIC_PREFIX}finding the gamescope display: DISPLAY is not set"
+            );
             return 2;
         }
     };
     let Some(socket) = x11_socket_for(&display) else {
-        eprintln!("aotium sandbox: gamescope X11 socket is missing");
+        eprintln!(
+            "{HELPER_DIAGNOSTIC_PREFIX}finding the gamescope display: its X11 socket is missing"
+        );
         return 2;
     };
     request.display = private_gamescope_display(socket);
@@ -213,7 +245,7 @@ fn run_gamescope_helper() -> i32 {
     let file = match create_config_memfd(&encoded) {
         Ok(file) => file,
         Err(error) => {
-            eprintln!("aotium sandbox: creating helper config: {error}");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}creating the helper config memfd: {error}");
             return 2;
         }
     };
@@ -225,7 +257,7 @@ fn run_gamescope_helper() -> i32 {
     command.envs(env);
     command.stdin(Stdio::from(file));
     let error = command.exec();
-    eprintln!("aotium sandbox: re-exec failed: {error}");
+    eprintln!("{HELPER_DIAGNOSTIC_PREFIX}re-executing the sandbox helper: {error}");
     1
 }
 
@@ -270,6 +302,7 @@ fn encode_os(out: &mut Vec<u8>, value: &OsStr) {
 fn encode_request(request: &Request) -> Vec<u8> {
     let mut out = Vec::new();
     out.push(u8::from(request.die_with_parent));
+    out.push(u8::from(request.with_audio));
     out.push(u8::from(request.isolate_abstract_unix));
     encode_os(&mut out, request.root.as_os_str());
     encode_os(&mut out, &request.version);
@@ -352,6 +385,10 @@ fn parse_request(bytes: &[u8]) -> Result<Request, String> {
         .first()
         .ok_or_else(|| "sandbox helper: truncated request".to_string())?
         != 0;
+    let with_audio = *take_bytes(bytes, &mut pos, 1)?
+        .first()
+        .ok_or_else(|| "sandbox helper: truncated request".to_string())?
+        != 0;
     let isolate_abstract_unix = *take_bytes(bytes, &mut pos, 1)?
         .first()
         .ok_or_else(|| "sandbox helper: truncated request".to_string())?
@@ -375,6 +412,7 @@ fn parse_request(bytes: &[u8]) -> Result<Request, String> {
     }
     Ok(Request {
         die_with_parent,
+        with_audio,
         isolate_abstract_unix,
         root,
         version,
@@ -410,28 +448,56 @@ struct AudioBridge {
 }
 
 impl AudioBridge {
-    fn start(audio: &AudioPlan) -> Option<Self> {
-        let host_pulse_host = audio.host_pulse_host.as_ref()?;
+    /// `requested` is what the launcher asked for. The bridge is optional by
+    /// design (no host PulseAudio is a supported state), so its absence is a
+    /// log line rather than a refused launch — but it is never silent: a game
+    /// that starts with no sound must say why.
+    fn start(audio: &AudioPlan, requested: bool) -> Option<Self> {
+        let unavailable = |detail: &str| {
+            if requested {
+                eprintln!(
+                    "{HELPER_DIAGNOSTIC_PREFIX}audio bridge unavailable, the game will run without sound: {detail}"
+                );
+            }
+        };
+        let Some(host_pulse_host) = audio.host_pulse_host.as_ref() else {
+            unavailable("no host PulseAudio socket was detected");
+            return None;
+        };
         let is_socket = std::fs::metadata(host_pulse_host)
             .map(|meta| meta.file_type().is_socket())
             .unwrap_or(false);
         if !is_socket {
+            unavailable("the host PulseAudio endpoint is not a socket");
             return None;
         }
-        let pacat = find_host_binary("pacat")?;
-        if find_host_binary("pulseaudio").is_none() || !private_pulse_module_available() {
+        let Some(pacat) = find_host_binary("pacat") else {
+            unavailable("pacat is not installed on the host");
+            return None;
+        };
+        if find_host_binary("pulseaudio").is_none() {
+            unavailable("the pulseaudio binary is not installed on the host");
             return None;
         }
-        let dir = create_private_audio_dir()?;
+        if !private_pulse_module_available() {
+            unavailable("the host PulseAudio has no module-pipe-sink");
+            return None;
+        }
+        let Some(dir) = create_private_audio_dir() else {
+            unavailable("no private audio directory could be created");
+            return None;
+        };
         let fifo = dir.join(PRIVATE_AUDIO_FIFO_NAME);
         let Ok(c_fifo) = std::ffi::CString::new(fifo.as_os_str().as_bytes()) else {
             let _ = std::fs::remove_dir(&dir);
+            unavailable("the private audio FIFO path is not valid");
             return None;
         };
         // SAFETY: `c_fifo` is a valid NUL-terminated path and the helper has
         // not entered seccomp yet; it runs in the host mount namespace.
         if unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) } != 0 {
             let _ = std::fs::remove_dir(&dir);
+            unavailable("the private audio FIFO could not be created");
             return None;
         }
         // Open the FIFO O_RDWR in the host helper before spawning pacat: this
@@ -488,9 +554,10 @@ impl AudioBridge {
         }
         match command.spawn() {
             Ok(pacat) => Some(Self { dir, fifo, pacat }),
-            Err(_) => {
+            Err(error) => {
                 let _ = std::fs::remove_file(&fifo);
                 let _ = std::fs::remove_dir(&dir);
+                unavailable(&format!("pacat could not be started: {error}"));
                 None
             }
         }
@@ -524,19 +591,21 @@ fn create_private_audio_dir() -> Option<PathBuf> {
 }
 
 fn run_helper() -> i32 {
-    hide_helper_process();
+    if let Err(error) = hide_helper_process() {
+        return refuse_when_helper_cannot_hide(error);
+    }
     // Undo the Rust runtime's SIGPIPE/SIGCHLD changes before anything else,
     // matching the startup order of bwrap-rs's own CLI.
     bwrap_sys::process::reset_runtime_signal_state();
     let mut request_bytes = Vec::new();
     if let Err(error) = std::io::stdin().read_to_end(&mut request_bytes) {
-        eprintln!("aotium sandbox: reading request: {error}");
+        eprintln!("{HELPER_DIAGNOSTIC_PREFIX}reading the helper request: {error}");
         return 2;
     }
     let mut request = match parse_request(&request_bytes) {
         Ok(request) => request,
         Err(error) => {
-            eprintln!("aotium sandbox: {error}");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}parsing the helper request: {error}");
             return 2;
         }
     };
@@ -544,41 +613,41 @@ fn run_helper() -> i32 {
     if let Ok(devnull) = std::fs::File::open("/dev/null") {
         let _ = unsafe { libc::dup2(devnull.as_raw_fd(), 0) };
     }
-    let bridge = AudioBridge::start(&request.audio);
+    let bridge = AudioBridge::start(&request.audio, request.with_audio);
     if let Some(bridge) = &bridge {
         request.audio_fifo_host = Some(bridge.fifo.clone());
     }
     let privs = match StartupPrivs::acquire() {
         Ok(privs) => privs,
         Err(error) => {
-            eprintln!("aotium sandbox: {error}");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}acquiring the startup privileges: {error}");
             return 1;
         }
     };
     let mut fds = match FdTable::acquire() {
         Some(fds) => fds,
         None => {
-            eprintln!("aotium sandbox: fd table already exists");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}acquiring the fd table: a table already exists");
             return 1;
         }
     };
     let config = match build_config(&request) {
         Ok(config) => config,
         Err(error) => {
-            eprintln!("aotium sandbox: {error}");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}building the sandbox configuration: {error}");
             return 1;
         }
     };
     let plan = match ExecutionPlan::new(config, privs, &SystemUsernsProbe) {
         Ok(plan) => plan,
         Err(error) => {
-            eprintln!("aotium sandbox: {error}");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}preparing to enter the sandbox: {error}");
             return 1;
         }
     };
     if request.isolate_abstract_unix {
         if let Err(error) = restrict_abstract_unix_sockets() {
-            eprintln!("aotium sandbox: {error}");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}restricting abstract Unix sockets: {error}");
             return 1;
         }
     }
@@ -586,7 +655,7 @@ fn run_helper() -> i32 {
     let code = match run(&plan, &mut fds) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("aotium sandbox: {error}");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}entering the sandbox: {error}");
             1
         }
     };
@@ -626,15 +695,15 @@ fn create_abstract_socket_ruleset() -> std::io::Result<RawFd> {
 }
 
 /// Whether this kernel supports scoped isolation of abstract Unix sockets.
-pub fn abstract_unix_socket_isolation_supported() -> bool {
-    match create_abstract_socket_ruleset() {
-        Ok(fd) => {
-            // SAFETY: the fd came from landlock_create_ruleset and is owned here.
-            unsafe { libc::close(fd) };
-            true
-        }
-        Err(_) => false,
-    }
+/// Whether this kernel can scope abstract Unix sockets away from the sandbox.
+///
+/// The `Err` carries the kernel's own reason so the refusal names the exact
+/// missing piece instead of "the sandbox is unavailable".
+pub fn abstract_unix_socket_isolation_supported() -> Result<(), std::io::Error> {
+    let fd = create_abstract_socket_ruleset()?;
+    // SAFETY: the fd came from landlock_create_ruleset and is owned here.
+    unsafe { libc::close(fd) };
+    Ok(())
 }
 
 /// Restrict this process and its descendants from connecting to abstract Unix
@@ -699,6 +768,28 @@ fn push_bind_try(
     kind: BindKind,
 ) -> bwrap_core::Result<()> {
     push_bind(ops, src, dest, kind, OnMissing::Skip)
+}
+
+/// Bind a path the launch cannot work without.
+///
+/// `push_bind_try` skips a missing source, which is right for optional mounts
+/// (an Xauthority cookie, a render node) and wrong for the display socket: a
+/// skip there starts a game that dies later with no explanation. The caller
+/// names the thing, so the failure line says which mount was missing.
+fn push_bind_required(
+    ops: &mut Vec<SetupOp>,
+    src: &Path,
+    dest: &Path,
+    kind: BindKind,
+    what: &'static str,
+) -> bwrap_core::Result<()> {
+    if !exists(src) {
+        return Err(bwrap_core::Error::invalid(format!(
+            "{what} does not exist: {}",
+            src.display()
+        )));
+    }
+    push_bind(ops, src, dest, kind, OnMissing::Fail)
 }
 
 fn exists(path: &Path) -> bool {
@@ -1046,13 +1137,25 @@ fn push_display_mounts(
                 push_dir(ops, parent, 0o700)?;
             }
         }
-        push_bind_try(ops, host_socket, &target, BindKind::ReadWrite)?;
+        push_bind_required(
+            ops,
+            host_socket,
+            &target,
+            BindKind::ReadWrite,
+            "the Wayland socket",
+        )?;
     }
 
     // X11 fallback: only the one display socket and its authority cookie.
     if let Some(socket) = &display.x11_host {
         push_dir(ops, Path::new("/tmp/.X11-unix"), 0o1777)?;
-        push_bind_try(ops, socket, socket, BindKind::ReadWrite)?;
+        push_bind_required(
+            ops,
+            socket,
+            socket,
+            BindKind::ReadWrite,
+            "the X11 display socket",
+        )?;
         if let Some(authority) = &display.xauthority {
             let target = runtime_dir.join("Xauthority");
             push_bind_try(ops, authority, &target, BindKind::ReadOnly)?;
@@ -1730,6 +1833,7 @@ pub fn wrapped_command(
     };
     let request = Request {
         die_with_parent,
+        with_audio,
         isolate_abstract_unix: false,
         root: absolute(root),
         version: OsString::from(version),
@@ -1783,9 +1887,9 @@ pub struct GamescopeLaunch<'a> {
 pub fn wrapped_gamescope_command(
     launch: GamescopeLaunch<'_>,
 ) -> crate::error::Result<(Command, Vec<u8>)> {
-    if !abstract_unix_socket_isolation_supported() {
+    if let Err(error) = abstract_unix_socket_isolation_supported() {
         return Err(crate::error::Error::missing(
-            t!("core_launch_014").to_string(),
+            t!("core_launch_014", detail = error).to_string(),
         ));
     }
     let plan = detect_display_plan();
@@ -1801,6 +1905,7 @@ pub fn wrapped_gamescope_command(
     };
     let request = Request {
         die_with_parent: launch.die_with_parent,
+        with_audio: launch.with_audio,
         isolate_abstract_unix: true,
         root: absolute(launch.root),
         version: OsString::from(launch.version),
@@ -1996,10 +2101,39 @@ fn game_pid(helper: u32, want: &Path) -> Option<u32> {
     None
 }
 
-/// Whether a request should go through the sandbox helper on this platform.
+/// How a launch enters the sandbox.
 #[cfg(target_os = "linux")]
-pub fn enabled(disable_sandbox: bool, helper: Option<&Path>) -> Option<&Path> {
-    (!disable_sandbox).then_some(helper).flatten()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sandbox<'a> {
+    /// The user switched the sandbox off. Nothing is hidden from the game.
+    Disabled,
+    /// Run the game under the helper at this path.
+    Enabled(&'a Path),
+}
+
+/// Decide whether this launch goes through the sandbox helper.
+///
+/// A missing helper path is **not** "the sandbox is off": the launcher always
+/// knows where its own executable is, so an empty path means the setup broke.
+/// Returning `Ok(None)` there used to launch the game with no sandbox at all
+/// while the settings still said otherwise, which is the one failure mode a
+/// security switch must never have.
+#[cfg(target_os = "linux")]
+pub fn setup(disable_sandbox: bool, helper: Option<&Path>) -> crate::error::Result<Sandbox<'_>> {
+    if disable_sandbox {
+        return Ok(Sandbox::Disabled);
+    }
+    let Some(helper) = helper.filter(|path| !path.as_os_str().is_empty()) else {
+        return Err(crate::error::Error::missing(
+            t!("core_launch_015").to_string(),
+        ));
+    };
+    if !helper.is_file() {
+        return Err(crate::error::Error::missing(
+            t!("core_launch_016", arg1 = helper.display()).to_string(),
+        ));
+    }
+    Ok(Sandbox::Enabled(helper))
 }
 
 #[cfg(test)]
@@ -2143,9 +2277,25 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_helper_refuses_instead_of_running_unsandboxed() {
+        // Explicitly off: the only case where no sandbox is the right answer.
+        assert!(matches!(setup(true, None), Ok(Sandbox::Disabled)));
+        // On, but the helper is unknown or unusable: refuse, never fall back.
+        assert!(setup(false, None).is_err());
+        assert!(setup(false, Some(Path::new(""))).is_err());
+        assert!(setup(false, Some(Path::new("/nonexistent/aotium"))).is_err());
+        let exe = std::env::current_exe().unwrap();
+        match setup(false, Some(&exe)) {
+            Ok(Sandbox::Enabled(path)) => assert_eq!(path, exe),
+            other => panic!("expected the sandbox to be enabled, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn helper_request_round_trips_through_stdin_bytes() {
         let request = Request {
             die_with_parent: false,
+            with_audio: true,
             isolate_abstract_unix: true,
             root: PathBuf::from("/root"),
             version: OsString::from("1.21.1"),
@@ -2188,6 +2338,7 @@ mod tests {
         std::fs::write(&exe, b"").unwrap();
         let request = Request {
             die_with_parent: false,
+            with_audio: false,
             isolate_abstract_unix: false,
             root: root.clone(),
             version: OsString::from("1.21.1"),
@@ -2308,6 +2459,7 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
         let request = Request {
             die_with_parent: false,
+            with_audio: false,
             isolate_abstract_unix: false,
             root: root.clone(),
             version: OsString::from("1.21.1"),
@@ -2380,6 +2532,22 @@ mod tests {
                 || !value.to_string_lossy().contains("/run/user/")),
             "the host PulseAudio socket path must never be exported"
         );
+    }
+
+    #[test]
+    fn a_missing_display_socket_refuses_instead_of_starting_headless() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ops = Vec::new();
+        let display = DisplayPlan {
+            x11_host: Some(tmp.path().join("X9")),
+            x11_display: Some(OsStr::new("/tmp/.X11-unix/X9").to_os_string()),
+            ..DisplayPlan::default()
+        };
+        let error = push_display_mounts(&mut ops, &tmp.path().join("runtime"), &display)
+            .expect_err("a missing X11 socket must not be skipped");
+        let text = error.to_string();
+        assert!(text.contains("X11 display socket"), "{text}");
+        assert!(text.contains("X9"), "{text}");
     }
 
     #[test]

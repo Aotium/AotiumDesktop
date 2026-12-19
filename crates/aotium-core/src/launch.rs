@@ -504,42 +504,44 @@ pub(crate) fn process_command(
     with_audio: bool,
 ) -> Result<(std::process::Command, Option<Vec<u8>>)> {
     #[cfg(target_os = "linux")]
-    if let Some(helper) =
-        crate::sandbox::enabled(options.disable_sandbox, options.sandbox_helper.as_deref())
-    {
-        if !options.disable_gamescope {
-            let gamescope = options
-                .gamescope
-                .as_deref()
-                .filter(|path| path.is_file())
-                .ok_or_else(|| Error::missing(t!("core_launch_012").to_string()))?;
-            let (command, config) =
-                crate::sandbox::wrapped_gamescope_command(crate::sandbox::GamescopeLaunch {
-                    helper,
-                    gamescope,
-                    root,
-                    version,
-                    exe,
-                    args,
-                    cwd,
-                    die_with_parent,
-                    with_audio,
-                    width: options.width,
-                    height: options.height,
-                })?;
+    match crate::sandbox::setup(options.disable_sandbox, options.sandbox_helper.as_deref())? {
+        crate::sandbox::Sandbox::Enabled(helper) => {
+            if !options.disable_gamescope {
+                let gamescope = options
+                    .gamescope
+                    .as_deref()
+                    .filter(|path| path.is_file())
+                    .ok_or_else(|| Error::missing(t!("core_launch_012").to_string()))?;
+                let (command, config) =
+                    crate::sandbox::wrapped_gamescope_command(crate::sandbox::GamescopeLaunch {
+                        helper,
+                        gamescope,
+                        root,
+                        version,
+                        exe,
+                        args,
+                        cwd,
+                        die_with_parent,
+                        with_audio,
+                        width: options.width,
+                        height: options.height,
+                    })?;
+                return Ok((command, Some(config)));
+            }
+            let (command, config) = crate::sandbox::wrapped_command(
+                helper,
+                root,
+                version,
+                exe,
+                args,
+                cwd,
+                die_with_parent,
+                with_audio,
+            );
             return Ok((command, Some(config)));
         }
-        let (command, config) = crate::sandbox::wrapped_command(
-            helper,
-            root,
-            version,
-            exe,
-            args,
-            cwd,
-            die_with_parent,
-            with_audio,
-        );
-        return Ok((command, Some(config)));
+        // The user asked for no sandbox; that is a choice, not a fallback.
+        crate::sandbox::Sandbox::Disabled => {}
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (root, version, options, die_with_parent, with_audio);
@@ -589,8 +591,17 @@ pub fn spawn_game(
         };
         #[cfg(target_os = "linux")]
         let sandboxed =
-            crate::sandbox::enabled(options.disable_sandbox, options.sandbox_helper.as_deref())
-                .is_some();
+            match crate::sandbox::setup(options.disable_sandbox, options.sandbox_helper.as_deref())
+            {
+                Ok(crate::sandbox::Sandbox::Enabled(_)) => true,
+                Ok(crate::sandbox::Sandbox::Disabled) => false,
+                Err(error) => {
+                    let _ = sender.send(GameEvent::Failed {
+                        reason: error.to_string(),
+                    });
+                    return;
+                }
+            };
         #[cfg(target_os = "linux")]
         let gamescope_used = sandboxed && !options.disable_gamescope;
         let (mut command, helper_config) = match process_command(
@@ -611,14 +622,25 @@ pub fn spawn_game(
                 return;
             }
         };
+        let helper_started = helper_config.is_some();
         command
             // The game writes its own output; inheriting stdio would
             // scribble over whatever the front-end is showing.
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+            // The helper's stderr is the only place a sandbox setup failure
+            // says why; it is filtered and forwarded, not inherited.
+            .stderr(if helper_started {
+                std::process::Stdio::piped()
+            } else {
+                std::process::Stdio::null()
+            });
         detach(&mut command);
         match command.spawn() {
             Ok(mut child) => {
+                #[cfg(target_os = "linux")]
+                if helper_started {
+                    forward_helper_diagnostics(child.stderr.take(), sender.clone());
+                }
                 send_helper_config(&mut child, helper_config);
                 let helper_pid = child.id();
                 // The sandbox helper is the direct parent of the Java process
@@ -661,6 +683,39 @@ pub fn spawn_game(
         }
     });
     receiver
+}
+
+/// Forward the sandbox helper's own diagnostics into the log.
+///
+/// A sandbox setup failure happens in the helper, after the launch was already
+/// accepted, and the launcher used to throw its stderr away: a bwrap refusal, a
+/// missing Landlock scope or a helper that could not drop its dumpability all
+/// surfaced as nothing more than "exited with code 1", which is exactly the
+/// silent degradation a sandbox must not have. Only lines carrying
+/// [`crate::sandbox::HELPER_DIAGNOSTIC_PREFIX`] are forwarded, so the game's
+/// own stderr does not flood the pane.
+#[cfg(target_os = "linux")]
+fn forward_helper_diagnostics(
+    stderr: Option<std::process::ChildStderr>,
+    sender: mpsc::Sender<GameEvent>,
+) {
+    let Some(stderr) = stderr else {
+        return;
+    };
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(stderr).lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            let Some(detail) = line.strip_prefix(crate::sandbox::HELPER_DIAGNOSTIC_PREFIX) else {
+                continue;
+            };
+            let _ = sender.send(GameEvent::Note(
+                t!("core_launch_017", detail = detail.trim()).to_string(),
+            ));
+        }
+    });
 }
 
 /// Offline UUID: the same name always maps to the same uuid.
