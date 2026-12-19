@@ -432,12 +432,17 @@ fn a_spawned_game_is_watched_with_its_version_directory() {
     // This test watches the process the worker spawned; it is not about the
     // sandbox. The launch options in a test carry no helper path, and a launch
     // with the sandbox enabled refuses to run without one, so ask for no
-    // sandbox explicitly instead of depending on the host kernel.
-    let mut options = app.config.launch_options.clone();
+    // sandbox explicitly instead of depending on the host kernel. The field
+    // only exists on Linux, so the binding is built per platform rather than
+    // carried as a `mut` that is unused elsewhere.
     #[cfg(target_os = "linux")]
-    {
+    let options = {
+        let mut options = app.config.launch_options.clone();
         options.disable_sandbox = true;
-    }
+        options
+    };
+    #[cfg(not(target_os = "linux"))]
+    let options = app.config.launch_options.clone();
     let mut started = false;
     for event in launch::spawn_game(app.env.root.clone(), dir, credentials, options) {
         started |= matches!(event, launch::GameEvent::Started { .. });
