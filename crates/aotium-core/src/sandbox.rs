@@ -939,6 +939,66 @@ fn push_dir(ops: &mut Vec<SetupOp>, path: &Path, mode: u16) -> bwrap_core::Resul
     Ok(())
 }
 
+/// The only `/proc/sys` entries the sandbox may see.
+///
+/// A client reads these for tuning hints: the two VM limits and the file limit
+/// are what the JVM and the OpenAL path look at, and the random ids are what the
+/// game uses to notice that it is a fresh boot. The rest of the host's sysctl
+/// tree describes the host itself — its memory policy, its network stack, its
+/// limits — and none of it is the game's business.
+const PROC_SYS_FILES: &[&str] = &[
+    "kernel/random/uuid",
+    "kernel/random/boot_id",
+    "vm/overcommit_memory",
+    "vm/max_map_count",
+    "fs/file-max",
+];
+
+/// Replace the host's `/proc/sys` with an empty tmpfs and put exactly
+/// [`PROC_SYS_FILES`] back into it, read-only.
+///
+/// This is why `/proc` is not mounted with `subset=pid`: that option removes
+/// `/proc/sys` (and every other non-pid entry) from the mount entirely, and
+/// there is no way to put these five paths back into a procfs that does not have
+/// the directory. See the module tests for the trade-off.
+fn push_proc_sys(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
+    let sys = Path::new("/proc/sys");
+    // Mounts onto a directory of the read-only procfs are allowed; the tmpfs
+    // itself is writable only long enough to hold the directory skeleton.
+    ops.push(SetupOp::Tmpfs {
+        dest: sandbox_path("--tmpfs", sys)?,
+        perms: Mode::from_bits(0o755),
+        size: Some(64 * 1024),
+    });
+    let mut created: Vec<PathBuf> = Vec::new();
+    for name in PROC_SYS_FILES {
+        let dest = sys.join(name);
+        let Some(parent) = dest.parent() else {
+            continue;
+        };
+        if created.iter().any(|done| done == parent) {
+            continue;
+        }
+        push_dir(ops, parent, 0o555)?;
+        created.push(parent.to_path_buf());
+    }
+    for name in PROC_SYS_FILES {
+        let source = Path::new("/proc/sys").join(name);
+        // A host without the file is a reason to leave the path empty, not to
+        // fail the launch.
+        if !exists(&source) {
+            continue;
+        }
+        push_bind_try(ops, &source, &sys.join(name), BindKind::ReadOnly)?;
+    }
+    // The game only ever reads these, and nothing in the sandbox should be able
+    // to grow the tmpfs underneath them.
+    ops.push(SetupOp::RemountRo {
+        dest: sandbox_path("--remount-ro", sys)?,
+    });
+    Ok(())
+}
+
 fn push_system_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
     // Read-only system tree. The host root is never bind-mounted: bwrap starts
     // with an empty tmpfs root, and only these entries appear in it.
@@ -1863,6 +1923,7 @@ fn build_config(request: &Request, with_entry_script: bool) -> bwrap_core::Resul
     ops.push(SetupOp::HardenedProc {
         dest: sandbox_path("--proc", Path::new("/proc"))?,
     });
+    push_proc_sys(&mut ops)?;
     ops.push(SetupOp::Tmpfs {
         dest: sandbox_path("--tmpfs", Path::new("/tmp"))?,
         perms: Mode::from_bits(0o1777),
@@ -2321,6 +2382,94 @@ mod tests {
         assert!(
             sys_bind < mask && mask < remount,
             "/sys/fs must be masked after mounting /sys and then made read-only"
+        );
+    }
+
+    #[test]
+    fn proc_sys_is_replaced_by_only_the_entries_the_game_reads() {
+        let mut ops = Vec::new();
+        push_proc_sys(&mut ops).unwrap();
+        let mask = ops
+            .iter()
+            .position(
+                |op| matches!(op, SetupOp::Tmpfs { dest, .. } if dest.to_string() == "/proc/sys"),
+            )
+            .expect("/proc/sys must be masked with an empty tmpfs");
+        let remount = ops
+            .iter()
+            .position(
+                |op| matches!(op, SetupOp::RemountRo { dest } if dest.to_string() == "/proc/sys"),
+            )
+            .expect("the /proc/sys mask must be remounted read-only");
+        assert!(
+            mask < remount,
+            "the tmpfs has to exist before it is remounted"
+        );
+        // Nothing but the allowlisted files may be bound back in, and each one
+        // has to be read-only.
+        let bound: Vec<String> = ops
+            .iter()
+            .filter_map(|op| match op {
+                SetupOp::Bind {
+                    dest,
+                    kind: BindKind::ReadOnly,
+                    ..
+                } => Some(dest.to_string()),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<String> = PROC_SYS_FILES
+            .iter()
+            .map(|name| format!("/proc/sys/{name}"))
+            .collect();
+        assert_eq!(bound, expected);
+        // Their parents exist in the tmpfs before the binds are applied.
+        for op in &ops {
+            if let SetupOp::Dir { dest, .. } = op {
+                assert!(dest.to_string().starts_with("/proc/sys/"));
+            }
+        }
+        let first_bind = ops
+            .iter()
+            .position(|op| matches!(op, SetupOp::Bind { .. }))
+            .expect("there is at least one bind");
+        let last_dir = ops
+            .iter()
+            .rposition(|op| matches!(op, SetupOp::Dir { .. }))
+            .expect("the skeleton directories are created");
+        assert!(last_dir < first_bind, "directories must exist before binds");
+    }
+
+    #[test]
+    fn the_proc_mount_is_read_only_and_hidden() {
+        // The mount itself is built in bwrap's setup; this pins the operation the
+        // launcher asks for, since that is the only part visible from here.
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("game");
+        std::fs::create_dir_all(root.join("versions/1.21.1")).unwrap();
+        let exe = tmp.path().join("dependencies/java/28/bin/java");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+        let request = Request {
+            die_with_parent: false,
+            with_audio: false,
+            isolate_abstract_unix: false,
+            root: root.clone(),
+            version: OsString::from("1.21.1"),
+            cwd: root.join("versions/1.21.1"),
+            display: DisplayPlan::default(),
+            audio: AudioPlan::default(),
+            audio_fifo_host: None,
+            exe: exe.into_os_string(),
+            args: vec![OsString::from("-version")],
+        };
+        let config = build_config(&request, false).unwrap();
+        assert!(
+            config
+                .ops
+                .iter()
+                .any(|op| matches!(op, SetupOp::HardenedProc { .. })),
+            "procfs must use the hardened read-only mount"
         );
     }
 

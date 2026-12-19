@@ -15,10 +15,11 @@ Vendored contents: the workspace manifest, `crates/bwrap-core`,
 `THREAT-MODEL.md`, `SECURITY.md`, `LICENSE`, `clippy.toml`, `deny.toml`).
 The fuzzing harness, upstream shell/Vm test suites and release tooling were not
 copied. Local change: added the internal `SetupOp::HardenedProc` operation, which
-tries to mount a fresh read-only `hidepid=2` procfs. Inside a pid namespace it
-retries a fresh read-only procfs without `hidepid` if the kernel refuses that
-option; without a pid namespace it falls back to a read-only bind of the host
-procfs.
+tries to mount a fresh read-only `hidepid=invisible` procfs (falling back to the
+numeric `hidepid=2` spelling on kernels older than 5.8, which only parse the
+number). Inside a pid namespace it retries a fresh read-only procfs without
+`hidepid` if the kernel refuses that option; without a pid namespace it falls
+back to a read-only bind of the host procfs.
 
 Local change: `drop_privs` keeps the helper monitor and sandbox pid-1 reaper
 non-dumpable (`PR_SET_DUMPABLE=0`) instead of marking them dumpable, so

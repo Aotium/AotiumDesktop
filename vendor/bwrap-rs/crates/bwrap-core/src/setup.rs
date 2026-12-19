@@ -545,29 +545,38 @@ pub fn setup_newroot(ops: &ResolvedOps, ctx: &NewrootCtx, fds: &mut FdTable) -> 
                 let (_p, _n, dest_fd) = make_dest(dest_b, None, DestKind::Dir, None, true)?;
                 let dest_fd = dest_fd.expect("proc dest is created");
                 let dp = cpath(proc_self_fd(dest_fd.as_fd()).as_bytes())?;
-                let mounted = mount(
-                    Some(c"proc"),
-                    dp.as_c_str(),
-                    Some(c"proc"),
-                    MsFlags::MS_NOSUID
-                        | MsFlags::MS_NOEXEC
-                        | MsFlags::MS_NODEV
-                        | MsFlags::MS_RDONLY,
-                    Some(c"hidepid=2"),
-                );
+                let base_flags = MsFlags::MS_NOSUID
+                    | MsFlags::MS_NOEXEC
+                    | MsFlags::MS_NODEV
+                    | MsFlags::MS_RDONLY;
+                // `hidepid=invisible` is the symbolic spelling of hidepid=2
+                // (Linux 5.8+); older kernels only parse the number, so try the
+                // name first and fall back to it before dropping hidepid.
+                let mut mounted = Err(());
+                for option in [Some(c"hidepid=invisible"), Some(c"hidepid=2")] {
+                    if mount(
+                        Some(c"proc"),
+                        dp.as_c_str(),
+                        Some(c"proc"),
+                        base_flags,
+                        option,
+                    )
+                    .is_ok()
+                    {
+                        mounted = Ok(());
+                        break;
+                    }
+                }
                 match mounted {
                     Ok(()) => {}
-                    Err(_) if ctx.unshare_pid || ctx.have_pidns_fd => {
+                    Err(()) if ctx.unshare_pid || ctx.have_pidns_fd => {
                         // A fresh procfs is allowed inside a pid namespace; just
                         // retry without the hidepid option (and read-only).
                         mount(
                             Some(c"proc"),
                             dp.as_c_str(),
                             Some(c"proc"),
-                            MsFlags::MS_NOSUID
-                                | MsFlags::MS_NOEXEC
-                                | MsFlags::MS_NODEV
-                                | MsFlags::MS_RDONLY,
+                            base_flags,
                             None::<&std::ffi::CStr>,
                         )
                         .with_mount_context(|| {
@@ -577,7 +586,7 @@ pub fn setup_newroot(ops: &ResolvedOps, ctx: &NewrootCtx, fds: &mut FdTable) -> 
                     // An unprivileged user namespace cannot mount a fresh
                     // procfs unless it also owns a new pid namespace. Fall
                     // back to a read-only bind of the host procfs.
-                    Err(_) => {
+                    Err(()) => {
                         setup_op_bind_mount(
                             BindOptions {
                                 readonly: true,
