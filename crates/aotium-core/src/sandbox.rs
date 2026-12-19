@@ -999,19 +999,65 @@ fn push_proc_sys(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
     Ok(())
 }
 
-fn push_system_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
+/// Host directories under `/usr` the sandbox keeps as-is: the shared libraries
+/// and the ABI loader, plus the data files the graphics and audio stack read
+/// (Vulkan/GLVND vendor descriptions, fonts, ALSA and drirc configuration).
+///
+/// The rest of `/usr` stays invisible. That matters: `/usr` also holds `bin`
+/// (2878 programs), `sbin`, `local` (whatever the user installed), `include`,
+/// `src`, `lib32` (the i386 tree a 64-bit JVM never loads) and the cross
+/// toolchains. A game needs none of it, and a shell inside the sandbox would
+/// otherwise have a full toolbox.
+const SYSTEM_USR_DIRS: &[&str] = &["/usr/lib", "/usr/lib64", "/usr/share"];
+
+/// The only `/usr/bin` entries the sandbox gets, and only when the audio entry
+/// script runs: the shell that interprets that script, the `sleep` in its
+/// socket-wait loop, `setpriv` for the PulseAudio death tether, and PulseAudio
+/// itself. A launch without the entry script runs the game binary directly and
+/// needs no `/usr/bin` at all.
+const SYSTEM_USR_BIN: &[&str] = &["sh", "sleep", "setpriv", "pulseaudio"];
+
+/// Whether a host path is already visible in the sandbox because a mounted
+/// system subtree contains it.
+///
+/// Used to decide that a launcher path needs no bind of its own. It has to stay
+/// in step with what [`push_system_mounts`] actually mounts: a path under
+/// `/usr/local` is *not* covered any more, so it gets bound explicitly instead of
+/// silently disappearing.
+fn system_tree_covers(path: &Path) -> bool {
+    SYSTEM_USR_DIRS.iter().any(|dir| path.starts_with(dir))
+        || ["/lib", "/lib64"]
+            .iter()
+            .any(|alias| path.starts_with(alias))
+}
+
+fn push_system_mounts(ops: &mut Vec<SetupOp>, with_entry_script: bool) -> bwrap_core::Result<()> {
     // Read-only system tree. The host root is never bind-mounted: bwrap starts
     // with an empty tmpfs root, and only these entries appear in it.
-    if Path::new("/usr").is_dir() {
-        push_bind(
-            ops,
-            Path::new("/usr"),
-            Path::new("/usr"),
-            BindKind::ReadOnly,
-            OnMissing::Fail,
-        )?;
+    for dir in SYSTEM_USR_DIRS {
+        let path = Path::new(dir);
+        if path.is_dir() {
+            push_bind(ops, path, path, BindKind::ReadOnly, OnMissing::Fail)?;
+        }
     }
-    for link in ["/bin", "/sbin", "/lib", "/lib64", "/lib32"] {
+    if with_entry_script {
+        for tool in SYSTEM_USR_BIN {
+            let path = Path::new("/usr/bin").join(tool);
+            // The shell itself is not optional: without it the entry script
+            // never runs and the launch would hang on a closed stdin instead of
+            // reporting why. The other three are probed by the script itself.
+            if tool == &"sh" {
+                push_bind(ops, &path, &path, BindKind::ReadOnly, OnMissing::Fail)?;
+            } else {
+                push_bind_try(ops, &path, &path, BindKind::ReadOnly)?;
+            }
+        }
+    }
+    // `/bin`, `/lib` and `/lib64` are the aliases every ELF interpreter path and
+    // loader search uses; each is a symlink into one of the mounted subtrees.
+    // `/sbin` would point at the unmounted `/usr/sbin`, and the i386 `/lib32`
+    // tree is never loaded by a 64-bit JVM, so both are left out.
+    for link in ["/bin", "/lib", "/lib64"] {
         let path = Path::new(link);
         let Ok(meta) = std::fs::symlink_metadata(path) else {
             continue;
@@ -1383,8 +1429,7 @@ fn push_launcher_assets(
         if !exists(path) || allowed.iter().any(|prefix| is_within(path, prefix)) {
             return Ok(());
         }
-        if path.starts_with("/usr")
-            || path.starts_with("/lib")
+        if system_tree_covers(path)
             || path.starts_with("/etc")
             || path.starts_with("/dev")
             || path.starts_with("/proc")
@@ -1423,9 +1468,10 @@ fn push_launcher_assets(
     // modules have to be executable. Bind exactly the runtime root read-only.
     // Paths under the already-mounted system tree (and `/`) need no extra bind.
     let system = |path: &Path| {
-        ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32"]
-            .iter()
-            .any(|prefix| path.starts_with(prefix))
+        system_tree_covers(path)
+            || ["/bin", "/sbin"]
+                .iter()
+                .any(|alias| path.starts_with(alias))
     };
     if let Some(runtime_root) = exe.parent().and_then(Path::parent) {
         if runtime_root != Path::new("/") && !system(runtime_root) && exists(runtime_root) {
@@ -1917,7 +1963,7 @@ fn build_config(request: &Request, with_entry_script: bool) -> bwrap_core::Resul
     let exe = absolute(Path::new(&request.exe));
     let mut ops = Vec::new();
 
-    push_system_mounts(&mut ops)?;
+    push_system_mounts(&mut ops, with_entry_script)?;
     push_device_mounts(&mut ops)?;
 
     ops.push(SetupOp::HardenedProc {
@@ -2355,10 +2401,95 @@ pub fn setup(disable_sandbox: bool, helper: Option<&Path>) -> crate::error::Resu
 mod tests {
     use super::*;
 
+    fn bind_dests(ops: &[SetupOp]) -> Vec<String> {
+        ops.iter()
+            .filter_map(|op| match op {
+                SetupOp::Bind { dest, .. } => Some(dest.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_system_tree_is_narrowed_to_libraries_data_and_the_script_tools() {
+        let mut ops = Vec::new();
+        push_system_mounts(&mut ops, true).unwrap();
+        let dests = bind_dests(&ops);
+        // The loader, glibc, the graphics stack and the data files stay.
+        for kept in ["/usr/lib", "/usr/lib64", "/usr/share"] {
+            assert!(dests.iter().any(|dest| dest == kept), "{kept} must stay");
+        }
+        // ...and no other part of /usr does.
+        for gone in [
+            "/usr",
+            "/usr/bin",
+            "/usr/sbin",
+            "/usr/lib32",
+            "/usr/libexec",
+            "/usr/local",
+            "/usr/include",
+            "/usr/src",
+        ] {
+            assert!(
+                !dests.iter().any(|dest| dest == gone),
+                "{gone} must not be mounted"
+            );
+        }
+        // Only the four tools the entry script runs.
+        let usr_bin: Vec<&String> = dests
+            .iter()
+            .filter(|dest| dest.starts_with("/usr/bin/"))
+            .collect();
+        assert_eq!(
+            usr_bin,
+            SYSTEM_USR_BIN
+                .iter()
+                .map(|tool| format!("/usr/bin/{tool}"))
+                .collect::<Vec<_>>()
+                .iter()
+                .collect::<Vec<_>>(),
+            "/usr/bin must be exactly the tools the entry script needs"
+        );
+        // The aliases point into the mounted subtrees; /sbin and /lib32 do not.
+        let links: Vec<String> = ops
+            .iter()
+            .filter_map(|op| match op {
+                SetupOp::Symlink { dest, .. } => Some(dest.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links, ["/bin", "/lib", "/lib64"]);
+    }
+
+    #[test]
+    fn a_launch_without_the_entry_script_gets_no_usr_bin() {
+        let mut ops = Vec::new();
+        push_system_mounts(&mut ops, false).unwrap();
+        let dests = bind_dests(&ops);
+        assert!(
+            !dests.iter().any(|dest| dest.starts_with("/usr/bin")),
+            "the game binary is executed directly, so no shell tools are needed"
+        );
+        assert!(dests.iter().any(|dest| dest == "/usr/lib"));
+    }
+
+    #[test]
+    fn launcher_paths_under_the_unmounted_usr_still_get_their_own_bind() {
+        // `/usr/share` is mounted, so a path inside it needs nothing extra...
+        assert!(system_tree_covers(Path::new("/usr/share/java/agent.jar")));
+        assert!(system_tree_covers(Path::new("/usr/lib/x86_64-linux-gnu")));
+        assert!(system_tree_covers(Path::new("/lib/x86_64-linux-gnu")));
+        // ...but `/usr/local` (or `/usr/bin`) is not mounted as a tree, so the
+        // launcher path has to be bound explicitly rather than assumed present.
+        assert!(!system_tree_covers(Path::new("/usr/local/bin/agent.jar")));
+        assert!(!system_tree_covers(Path::new("/usr/bin/java")));
+        assert!(!system_tree_covers(Path::new("/usr/sbin/tool")));
+    }
+
     #[test]
     fn sys_fs_and_cgroup_are_masked_with_a_read_only_tmpfs() {
         let mut ops = Vec::new();
-        push_system_mounts(&mut ops).unwrap();
+        push_system_mounts(&mut ops, false).unwrap();
         let sys_bind = ops
             .iter()
             .position(|op| {
@@ -2836,13 +2967,17 @@ mod tests {
                 && *kind == BindKind::ReadWrite
         }));
         assert!(
-            !bind_targets
-                .iter()
-                .any(|(src, dest, _)| src.contains("pulse")
-                    || dest.contains("pulse")
-                    || src.contains("pipewire")
-                    || dest.contains("pipewire")),
-            "host PulseAudio/PipeWire must never be mounted: {bind_targets:?}"
+            // The PulseAudio *binary* is mounted (the private bridge runs it
+            // inside the sandbox); what must never appear is the host's runtime
+            // directory, its socket or the PipeWire equivalent.
+            !bind_targets.iter().any(|(src, dest, _)| {
+                [src, dest].iter().any(|path| {
+                    path.contains("/pulse/")
+                        || path.contains("pulse/native")
+                        || path.contains("pipewire")
+                })
+            }),
+            "host PulseAudio/PipeWire sockets must never be mounted: {bind_targets:?}"
         );
         let env = sanitized_env(&root, "1.21.1", &request.display, &request.audio);
         let pulse_server = env
