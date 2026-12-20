@@ -19,7 +19,7 @@ publish = false
 
 [workspace.dependencies]
 # Only allowed external dependency. Raw syscalls go through the `nix::libc` re-export.
-nix = { version = "0.31.3", default-features = false }
+nix = { version = "0.32.0", default-features = false }
 bwrap-sys = { path = "crates/bwrap-sys" }
 
 [workspace.lints.rust]
