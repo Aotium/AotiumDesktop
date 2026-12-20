@@ -285,6 +285,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "aotium-xfilter"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "approx"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

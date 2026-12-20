@@ -1,0 +1,23 @@
+[package]
+name = "aotium-xfilter"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+license = "GPL-3.0-or-later"
+description = "Policy-enforcing X11 filtering proxy: the Minecraft fork's render-open / capture-closed policy, ported from a-d-j-i/x11_filter"
+publish = false
+
+[lib]
+name = "aotium_xfilter"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xfilter"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+

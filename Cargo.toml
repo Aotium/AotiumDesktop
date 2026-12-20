@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/aotium-core", "crates/aotium-gui"]
+members = ["crates/aotium-core", "crates/aotium-gui", "crates/aotium-xfilter"]
 default-members = ["crates/aotium-gui"]
 exclude = ["vendor"]
 resolver = "2"
