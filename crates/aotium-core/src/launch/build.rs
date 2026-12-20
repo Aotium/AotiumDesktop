@@ -121,7 +121,7 @@ pub(super) fn prepare_inner(
     version_dir_name: &str,
     creds: &Credentials,
     options: &Options,
-    java_override: Option<(PathBuf, u32)>,
+    java_override: Option<PathBuf>,
 ) -> Result<Command> {
     let merged = merge_chain(root, version_dir_name)?;
     let runtimes = options
@@ -139,8 +139,8 @@ pub(super) fn prepare_inner(
         None
     };
     let route = launch_path(merged.loader, Some(&merged.main_class));
-    let (java, _) = if let Some(selection) = &aot {
-        (selection.java.clone(), selection.java_major)
+    let java = if let Some(selection) = &aot {
+        selection.java.clone()
     } else if let Some(override_java) = java_override {
         override_java
     } else {

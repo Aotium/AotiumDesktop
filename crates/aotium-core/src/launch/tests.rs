@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use super::aot_cache::aot_cache;
 use super::build::is_1_8;
-use super::java::parse_java_major;
 use super::manifest::{
     client_jar, features, load_chain, maven_path, rules_allow, substitute, OsRule, Rule,
     MAX_CHAIN_DEPTH,
@@ -172,18 +171,17 @@ fn aot_status_explains_why_a_trained_cache_would_be_ignored() {
         "{broken}"
     );
 
-    // A cache trained by a runtime that has since been removed is equally
-    // unusable, and the log names that runtime.
+    // The recorded JVM version is not checked: any installed JDK is enough.
     std::fs::write(&unsigned, EMPTY_JAR).unwrap();
     std::fs::write(
         version_dir.join("1.8.9.aot.json"),
         r#"{"java_major":25,"java_version":"25.0.5+8","unsigned_jar":"1.8.9.unsigned.jar","agent":"1.8.9.aot-agent.jar","unsigned_jar_size":22}"#,
     )
     .unwrap();
-    let missing = aot_status(&version_dir, "1.8.9", &runtimes)
+    let ready = aot_status(&version_dir, "1.8.9", &runtimes)
         .unwrap()
-        .unwrap_err();
-    assert!(missing.to_string().contains("25.0.5+8"), "{missing}");
+        .unwrap();
+    assert!(ready.contains("Java 25"), "{ready}");
 }
 
 #[test]
@@ -445,23 +443,6 @@ fn a_vanilla_launch_does_not_carry_the_legacy_agent() {
         "{:?}",
         launch.args
     );
-}
-
-#[test]
-fn java_majors_are_accepted_the_way_the_game_needs_them() {
-    assert_eq!(
-        parse_java_major("openjdk version \"25.0.1\" 2026-01-20"),
-        Some(25)
-    );
-    assert_eq!(
-        parse_java_major("java version \"1.8.0_412\"\nJava(TM) SE"),
-        Some(8)
-    );
-    assert_eq!(
-        parse_java_major("openjdk version \"17\" 2021-09-14"),
-        Some(17)
-    );
-    assert_eq!(parse_java_major("no version here"), None);
 }
 
 #[test]

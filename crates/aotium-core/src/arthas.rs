@@ -166,7 +166,7 @@ pub fn find_home(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBu
 /// managed runtime falls back to `JAVA_HOME`, then to `java` on `PATH`; the
 /// attach API only needs a JDK 9+.
 pub fn java_for_attach(runtimes: &Path) -> PathBuf {
-    if let Ok((java, _)) = crate::launch::find_java(runtimes) {
+    if let Ok(java) = crate::launch::find_java(runtimes) {
         return java;
     }
     if let Some(home) = std::env::var_os("JAVA_HOME") {

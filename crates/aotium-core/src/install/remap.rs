@@ -134,7 +134,7 @@ pub(crate) async fn remap_jar(
         return Ok(None);
     };
 
-    let (java, _) = crate::launch::find_java(&deps.join(crate::paths::JAVA))?;
+    let java = crate::launch::find_java(&deps.join(crate::paths::JAVA))?;
     let tool = crate::tinyremapper::installed(deps)
         .ok_or_else(|| Error::missing(t!("core_install_remap_005").to_string()))?;
     log(t!(

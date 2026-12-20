@@ -169,7 +169,12 @@ fn find_java_only_considers_the_managed_java_28() {
     assert!(error.to_string().contains("Java 28"), "{error}");
 
     managed_runtime(tmp.path(), 28);
-    assert_eq!(super::java::find_java(&runtimes).unwrap().1, 28);
+    assert_eq!(
+        super::java::find_java(&runtimes).unwrap(),
+        crate::java::install_dir(&runtimes, "28.0.1+1")
+            .join("bin")
+            .join("java")
+    );
 }
 
 #[test]

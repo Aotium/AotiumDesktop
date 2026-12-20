@@ -745,7 +745,6 @@ fn loader_versions_can_be_trained_too() {
 #[test]
 fn a_launchwrapper_version_can_be_trained_too() {
     let mut old = version("1.5.2");
-    old.java = Some(8);
     old.main_class = Some(crate::launch::LAUNCHWRAPPER.to_string());
     let mut app = App::new("/mc", "/acc", vec![old], Vec::new());
     app.start_aot_training();

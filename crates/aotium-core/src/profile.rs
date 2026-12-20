@@ -2,9 +2,9 @@
 //!
 //! `versions/<dir>/<dir>.json` is read by three different layers: the launch
 //! builder (which needs everything: libraries, arguments, assets), the version
-//! scanner (a handful of fields for the list) and the loader installer (one
-//! field, `javaVersion`). The last two had their own `serde_json::Value`
-//! walkers, so a field rename had to be chased through two files.
+//! scanner (a handful of fields for the list) and the loader installer. The
+//! last two had their own `serde_json::Value` walkers, so a field rename had
+//! to be chased through two files.
 //!
 //! This module owns the small subset. The launch builder keeps its own richer
 //! [`crate::launch`] types on purpose: a launch needs the whole document, and
@@ -20,8 +20,6 @@ pub struct Profile {
     /// The profile's own `id`, which `inheritsFrom` refers to.
     pub id: Option<String>,
     pub kind: Option<VersionKind>,
-    /// `javaVersion.majorVersion`.
-    pub java: Option<u32>,
     pub inherits: Option<String>,
     /// A mod-loader profile: either it inherits from a vanilla version (older
     /// installs) or it carries the [`LOADER_MARKER`](crate::profile::LOADER_MARKER)
@@ -74,11 +72,6 @@ pub fn from_json(text: &str) -> Option<Profile> {
     Some(Profile {
         id: string("id"),
         kind: string("type").map(|raw| VersionKind::parse(&raw)),
-        java: json
-            .get("javaVersion")
-            .and_then(|version| version.get("majorVersion"))
-            .and_then(serde_json::Value::as_u64)
-            .map(|major| major as u32),
         loader: inherits.is_some() || json.get(LOADER_MARKER).is_some(),
         loader_id: json
             .get(LOADER_MARKER)
@@ -105,7 +98,6 @@ mod tests {
         .unwrap();
         assert_eq!(profile.id.as_deref(), Some("26.3+Fabric0.20.1"));
         assert_eq!(profile.kind, Some(VersionKind::Release));
-        assert_eq!(profile.java, Some(21));
         assert_eq!(profile.inherits.as_deref(), Some("26.3"));
         assert_eq!(profile.main_class.as_deref(), Some("net.fabricmc.Knot"));
         assert_eq!(
@@ -118,7 +110,6 @@ mod tests {
     fn a_missing_field_is_none_not_an_error() {
         let profile = from_json(r#"{"id":"1.20.1"}"#).unwrap();
         assert_eq!(profile.kind, None);
-        assert_eq!(profile.java, None);
         assert_eq!(profile.inherits, None);
         assert_eq!(profile.loader_id, None);
     }

@@ -4,8 +4,7 @@
 //! the game once with `-XX:AOTMode=record`, records class loading into an AOT
 //! configuration, and then assembles a cache next to the version jar. A later
 //! launch maps that cache instead of reading thousands of class files from
-//! jars; the metadata beside it records the exact JVM build, and `launch` only
-//! uses the cache while that same build is installed.
+//! jars; the metadata beside it records the artifacts the cache depends on.
 //!
 //! Training is started by the player (the button next to 启动), never by an
 //! install: the cache is large, it has to be rebuilt after a Java upgrade, and
@@ -208,7 +207,6 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         credentials,
         options,
         java.java.clone(),
-        java.major,
     )?;
 
     // The JVM runs with the version directory as its cwd. Keep every file whose

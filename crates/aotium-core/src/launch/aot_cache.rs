@@ -102,7 +102,6 @@ enum AotLookup {
 #[derive(serde::Deserialize)]
 struct AotMeta {
     java_major: u32,
-    java_version: String,
     unsigned_jar: String,
     agent: String,
     /// Caches trained by older launchers recorded absolute class paths.
@@ -129,31 +128,12 @@ fn aot_lookup(version_dir: &Path, version_dir_name: &str, runtimes: &Path) -> Ao
     let Ok(meta) = serde_json::from_str::<AotMeta>(&text) else {
         return AotLookup::Broken(t!("core_launch_aot_cache_003").to_string());
     };
-    // Only Java 28 EA is ever used. A cache trained on anything else is stale,
-    // and running it would silently fall back to a different JVM.
-    if meta.java_major != crate::java::FEATURE {
-        return AotLookup::Broken(
-            t!(
-                "core_launch_aot_cache_004",
-                arg1 = meta.java_version,
-                arg2 = crate::java::FEATURE
-            )
-            .to_string(),
-        );
-    }
     let Some(java) = crate::java::installed_runtimes(runtimes)
         .into_iter()
-        .find(|runtime| {
-            runtime.jdk && runtime.version == meta.java_version && runtime.major == meta.java_major
-        })
+        .find(|runtime| runtime.jdk)
     else {
         return AotLookup::Broken(
-            t!(
-                "core_launch_aot_cache_005",
-                arg1 = meta.java_version,
-                arg2 = meta.java_major
-            )
-            .to_string(),
+            t!("core_launch_aot_cache_005").to_string(),
         );
     };
     let unsigned_jar = version_dir.join(&meta.unsigned_jar);

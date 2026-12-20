@@ -102,7 +102,6 @@ fn version(id: &str) -> LocalVersion {
         dir: id.to_string(),
         id: id.to_string(),
         kind: crate::version::VersionKind::Release,
-        java: Some(17),
         inherits: None,
         loader: false,
         main_class: Some("net.minecraft.client.main.Main".to_string()),

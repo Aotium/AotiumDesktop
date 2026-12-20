@@ -24,15 +24,13 @@ pub struct LocalVersion {
     /// `inheritsFrom` names a profile, not a directory.
     pub id: String,
     pub kind: VersionKind,
-    /// `javaVersion.majorVersion`, when the profile pins one.
-    pub java: Option<u32>,
     /// `inheritsFrom`, i.e. the vanilla version an older loader profile builds on.
     ///
     /// `None` for a self-contained loader install: it carries its vanilla fields
     /// itself, so nothing on disk has to be its parent.
     pub inherits: Option<String>,
     /// A mod-loader profile (self-contained or `inheritsFrom`), as opposed to a
-    /// vanilla install. Decides the Java rule.
+    /// vanilla install.
     pub loader: bool,
     /// `mainClass`, the first thing a launch layer needs.
     pub main_class: Option<String>,
@@ -46,9 +44,7 @@ pub struct LocalVersion {
     pub has_profile: bool,
     /// Whether an AOT training run left a cache (and its metadata) here.
     ///
-    /// Training always forces Java 28, and launching a cached version uses the
-    /// JVM recorded in that metadata, so the UI reports Java 28 for these
-    /// regardless of the profile's own `javaVersion`.
+    /// Training and launching always use the same managed JDK.
     pub aot: bool,
 }
 
@@ -121,7 +117,6 @@ pub fn scan(root: &Path) -> Vec<LocalVersion> {
                 dir: id.clone(),
                 id: id.clone(),
                 kind: VersionKind::Unknown,
-                java: None,
                 inherits: None,
                 loader: false,
                 main_class: None,
@@ -392,7 +387,6 @@ fn read_profile(dir: &Path, id: &str) -> Option<LocalVersion> {
         dir: id.to_string(),
         id: profile.id.unwrap_or_else(|| id.to_string()),
         kind: profile.kind.unwrap_or_default(),
-        java: profile.java,
         inherits: profile.inherits,
         loader: profile.loader,
         main_class: profile.main_class,
@@ -486,7 +480,6 @@ mod tests {
         let versions = scan(root);
         assert_eq!(versions.len(), 2);
         assert_eq!(versions[0].id, "1.8.9", "releaseTime sorts first");
-        assert_eq!(versions[0].java, Some(8));
         assert!(versions[0].has_jar);
         assert!(versions[1].id.contains('+'));
         assert_eq!(versions[1].base_version(), "1.20.1");

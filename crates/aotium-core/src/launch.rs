@@ -4,7 +4,7 @@
 //!
 //! - `build` assembles a command from a version, credentials and options;
 //! - `manifest` parses and merges the version JSON chain;
-//! - `java` chooses and probes a managed runtime;
+//! - `java` chooses a managed runtime;
 //! - `natives` locates native libraries and works around LWJGL 3.1/3.2's
 //!   ASCII-only native path handling;
 //! - `aot_cache` decides whether a trained cache can be replayed, and holds the
@@ -14,7 +14,7 @@
 //! [`prepare`] builds the command without running anything, which keeps the
 //! whole thing testable without a JVM. [`spawn_game`] is the only function here
 //! that starts a process, and it does so on a worker thread: preparing a launch
-//! probes the JVM and stats the classpath, which must not happen in the UI loop.
+//! stats the classpath, which must not happen in the UI loop.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -33,8 +33,7 @@ mod tests;
 pub use aot_cache::aot_status;
 pub(crate) use aot_cache::ensure_aot_jvm_options;
 pub use java::{
-    find_java, launch_path, parse_java_major, probe_java, uses_launchwrapper, LaunchPath,
-    LAUNCHWRAPPER, LEGACY_MAIN,
+    find_java, launch_path, uses_launchwrapper, LaunchPath, LAUNCHWRAPPER, LEGACY_MAIN,
 };
 pub use manifest::{references, References};
 
@@ -250,23 +249,15 @@ pub fn prepare(
 
 /// Build the command with a specific Java runtime, for AOT training.
 ///
-/// Training has to use the same JVM the cache will later be replayed on, and
-/// that may be newer than the version's minimum (Java 28 for a 25 profile).
+/// Training uses the same managed JVM the cache will later be replayed on.
 pub fn prepare_with_java(
     root: &Path,
     version_dir_name: &str,
     creds: &Credentials,
     options: &Options,
     java: PathBuf,
-    java_major: u32,
 ) -> Result<Command> {
-    build::prepare_inner(
-        root,
-        version_dir_name,
-        creds,
-        options,
-        Some((java, java_major)),
-    )
+    build::prepare_inner(root, version_dir_name, creds, options, Some(java))
 }
 
 /// What a background launch reports.
@@ -322,7 +313,7 @@ pub const SCRIPT_EXT: &str = if cfg!(windows) { "cmd" } else { "sh" };
 /// Assemble the launch command without starting anything.
 ///
 /// Same work as [`spawn_game`] up to the spawn — which is why it also runs on a
-/// worker: [`prepare`] probes the JVM and stats the classpath.
+/// worker: [`prepare`] stats the classpath.
 pub fn spawn_command(
     root: PathBuf,
     version_dir: String,
