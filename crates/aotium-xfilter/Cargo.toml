@@ -15,7 +15,11 @@ path = "src/lib.rs"
 name = "xfilter"
 path = "src/main.rs"
 
-[dependencies]
+# The filter is a Unix/X11 tool: its sockets, SCM_RIGHTS and libXau code are
+# all Unix-only. On other targets the library is empty and the binary exits
+# with a clear message, so `cargo clippy --workspace --all-targets` still
+# works on Windows.
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]

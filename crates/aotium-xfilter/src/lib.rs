@@ -24,14 +24,25 @@
 //! server    the proxy's run loop, shared by the CLI and the launcher helper
 //! ```
 
+#[cfg(unix)]
 pub mod judge;
+#[cfg(unix)]
 pub mod learn;
+#[cfg(unix)]
 pub mod policy;
+#[cfg(unix)]
 pub mod profile;
+#[cfg(unix)]
 pub mod protocol;
+#[cfg(unix)]
 pub mod relay;
+#[cfg(unix)]
 pub mod reply;
+#[cfg(unix)]
 pub mod server;
+#[cfg(unix)]
 pub mod socket;
+#[cfg(unix)]
 pub mod wire;
+#[cfg(unix)]
 pub mod xauth;
