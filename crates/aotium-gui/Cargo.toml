@@ -18,7 +18,7 @@ aotium-core = { path = "../aotium-core" }
 # 帧缓冲类型通用，不需要再转一道。
 eidolon = { package = "eidolon-core", version = "0.0.5-alpha.4" }
 image = { version = "0.25", default-features = false, features = ["png"] }
-gpui-kit = "0.13.0"
+gpui-kit = "1.0.0"
 futures = "0.3"
 # 像素字体启动时解压；Unifont 首次启动展开到 `data/cache/fonts`，之后直接映射。
 flate2 = "1"
