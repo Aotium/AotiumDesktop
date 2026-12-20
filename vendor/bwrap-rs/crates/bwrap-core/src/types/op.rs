@@ -205,6 +205,13 @@ pub enum SetupOp {
         /// Destination.
         dest: SandboxPath,
     },
+    /// Internal Aotium extension: overmount `dest` with a read-only `/dev/null`,
+    /// opening the destination with `O_NOFOLLOW` so a procfs symlink such as
+    /// `/proc/net` is replaced itself instead of following its target.
+    Mask {
+        /// Destination in the sandbox.
+        dest: SandboxPath,
+    },
     /// `--remount-ro DEST`: remount an existing mount read-only (non-recursive).
     RemountRo {
         /// Destination.

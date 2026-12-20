@@ -327,6 +327,7 @@ fn op_label(op: &SetupOp) -> &'static str {
         SetupOp::File { .. } => "op.file",
         SetupOp::BindData { .. } => "op.bind_data",
         SetupOp::Symlink { .. } => "op.symlink",
+        SetupOp::Mask { .. } => "op.mask",
         SetupOp::RemountRo { .. } => "op.remount_ro",
         SetupOp::Chmod { .. } => "op.chmod",
         SetupOp::SetHostname { .. } => "op.set_hostname",
@@ -690,6 +691,29 @@ pub fn setup_newroot(ops: &ResolvedOps, ctx: &NewrootCtx, fds: &mut FdTable) -> 
                     dest_b,
                 )?;
                 let _ = nix::unistd::unlink(cpath(name.as_bytes())?.as_c_str());
+            }
+
+            SetupOp::Mask { dest } => {
+                let dest_b = dest.as_c_str().to_bytes();
+                let dest_fd = open_in_root(
+                    b"/newroot",
+                    dest_b,
+                    OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+                )
+                .with_context(|| format!("Can't open {} for masking", disp(dest_b)))?;
+                let null_fd = open_in_root(b"/oldroot", b"/dev/null", OFlag::O_PATH)
+                    .context("Can't open /dev/null for masking")?;
+                let opts = BindOptions {
+                    readonly: true,
+                    ..BindOptions::default()
+                };
+                setup_op_bind_mount_fd(
+                    opts,
+                    null_fd.as_fd(),
+                    b"/dev/null",
+                    dest_fd.as_fd(),
+                    dest_b,
+                )?;
             }
 
             SetupOp::Symlink { target, dest } => {

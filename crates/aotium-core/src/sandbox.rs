@@ -1246,6 +1246,98 @@ fn push_proc_sys(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
     Ok(())
 }
 
+/// Top-level `/proc` entries that stay visible to the game, or are handled by
+/// a dedicated masker below.
+///
+/// - `self` / `thread-self`: the process's own proc view; the JVM, JDK
+///   container detection and native libraries read it.
+/// - `mounts`: a symlink to `self/mounts`; LWJGL/OpenAL read `/proc/mounts`.
+/// - `cgroups`: JDK container detection.
+/// - `net`: left visible for now because `/proc/net/if_inet6` feeds Java's
+///   IPv6 interface enumeration; network isolation will replace this later.
+/// - `sys`: replaced by [`push_proc_sys`]'s five-file allowlist.
+/// - `asound`: masked by [`push_proc_dedicated_masks`].
+///
+/// Every other top-level procfs entry is host/kernel state the game does not
+/// need (CPU/memory/disk/version/modules/keys, network socket tables, ACPI,
+/// sysvipc, ...). F3 hardware info is allowed to degrade to `<unknown>`.
+const PROC_KEEP_TOP_LEVEL: &[&str] = &[
+    "self",
+    "thread-self",
+    "mounts",
+    "cgroups",
+    "sys",
+    "net",
+    "asound",
+];
+
+/// Mask top-level procfs directories that need handling beyond the generic
+/// loop.
+fn push_proc_dedicated_masks(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
+    // `/proc/asound` describes host sound hardware. The game goes through the
+    // sandboxed PulseAudio socket, so an empty read-only tmpfs is enough.
+    if Path::new("/proc/asound").is_dir() {
+        mask_proc_dir(ops, Path::new("/proc/asound"))?;
+    }
+    Ok(())
+}
+
+fn mask_proc_dir(ops: &mut Vec<SetupOp>, dir: &Path) -> bwrap_core::Result<()> {
+    ops.push(SetupOp::Tmpfs {
+        dest: sandbox_path("--tmpfs", dir)?,
+        perms: Mode::from_bits(0o555),
+        size: None,
+    });
+    ops.push(SetupOp::RemountRo {
+        dest: sandbox_path("--remount-ro", dir)?,
+    });
+    Ok(())
+}
+
+/// Hide every top-level `/proc` entry that is not in
+/// [`PROC_KEEP_TOP_LEVEL`] (or a PID directory, which `hidepid` already scopes
+/// to the sandbox's pid namespace).
+///
+/// Files and symlinks are replaced with `/dev/null`; directories become empty
+/// read-only tmpfs mounts. The enumeration is done at launch time so entries
+/// added by newer kernels are masked without another allowlist update.
+fn push_proc_masks(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
+    push_proc_dedicated_masks(ops)?;
+    let entries = std::fs::read_dir("/proc").map_err(|error| {
+        bwrap_core::Error::invalid(format!("reading /proc for masking: {error}"))
+    })?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            bwrap_core::Error::invalid(format!("reading a /proc entry for masking: {error}"))
+        })?;
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str.chars().all(|ch| ch.is_ascii_digit()) || PROC_KEEP_TOP_LEVEL.contains(&name_str)
+        {
+            continue;
+        }
+        names.push(name);
+    }
+    names.sort();
+    for name in names {
+        let dest = Path::new("/proc").join(&name);
+        let meta = std::fs::symlink_metadata(&dest).map_err(|error| {
+            bwrap_core::Error::invalid(format!("stat {} for masking: {error}", dest.display()))
+        })?;
+        if meta.is_dir() {
+            mask_proc_dir(ops, &dest)?;
+        } else {
+            ops.push(SetupOp::Mask {
+                dest: sandbox_path("--mask", &dest)?,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Host directories under `/usr` the sandbox keeps as-is: the shared libraries
 /// and the ABI loader, plus the data files the graphics and audio stack read
 /// (Vulkan/GLVND vendor descriptions, fonts, ALSA and drirc configuration).
@@ -2223,6 +2315,7 @@ fn build_config(request: &Request, with_entry_script: bool) -> bwrap_core::Resul
         dest: sandbox_path("--proc", Path::new("/proc"))?,
     });
     push_proc_sys(&mut ops)?;
+    push_proc_masks(&mut ops)?;
     ops.push(SetupOp::Tmpfs {
         dest: sandbox_path("--tmpfs", Path::new("/tmp"))?,
         perms: Mode::from_bits(0o1777),
@@ -2685,6 +2778,81 @@ mod tests {
                 .any(|op| matches!(op, SetupOp::HardenedProc { .. })),
             "procfs must use the hardened read-only mount"
         );
+    }
+
+    #[test]
+    fn proc_global_entries_are_masked_except_the_runtime_allowlist() {
+        let mut ops = Vec::new();
+        push_proc_masks(&mut ops).unwrap();
+        let masked: Vec<String> = ops
+            .iter()
+            .filter_map(|op| match op {
+                SetupOp::Mask { dest } => Some(dest.to_string()),
+                _ => None,
+            })
+            .collect();
+        // The own-process view, the mount view and JDK container hints stay.
+        for keep in [
+            "/proc/self",
+            "/proc/thread-self",
+            "/proc/mounts",
+            "/proc/cgroups",
+            "/proc/net",
+        ] {
+            assert!(
+                !masked.iter().any(|dest| dest == keep),
+                "{keep} must stay visible"
+            );
+        }
+        // Host/kernel state exposed by procfs is hidden; F3 hardware info may
+        // show as <unknown>.
+        for hidden in [
+            "/proc/cpuinfo",
+            "/proc/meminfo",
+            "/proc/stat",
+            "/proc/version",
+            "/proc/loadavg",
+            "/proc/uptime",
+            "/proc/diskstats",
+            "/proc/kcore",
+            "/proc/kallsyms",
+            "/proc/modules",
+            "/proc/keys",
+            "/proc/cmdline",
+            "/proc/sysrq-trigger",
+        ] {
+            if exists(Path::new(hidden)) {
+                assert!(
+                    masked.iter().any(|dest| dest == hidden),
+                    "{hidden} must be masked"
+                );
+            }
+        }
+        // No host PID directory is ever masked; hidepid scopes them instead.
+        for dest in &masked {
+            let name = dest.strip_prefix("/proc/").unwrap_or(dest);
+            if name == "self" || name == "thread-self" {
+                continue;
+            }
+            assert!(
+                !name.chars().all(|ch| ch.is_ascii_digit()),
+                "host PID directory {dest} must not appear in the mask list"
+            );
+        }
+        // Directories that remain must be emptied with a read-only tmpfs, never
+        // left visible with host contents.
+        if Path::new("/proc/acpi").is_dir() {
+            let tmpfs = ops.iter().position(
+                |op| matches!(op, SetupOp::Tmpfs { dest, .. } if dest.to_string() == "/proc/acpi"),
+            );
+            let ro = ops.iter().position(
+                |op| matches!(op, SetupOp::RemountRo { dest } if dest.to_string() == "/proc/acpi"),
+            );
+            assert!(
+                tmpfs.is_some() && ro.is_some() && tmpfs < ro,
+                "/proc/acpi must be emptied and remounted read-only"
+            );
+        }
     }
 
     #[test]
