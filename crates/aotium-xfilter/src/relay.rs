@@ -1,6 +1,8 @@
 //! The X protocol relay: connection setup and cookie swap, request/reply
 //! framing, and the two per-connection directions.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! This is the original's `xfilter_core.py` `Connection`.  The policy is a
 //! separate trait [`Policy`], so the relay parses and forwards bytes without
 //! knowing what the policy rules on -- a parsing mistake shows up as a wrong
@@ -348,10 +350,7 @@ impl<P: Policy + 'static> Connection<P> {
         };
         let status = upstream_head[0];
         let extra = endian.u16(&upstream_head, 6).unwrap_or(0) as usize * 4;
-        let body = match socket::recv_fds(&mut server, extra, &mut fds)? {
-            Some(b) => b,
-            None => Vec::new(),
-        };
+        let body = socket::recv_fds(&mut server, extra, &mut fds)?.unwrap_or_default();
 
         // Forward the setup reply to the client as-is.
         let mut reply = Vec::with_capacity(8 + body.len());
@@ -494,9 +493,8 @@ impl Direction {
             let length = endian.u16(&head, 2).unwrap_or(0) as usize;
 
             let mut full_head = head;
-            let body: Vec<u8>;
 
-            if length == 0 {
+            let body: Vec<u8> = if length == 0 {
                 // Claims the BIG-REQUESTS form.  Illegal before BigReqEnable:
                 // the server would answer BadLength and resume parsing four
                 // bytes in, mid-body, so any bytes that follow would reach it
@@ -517,29 +515,29 @@ impl Direction {
                 }
                 full_head.extend_from_slice(&extra);
                 let total = total_units * 4;
-                body = if total > 8 {
+                if total > 8 {
                     match socket::recv_fds(&mut client, total - 8, &mut request_fds) {
                         Ok(Some(b)) => b,
                         _ => break,
                     }
                 } else {
                     Vec::new()
-                };
+                }
             } else {
                 let cap = shared.max_units.load(Ordering::Relaxed) as usize;
                 if length > cap {
                     eprintln!("closing a connection: request of {length} units past the {cap}-unit maximum");
                     break;
                 }
-                body = if length > 1 {
+                if length > 1 {
                     match socket::recv_fds(&mut client, length * 4 - 4, &mut request_fds) {
                         Ok(Some(b)) => b,
                         _ => break,
                     }
                 } else {
                     Vec::new()
-                };
-            }
+                }
+            };
 
             sequence = sequence.wrapping_add(1);
 

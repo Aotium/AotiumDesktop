@@ -5,6 +5,8 @@
 //! names an atom by id it never interned, still meets a policy that knows the
 //! mapping.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! The learning connection is held open for the life of the proxy: an X server
 //! resets when its last client disconnects, which would throw away the atom
 //! table and invalidate every id-keyed rule.  One held connection means the

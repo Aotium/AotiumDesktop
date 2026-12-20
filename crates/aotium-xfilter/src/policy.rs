@@ -2,6 +2,8 @@
 //! module-level constants.  Pure data: the allowlists that make the policy
 //! default-deny, the foreign-resource offsets the judges gate on, and the
 //! extension allowlists / reply tables.  [`crate::judge`] consumes these.
+//!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
 
 use std::collections::HashSet;
 
@@ -177,16 +179,7 @@ pub fn reply_required(opcode: u8) -> bool {
 pub fn window_write(opcode: u8) -> bool {
     matches!(
         opcode,
-        4   // DestroyWindow
-        | 5 // DestroySubwindows
-        | 6 // ChangeSaveSet
-        | 7 // ReparentWindow
-        | 8 // MapWindow
-        | 9 // MapSubwindows
-        | 10 // UnmapWindow
-        | 11 // UnmapSubwindows
-        | 12 // ConfigureWindow
-        | 13 // CirculateWindow
+        4..=13 // CirculateWindow
     )
 }
 
@@ -235,7 +228,7 @@ pub const FOREIGN_EVENT_MASK_ALLOW: u32 = 0x400000;
 
 /// Event codes (not mask bits) that carry forged input via SendEvent.
 pub fn synthetic_input_code(code: u8) -> bool {
-    matches!(code, 2 | 3 | 4 | 5 | 6)
+    matches!(code, 2..=6)
 }
 
 /// Core events that carry a keystroke.
@@ -245,7 +238,7 @@ pub fn key_event_code(code: u8) -> bool {
 
 /// Core events that carry the pointer's position (all five share one layout).
 pub fn pointer_event_code(code: u8) -> bool {
-    matches!(code, 4 | 5 | 6 | 7 | 8)
+    matches!(code, 4..=8)
 }
 
 // -- selections / EWMH ----------------------------------------------------
@@ -473,7 +466,7 @@ pub fn shape_replies() -> MinorSet {
     set(&[0, 5, 7, 8])
 }
 pub fn shape_window_write(minor: u8) -> bool {
-    matches!(minor, 1 | 2 | 3 | 4)
+    matches!(minor, 1..=4)
 }
 pub fn shape_source_drawable(minor: u8) -> bool {
     matches!(minor, 2 | 3)

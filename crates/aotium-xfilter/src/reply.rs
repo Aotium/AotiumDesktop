@@ -1,6 +1,8 @@
 //! The reply and event directions of the policy connection: what to swap in
 //! for a refused reply, what fields to blank, and which events to withhold.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! This is the original's `forward` (the part that turns a verdict into bytes
 //! sent upstream), `substitution`, `patch_event` and `patch_generic_event`.
 //! Substitutions and scrubs are keyed by the request's 16-bit sequence number,
@@ -203,7 +205,7 @@ impl Policy for PolicyConnection {
             if self.enforce {
                 let mut out = Vec::with_capacity(32);
                 out.push(head[0]);
-                out.extend_from_slice(&vec![0u8; 31]);
+                out.extend_from_slice(&[0u8; 31]);
                 return EventAction::Replace(out);
             }
             return EventAction::Pass;
@@ -291,8 +293,7 @@ impl Policy for PolicyConnection {
         if !passed {
             return self.withhold();
         }
-        if name.as_deref() == Some("XInputExtension") && matches!(evtype, 2 | 3 | 4 | 5 | 6 | 7 | 8)
-        {
+        if name.as_deref() == Some("XInputExtension") && matches!(evtype, 2..=8) {
             return self.bound_xi_event(endian, state, evtype, head, body);
         }
         EventAction::Pass

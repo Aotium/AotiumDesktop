@@ -1,6 +1,8 @@
 //! The proxy's run loop, shared by the standalone `xfilter` command and the
 //! launcher's re-exec helper mode.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! [`prepare`] resolves the upstream cookie, learns the server's vocabulary
 //! (extension opcodes, gated-selection atom ids, policy atoms) and builds the
 //! shared [`Profile`].  [`serve`] accepts client connections on an already

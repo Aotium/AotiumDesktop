@@ -1,5 +1,7 @@
 //! The policy connection: every request is judged before being forwarded.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! This is the original's `PolicyConnection` judge family -- the 1200 lines of
 //! default-deny rules that make the proxy a proxy and not a straight relay.
 //! The relay hands it a framed request; it returns one of a small set of
@@ -526,10 +528,8 @@ impl PolicyConnection {
                 }
                 10 | 11 => profile.note_mapped(window, false, opcode == 11),
                 4 | 5 => profile.forget_window(window, opcode == 5),
-                7 => {
-                    if body.len() >= 8 {
-                        profile.reparent_window(window, self.word(endian, body, 4));
-                    }
+                7 if body.len() >= 8 => {
+                    profile.reparent_window(window, self.word(endian, body, 4));
                 }
                 _ => {}
             }
@@ -963,10 +963,11 @@ impl PolicyConnection {
             profile.note_geometry(window, width, height);
             let override_redirect = st.map(|s| s.override_redirect).unwrap_or(true);
             let root = st.map(|s| s.root);
-            if override_redirect && !self.is_fullscreen(root, width, height) {
-                if self.covered_in_pieces(state, profile) != Verdict::Allow {
-                    return Some(self.covered_in_pieces(state, profile));
-                }
+            if override_redirect
+                && !self.is_fullscreen(root, width, height)
+                && self.covered_in_pieces(state, profile) != Verdict::Allow
+            {
+                return Some(self.covered_in_pieces(state, profile));
             }
             if override_redirect && self.is_fullscreen(root, width, height) {
                 return Some(Verdict::Fullscreen { deny_body: None });
@@ -1136,10 +1137,11 @@ impl PolicyConnection {
     }
 
     fn judge_dri3(&self, state: &ConnState<'_>, minor: u8, body: &[u8]) -> Verdict {
-        if policy::dri3_pixmap_arg(minor) && body.len() >= 4 {
-            if state.is_foreign(self.word(state.endian, body, 0)) {
-                return Verdict::Answer(Answer::Error(policy::BAD_ACCESS));
-            }
+        if policy::dri3_pixmap_arg(minor)
+            && body.len() >= 4
+            && state.is_foreign(self.word(state.endian, body, 0))
+        {
+            return Verdict::Answer(Answer::Error(policy::BAD_ACCESS));
         }
         Verdict::Allow
     }
@@ -1155,10 +1157,11 @@ impl PolicyConnection {
     }
 
     fn judge_xvideo(&self, state: &ConnState<'_>, minor: u8, body: &[u8]) -> Verdict {
-        if matches!(minor, 5 | 6 | 7 | 8 | 9 | 10) && body.len() >= 8 {
-            if self.is_outside(state, self.word(state.endian, body, 4)) {
-                return Verdict::Silent;
-            }
+        if matches!(minor, 5..=10)
+            && body.len() >= 8
+            && self.is_outside(state, self.word(state.endian, body, 4))
+        {
+            return Verdict::Silent;
         }
         Verdict::Allow
     }
@@ -1227,25 +1230,20 @@ impl PolicyConnection {
         if !policy::shape_allowed().contains(&minor) {
             return self.refuse_extension(minor, policy::shape_replies());
         }
-        if policy::shape_window_write(minor) {
-            if self.names_foreign(state, &[4], body) {
-                return Verdict::Silent;
-            }
+        if policy::shape_window_write(minor) && self.names_foreign(state, &[4], body) {
+            return Verdict::Silent;
         }
-        if policy::shape_source_drawable(minor) {
-            if self.names_foreign(state, &[12], body) {
-                return Verdict::Silent;
-            }
+        if policy::shape_source_drawable(minor) && self.names_foreign(state, &[12], body) {
+            return Verdict::Silent;
         }
-        if policy::shape_window_read(minor) {
-            if self.names_foreign_window(state, &[0], body) {
-                return Verdict::Answer(Answer::Empty);
-            }
+        if policy::shape_window_read(minor) && self.names_foreign_window(state, &[0], body) {
+            return Verdict::Answer(Answer::Empty);
         }
-        if minor == 6 && body.len() >= 4 {
-            if self.is_foreign_window(state, self.word(state.endian, body, 0)) {
-                return Verdict::Silent;
-            }
+        if minor == 6
+            && body.len() >= 4
+            && self.is_foreign_window(state, self.word(state.endian, body, 0))
+        {
+            return Verdict::Silent;
         }
         Verdict::Allow
     }
@@ -1294,7 +1292,7 @@ impl PolicyConnection {
             }
             return Verdict::Allow;
         }
-        if matches!(minor, 7 | 8 | 9) && self.sync_watches_foreign_counter(state, minor, body) {
+        if matches!(minor, 7..=9) && self.sync_watches_foreign_counter(state, minor, body) {
             // Await/CreateAlarm/ChangeAlarm on a foreign counter (IDLETIME
             // above all) is an idle-time side channel.
             return Verdict::Silent;
@@ -1320,10 +1318,8 @@ impl PolicyConnection {
             }
             return false;
         }
-        if body.len() >= 12 {
-            if self.word(endian, body, 4) & 0x1 != 0 {
-                return state.is_foreign(self.word(endian, body, 8));
-            }
+        if body.len() >= 12 && self.word(endian, body, 4) & 0x1 != 0 {
+            return state.is_foreign(self.word(endian, body, 8));
         }
         false
     }
@@ -1472,10 +1468,8 @@ impl PolicyConnection {
                     }
                 }
             }
-            54 if body.len() >= 8 => {
-                if state.is_foreign(self.word(endian, body, 4)) {
-                    return Verdict::Answer(Answer::Empty);
-                }
+            54 if body.len() >= 8 && state.is_foreign(self.word(endian, body, 4)) => {
+                return Verdict::Answer(Answer::Empty);
             }
             _ => {}
         }
@@ -1542,11 +1536,7 @@ impl PolicyConnection {
     /// keys are "ours"; a client holding a grab is receiving every keystroke
     /// wherever the user is typing, so they are not.
     pub(crate) fn focus_is_ours(&self, _state: &ConnState<'_>) -> bool {
-        if self.keyboard_grabbed {
-            false
-        } else {
-            true
-        }
+        !self.keyboard_grabbed
     }
 
     /// The event-position bound, applied to an XInput2 device event.

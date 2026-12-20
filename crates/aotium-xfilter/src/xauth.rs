@@ -1,5 +1,7 @@
 //! libXau authority files and MIT-MAGIC-COOKIE-1 handling.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! An xauth file is a flat sequence of entries with no header and no index:
 //! a big-endian family, then four big-endian-counted byte strings -- address,
 //! display number, authorisation name, authorisation data.  Reading and writing
@@ -87,7 +89,6 @@ pub fn write_xauth_entry(path: &Path, number: &str, name: &[u8], data: &[u8]) ->
         entry.extend_from_slice(field);
     }
     let mut handle = std::fs::OpenOptions::new()
-        .write(true)
         .create(true)
         .append(true)
         .mode(0o600)

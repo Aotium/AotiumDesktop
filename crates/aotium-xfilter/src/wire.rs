@@ -1,5 +1,7 @@
 //! Byte order and a growable, order-aware buffer.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! The X protocol negotiates byte order in the setup request's first byte
 //! (`l` for little, `B` for big), after which every number on the wire follows
 //! it.  Python expressed that with `struct.pack(endian + fmt, ...)`; [`Wire`]

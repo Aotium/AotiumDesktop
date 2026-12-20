@@ -404,11 +404,12 @@ fn encode_os(out: &mut Vec<u8>, value: &OsStr) {
 }
 
 fn encode_request(request: &Request) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.push(u8::from(request.die_with_parent));
-    out.push(u8::from(request.with_audio));
-    out.push(u8::from(request.isolate_abstract_unix));
-    out.push(u8::from(request.xfilter));
+    let mut out = vec![
+        u8::from(request.die_with_parent),
+        u8::from(request.with_audio),
+        u8::from(request.isolate_abstract_unix),
+        u8::from(request.xfilter),
+    ];
     encode_os(&mut out, request.root.as_os_str());
     encode_os(&mut out, &request.version);
     encode_os(&mut out, request.cwd.as_os_str());

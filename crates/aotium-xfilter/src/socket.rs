@@ -1,5 +1,7 @@
 //! Connection setup, display parsing, and SCM_RIGHTS descriptor passthrough.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! DRI3 hands dmabuf descriptors in both directions, and a relay that cannot
 //! forward them cannot serve a GL client at all -- without it, `glxinfo`
 //! reports llvmpipe and the game falls back to software rendering.  The
@@ -248,7 +250,7 @@ unsafe fn send_one_with_fds(fd: RawFd, data: &[u8], fds: &[RawFd]) -> io::Result
     }
 
     let header_len = std::mem::size_of::<libc::cmsghdr>();
-    let payload = fds.len() * std::mem::size_of::<RawFd>();
+    let payload = std::mem::size_of_val(fds);
     let control_len = header_len + payload;
     let mut control = vec![0u8; control_len + 16]; // padding headroom
 

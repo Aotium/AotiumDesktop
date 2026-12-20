@@ -1,5 +1,7 @@
 //! Thread-safe bookkeeping shared by every connection.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! This is the original's `Profile`: extension and atom resolution, the
 //! resource-id ranges that decide "own vs. foreign", and per-request counters
 //! for the profiler.  The enforcing proxy keeps only the naming tables and the

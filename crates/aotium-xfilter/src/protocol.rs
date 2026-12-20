@@ -2,6 +2,8 @@
 //! carry a resource id or an atom, extension minor opcodes, and the predefined
 //! atoms.  This is the data [`crate::relay`] and [`crate::judge`] key on.
 //!
+//! Reference implementation: <https://github.com/a-d-j-i/x11_filter> (MIT).
+//!
 //! The tables are copied from the original's module-level dictionaries and
 //! frozen as `match`es so a name that is not here is a compile-time unknown,
 //! reported as `None` rather than silently skipped.
@@ -138,12 +140,7 @@ pub fn core_name(opcode: u8) -> Option<&'static str> {
 pub fn core_opcode(name: &str) -> Option<u8> {
     // Kept in lock-step with core_name by a single table, so the two cannot
     // drift.  Opcode 0 is never a valid name.
-    for opcode in 1u8..=127 {
-        if core_name(opcode) == Some(name) {
-            return Some(opcode);
-        }
-    }
-    None
+    (1u8..=127).find(|&opcode| core_name(opcode) == Some(name))
 }
 
 /// Body offsets (past the 4-byte request header) that carry a resource id a

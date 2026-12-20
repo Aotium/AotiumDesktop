@@ -7,6 +7,16 @@ later (GPL-3.0-or-later). See LICENSE for the full text.
 Third-party components vendored in this repository
 ==================================================
 
+crates/aotium-xfilter
+---------------------
+A Rust port of the X11 filtering proxy x11_filter, whose policy and relay
+this crate reimplements.
+
+Upstream:  https://github.com/a-d-j-i/x11_filter
+Author:    Andres Adjimann (aadjiman@gmail.com)
+License:   MIT (Copyright (c) 2026 Andres Adjimann)
+License text and mapping: crates/aotium-xfilter/README.md
+
 vendor/bwrap-rs
 ---------------
 A Rust implementation of bubblewrap (bwrap-rs), used on Linux for the optional
