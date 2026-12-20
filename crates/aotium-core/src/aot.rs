@@ -201,13 +201,8 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         )
     })?;
 
-    let prepared = launch::prepare_with_java(
-        root,
-        version,
-        credentials,
-        options,
-        java.java.clone(),
-    )?;
+    let prepared =
+        launch::prepare_with_java(root, version, credentials, options, java.java.clone())?;
 
     // The JVM runs with the version directory as its cwd. Keep every file whose
     // path is handed to the JVM under an ASCII-only relative directory there.

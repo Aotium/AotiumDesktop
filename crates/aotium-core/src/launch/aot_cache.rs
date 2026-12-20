@@ -132,9 +132,7 @@ fn aot_lookup(version_dir: &Path, version_dir_name: &str, runtimes: &Path) -> Ao
         .into_iter()
         .find(|runtime| runtime.jdk)
     else {
-        return AotLookup::Broken(
-            t!("core_launch_aot_cache_005").to_string(),
-        );
+        return AotLookup::Broken(t!("core_launch_aot_cache_005").to_string());
     };
     let unsigned_jar = version_dir.join(&meta.unsigned_jar);
     let agent = version_dir.join(&meta.agent);
