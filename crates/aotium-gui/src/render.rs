@@ -92,7 +92,7 @@ impl Render for Launcher {
         #[cfg(target_os = "linux")]
         let overlay = overlay
             .or_else(|| self.sandbox_warning_overlay(cx))
-            .or_else(|| self.gamescope_warning_overlay(cx));
+            .or_else(|| self.xfilter_warning_overlay(cx));
         let content = div()
             .v_flex()
             .flex_1()

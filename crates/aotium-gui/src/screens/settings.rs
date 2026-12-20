@@ -589,16 +589,16 @@ impl Launcher {
                 )
                 .child(checkbox(
                     &t!("gui_screens_settings_040"),
-                    self.state.config.settings.disable_gamescope,
+                    self.state.config.settings.disable_xfilter,
                     cx,
                     |this: &mut Launcher, cx| {
-                        if this.state.config.settings.disable_gamescope {
-                            this.state.config.settings.disable_gamescope = false;
-                            this.state.config.launch_options.disable_gamescope = false;
+                        if this.state.config.settings.disable_xfilter {
+                            this.state.config.settings.disable_xfilter = false;
+                            this.state.config.launch_options.disable_xfilter = false;
                         } else {
                             // Opting out gives the game direct host X11 access:
                             // ask for an explicit confirmation first.
-                            this.chrome.gamescope_warning = true;
+                            this.chrome.xfilter_warning = true;
                         }
                         this.refresh(cx);
                     },
@@ -691,13 +691,10 @@ impl Launcher {
         )
     }
 
-    /// The explicit warning shown before Gamescope is disabled.
+    /// The explicit warning shown before the X11 filter is disabled.
     #[cfg(target_os = "linux")]
-    pub(crate) fn gamescope_warning_overlay(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.chrome.gamescope_warning {
+    pub(crate) fn xfilter_warning_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.chrome.xfilter_warning {
             return None;
         }
         let colors = theme::colors(cx);
@@ -731,9 +728,9 @@ impl Launcher {
                         &t!("gui_screens_settings_044"),
                         cx,
                         |this: &mut Launcher, cx| {
-                            this.state.config.settings.disable_gamescope = true;
-                            this.state.config.launch_options.disable_gamescope = true;
-                            this.chrome.gamescope_warning = false;
+                            this.state.config.settings.disable_xfilter = true;
+                            this.state.config.launch_options.disable_xfilter = true;
+                            this.chrome.xfilter_warning = false;
                             this.refresh(cx);
                         },
                     ))
@@ -741,7 +738,7 @@ impl Launcher {
                         &t!("gui_screens_settings_039"),
                         cx,
                         |this: &mut Launcher, cx| {
-                            this.chrome.gamescope_warning = false;
+                            this.chrome.xfilter_warning = false;
                             this.refresh(cx);
                         },
                     )),
@@ -749,7 +746,7 @@ impl Launcher {
         Some(
             deferred(
                 div()
-                    .id("gamescope-warning-scrim")
+                    .id("xfilter-warning-scrim")
                     .absolute()
                     .inset_0()
                     .flex()

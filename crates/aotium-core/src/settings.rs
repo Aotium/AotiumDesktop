@@ -120,10 +120,10 @@ pub struct Settings {
     /// itself is compiled out.
     #[cfg(target_os = "linux")]
     pub disable_sandbox: bool,
-    /// Do not run the sandboxed game through Gamescope. Defaults to false:
-    /// Gamescope is used unless the user explicitly opts out.
+    /// Do not run the sandboxed game behind the policy-enforcing X11 filter.
+    /// Defaults to false: the filter is used unless the user opts out.
     #[cfg(target_os = "linux")]
-    pub disable_gamescope: bool,
+    pub disable_xfilter: bool,
     /// The kind filter last chosen on the download screen (全部 / 正式版 /
     /// 快照 / 旧版). The search text is deliberately not persisted: a leftover
     /// query would make the next visit look like an empty version list.
@@ -149,7 +149,7 @@ impl Default for Settings {
             #[cfg(target_os = "linux")]
             disable_sandbox: false,
             #[cfg(target_os = "linux")]
-            disable_gamescope: false,
+            disable_xfilter: false,
             download_filter: crate::app::VersionFilter::All,
             account: String::new(),
         }
@@ -337,7 +337,7 @@ mod tests {
         #[cfg(target_os = "linux")]
         {
             assert!(!settings.disable_sandbox, "the sandbox is on by default");
-            assert!(!settings.disable_gamescope, "Gamescope is on by default");
+            assert!(!settings.disable_xfilter, "the X11 filter is on by default");
         }
     }
 
@@ -359,7 +359,7 @@ mod tests {
             #[cfg(target_os = "linux")]
             disable_sandbox: true,
             #[cfg(target_os = "linux")]
-            disable_gamescope: true,
+            disable_xfilter: true,
             download_filter: crate::app::VersionFilter::Snapshot,
             account: "Steve (1).json".into(),
         };
@@ -373,7 +373,7 @@ mod tests {
         #[cfg(target_os = "linux")]
         {
             assert!(text.contains("disable_sandbox = true"), "{text}");
-            assert!(text.contains("disable_gamescope = true"), "{text}");
+            assert!(text.contains("disable_xfilter = true"), "{text}");
         }
         assert!(!path.with_extension("toml.tmp").exists());
     }
@@ -502,13 +502,20 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn an_old_use_gamescope_key_does_not_turn_gamescope_off() {
+    fn an_old_gamescope_key_does_not_turn_the_x11_filter_off() {
         let tmp = tempfile::tempdir().unwrap();
         let path = Settings::path(tmp.path());
-        std::fs::write(&path, "version = 1\nuse_gamescope = false\n").unwrap();
+        std::fs::write(
+            &path,
+            "version = 1\ndisable_gamescope = true\nuse_gamescope = false\n",
+        )
+        .unwrap();
         let (settings, note) = load(&path);
         assert!(note.is_none(), "{note:?}");
-        assert!(!settings.disable_gamescope, "Gamescope stays on by default");
+        assert!(
+            !settings.disable_xfilter,
+            "the X11 filter stays on by default"
+        );
     }
 
     #[test]

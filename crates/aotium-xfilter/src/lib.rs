@@ -19,14 +19,14 @@
 //! learn     (next) startup atom/opcode learning, focus oracle, upstream watch
 //! ```
 
+pub mod judge;
+pub mod learn;
+pub mod policy;
+pub mod profile;
+pub mod protocol;
+pub mod relay;
+pub mod reply;
+pub mod server;
+pub mod socket;
 pub mod wire;
 pub mod xauth;
-pub mod protocol;
-pub mod socket;
-pub mod profile;
-pub mod relay;
-pub mod policy;
-pub mod judge;
-pub mod reply;
-pub mod learn;
-

@@ -88,7 +88,7 @@ pub fn safe_core(opcode: u8) -> bool {
         | 104   // Bell
         | 127   // NoOperation
         | 35    // AllowEvents
-        | 112   // SetCloseDownMode
+        | 112 // SetCloseDownMode
     )
 }
 
@@ -100,35 +100,35 @@ pub fn safe_core(opcode: u8) -> bool {
 /// Keyed by opcode; offsets are past the 4-byte request header.
 pub fn foreign_resource_fields(opcode: u8) -> &'static [usize] {
     match opcode {
-        46 => &[0],       // CloseFont
-        60 => &[0],       // FreeGC
-        54 => &[0],       // FreePixmap
-        79 => &[0],       // FreeColormap
-        95 => &[0],       // FreeCursor
-        88 => &[0],       // FreeColors
-        56 => &[0],       // ChangeGC
-        57 => &[0, 4],    // CopyGC
-        58 => &[0],       // SetDashes
-        59 => &[0],       // SetClipRectangles
-        96 => &[0],       // RecolorCursor
-        61 => &[0],       // ClearArea
-        64 => &[0],       // PolyPoint
-        65 => &[0],       // PolyLine
-        66 => &[0],       // PolySegment
-        67 => &[0],       // PolyRectangle
-        68 => &[0],       // PolyArc
-        69 => &[0],       // FillPoly
-        70 => &[0],       // PolyFillRectangle
-        71 => &[0],       // PolyFillArc
-        72 => &[0],       // PutImage
-        74 => &[0],       // PolyText8
-        75 => &[0],       // PolyText16
-        76 => &[0],       // ImageText8
-        77 => &[0],       // ImageText16
-        81 => &[0],       // InstallColormap
-        82 => &[0],       // UninstallColormap
-        89 => &[0],       // StoreColors
-        90 => &[0],       // StoreNamedColor
+        46 => &[0],    // CloseFont
+        60 => &[0],    // FreeGC
+        54 => &[0],    // FreePixmap
+        79 => &[0],    // FreeColormap
+        95 => &[0],    // FreeCursor
+        88 => &[0],    // FreeColors
+        56 => &[0],    // ChangeGC
+        57 => &[0, 4], // CopyGC
+        58 => &[0],    // SetDashes
+        59 => &[0],    // SetClipRectangles
+        96 => &[0],    // RecolorCursor
+        61 => &[0],    // ClearArea
+        64 => &[0],    // PolyPoint
+        65 => &[0],    // PolyLine
+        66 => &[0],    // PolySegment
+        67 => &[0],    // PolyRectangle
+        68 => &[0],    // PolyArc
+        69 => &[0],    // FillPoly
+        70 => &[0],    // PolyFillRectangle
+        71 => &[0],    // PolyFillArc
+        72 => &[0],    // PutImage
+        74 => &[0],    // PolyText8
+        75 => &[0],    // PolyText16
+        76 => &[0],    // ImageText8
+        77 => &[0],    // ImageText16
+        81 => &[0],    // InstallColormap
+        82 => &[0],    // UninstallColormap
+        89 => &[0],    // StoreColors
+        90 => &[0],    // StoreNamedColor
         _ => &[],
     }
 }
@@ -208,8 +208,21 @@ pub const FULLSCREEN_FRACTION: f64 = 0.9;
 // -- event masks ----------------------------------------------------------
 
 /// Event-mask bits that turn a window into an input tap.
-pub const INPUT_EVENT_BITS: u32 = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100
-    | 0x200 | 0x400 | 0x800 | 0x1000 | 0x2000 | 0x4000;
+pub const INPUT_EVENT_BITS: u32 = 0x1
+    | 0x2
+    | 0x4
+    | 0x8
+    | 0x10
+    | 0x20
+    | 0x40
+    | 0x80
+    | 0x100
+    | 0x200
+    | 0x400
+    | 0x800
+    | 0x1000
+    | 0x2000
+    | 0x4000;
 
 /// SubstructureNotify (enumeration) and SubstructureRedirect (window manager)
 /// on the root.
@@ -356,14 +369,19 @@ pub fn xkb_event_allowed(subtype: u8) -> bool {
 pub const XKB_DEVICE_INDICATORS: u16 = 0x1C;
 
 pub fn randr_allowed() -> MinorSet {
-    set(&[0, 4, 5, 6, 8, 9, 10, 11, 15, 20, 22, 23, 25, 27, 28, 31, 32, 33, 36, 37, 41, 42])
+    set(&[
+        0, 4, 5, 6, 8, 9, 10, 11, 15, 20, 22, 23, 25, 27, 28, 31, 32, 33, 36, 37, 41, 42,
+    ])
 }
 pub fn randr_replies() -> MinorSet {
     set(&[2, 16, 21, 29, 45])
 }
 
 pub fn render_allowed() -> MinorSet {
-    set(&[0, 1, 2, 4, 5, 6, 7, 8, 10, 11, 12, 13, 17, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36])
+    set(&[
+        0, 1, 2, 4, 5, 6, 7, 8, 10, 11, 12, 13, 17, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+        31, 32, 33, 34, 35, 36,
+    ])
 }
 pub fn render_replies() -> MinorSet {
     set(&[3])
@@ -396,7 +414,10 @@ pub fn render_foreign(minor: u8) -> &'static [usize] {
 }
 
 pub fn xfixes_allowed() -> MinorSet {
-    set(&[0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 28, 30, 31, 32])
+    set(&[
+        0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27,
+        28, 30, 31, 32,
+    ])
 }
 pub fn xfixes_replies() -> MinorSet {
     set(&[19, 24])
@@ -433,7 +454,10 @@ pub fn xfixes_foreign(minor: u8) -> &'static [usize] {
 }
 
 pub fn xi_allowed() -> MinorSet {
-    set(&[1, 2, 3, 4, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 28, 32, 34, 36, 39, 40, 41, 42, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 59, 60, 61])
+    set(&[
+        1, 2, 3, 4, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 26, 28, 32, 34, 36, 39,
+        40, 41, 42, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 59, 60, 61,
+    ])
 }
 pub fn xi_replies() -> MinorSet {
     set(&[5, 10, 11, 12, 27, 29, 30, 33, 35])
@@ -459,7 +483,9 @@ pub fn shape_window_read(minor: u8) -> bool {
 }
 
 pub fn sync_allowed() -> MinorSet {
-    set(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])
+    set(&[
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+    ])
 }
 pub fn sync_replies() -> MinorSet {
     set(&[0, 1, 5, 10, 13, 18])
@@ -515,7 +541,29 @@ pub fn generic_event_allow(ext: &str, evtype: u16) -> Option<bool> {
     match ext {
         "XInputExtension" => Some(matches!(
             evtype,
-            1 | 2 | 3 | 4 | 5 | 6 | 11 | 12 | 15 | 16 | 17 | 22 | 23 | 24 | 18 | 19 | 20 | 21 | 25 | 26 | 27 | 28 | 29 | 30
+            1 | 2
+                | 3
+                | 4
+                | 5
+                | 6
+                | 11
+                | 12
+                | 15
+                | 16
+                | 17
+                | 22
+                | 23
+                | 24
+                | 18
+                | 19
+                | 20
+                | 21
+                | 25
+                | 26
+                | 27
+                | 28
+                | 29
+                | 30
         )),
         "Present" => Some(true),
         "DAMAGE" => Some(true),
@@ -525,9 +573,22 @@ pub fn generic_event_allow(ext: &str, evtype: u16) -> Option<bool> {
 
 // -- XInput2 event masks ---------------------------------------------------
 
-pub const XI_TAP_MASK: u32 = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 13)
-    | (1 << 14) | (1 << 15) | (1 << 16) | (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20)
-    | (1 << 22) | (1 << 23) | (1 << 24);
+pub const XI_TAP_MASK: u32 = (1 << 2)
+    | (1 << 3)
+    | (1 << 4)
+    | (1 << 5)
+    | (1 << 6)
+    | (1 << 13)
+    | (1 << 14)
+    | (1 << 15)
+    | (1 << 16)
+    | (1 << 17)
+    | (1 << 18)
+    | (1 << 19)
+    | (1 << 20)
+    | (1 << 22)
+    | (1 << 23)
+    | (1 << 24);
 pub const XI_CROSSING_FOCUS_MASK: u32 = (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10);
 pub const XI_RAW_MOTION_MASK: u32 = 1 << 17;
 pub const XI_TAP_EXCEPT_RAW_MOTION: u32 = XI_TAP_MASK & !XI_RAW_MOTION_MASK;

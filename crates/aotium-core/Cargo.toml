@@ -33,10 +33,12 @@ rodio = { version = "0.23", default-features = false, features = ["playback", "v
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Linux sandbox: the vendored bwrap-rs core (see vendor/bwrap-rs/VENDORED.md).
+# Linux sandbox: the vendored bwrap-rs core (see vendor/bwrap-rs/VENDORED.md),
+# and the policy-enforcing X11 filter that sits in front of the host display.
 [target.'cfg(target_os = "linux")'.dependencies]
 bwrap-core = { path = "../../vendor/bwrap-rs/crates/bwrap-core" }
 bwrap-sys = { path = "../../vendor/bwrap-rs/crates/bwrap-sys" }
+aotium-xfilter = { path = "../aotium-xfilter" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [

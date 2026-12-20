@@ -78,12 +78,7 @@ pub fn read_xauth(path: &Path) -> Vec<Entry> {
 /// `xauth add :N` writes and what libXau looks for when a client connects over
 /// the unix socket.  The file is created 0600 if it is not there: it holds the
 /// credential for the display the filtered clients use.
-pub fn write_xauth_entry(
-    path: &Path,
-    number: &str,
-    name: &[u8],
-    data: &[u8],
-) -> io::Result<()> {
+pub fn write_xauth_entry(path: &Path, number: &str, name: &[u8], data: &[u8]) -> io::Result<()> {
     let address = hostname();
     let mut entry = Vec::new();
     entry.extend_from_slice(&XAUTH_LOCAL.to_be_bytes());
@@ -125,6 +120,18 @@ pub fn display_number(display: &str) -> &str {
         .split('.')
         .next()
         .unwrap_or(display)
+}
+
+/// Reuse the cookie for `display_number` in `auth_path`, or mint one and write
+/// it there.  Used for the proxy's private display: the launcher mints before
+/// the sandbox is built, so the file exists by the time it is mounted.
+pub fn ensure_cookie(auth_path: &Path, display_number: &str) -> io::Result<Vec<u8>> {
+    if let Some(cookie) = cookies_for(auth_path, display_number).into_iter().next() {
+        return Ok(cookie);
+    }
+    let cookie = random_cookie()?;
+    write_xauth_entry(auth_path, display_number, COOKIE_NAME, &cookie)?;
+    Ok(cookie.to_vec())
 }
 
 /// 16 random bytes for a fresh MIT-MAGIC-COOKIE-1, from the kernel CSPRNG.

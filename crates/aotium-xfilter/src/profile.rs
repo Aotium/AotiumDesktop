@@ -115,7 +115,11 @@ impl Profile {
     /// a *trusted* application's windows: readable, capturable, writable.
     pub fn forget_range(&self, base: u32, mask: u32) {
         let mut inner = self.inner.lock().unwrap();
-        if let Some(pos) = inner.ranges.iter().position(|&(b, m)| b == base && m == mask) {
+        if let Some(pos) = inner
+            .ranges
+            .iter()
+            .position(|&(b, m)| b == base && m == mask)
+        {
             inner.ranges.remove(pos);
         }
     }
@@ -151,7 +155,15 @@ impl Profile {
     // -- the own-window model ---------------------------------------------
 
     /// A window the application just created.
-    pub fn note_window(&self, window: u32, parent: u32, width: u16, height: u16, override_redirect: bool, root: u32) {
+    pub fn note_window(
+        &self,
+        window: u32,
+        parent: u32,
+        width: u16,
+        height: u16,
+        override_redirect: bool,
+        root: u32,
+    ) {
         let mut inner = self.inner.lock().unwrap();
         Self::forget_locked(&mut inner, window);
         inner.windows.insert(
@@ -187,7 +199,13 @@ impl Profile {
     pub fn note_mapped(&self, window: u32, mapped: bool, subwindows: bool) {
         let mut inner = self.inner.lock().unwrap();
         let targets: Vec<u32> = if subwindows {
-            inner.children.get(&window).cloned().unwrap_or_default().into_iter().collect()
+            inner
+                .children
+                .get(&window)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .collect()
         } else {
             vec![window]
         };

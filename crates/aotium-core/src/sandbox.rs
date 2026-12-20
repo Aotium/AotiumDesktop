@@ -7,6 +7,11 @@
 //! re-executes its own executable with [`HELPER_ARG`], and that fresh,
 //! single-threaded helper builds and enters the sandbox.
 //!
+//! On an X11 host the helper also starts the policy-enforcing X11 filter
+//! ([`X11_FILTER_ARG`], a host-side sibling of the helper): the sandbox gets
+//! only the filter's private socket and a freshly minted cookie, never the
+//! host display's own socket or cookie.
+//!
 //! Networking is deliberately left in the host namespace: Minecraft's LAN
 //! discovery and multiplayer servers need the normal network. Filesystem access
 //! is restricted to the game's assets, libraries, the selected version folder,
@@ -35,10 +40,9 @@ use bwrap_sys::fd::FdTable;
 /// helper process. It is handled before GPUI and every other thread start.
 pub const HELPER_ARG: &str = "--aotium-bwrap-helper";
 
-/// Marker argument gamescope passes to stage one of the helper. It must not
-/// start with `-`: gamescope reparses its argv with getopt after `--`, and a
-/// leading-dash child argument is rejected as an unknown gamescope option.
-const GAMESCOPE_HELPER_ARG: &str = "aotium-gamescope-helper";
+/// Internal argv marker that turns the launcher executable into the X11 filter
+/// (`xfilter`) proxy process, a host-side sibling of the sandbox helper.
+pub const X11_FILTER_ARG: &str = "--aotium-xfilter";
 
 /// Every diagnostic the helper prints starts with this. The launcher forwards
 /// only these lines into the log pane and the log file: the game's own stderr
@@ -191,8 +195,15 @@ struct AudioPlan {
 struct DisplayPlan {
     wayland_host: Option<PathBuf>,
     wayland_display: Option<OsString>,
+    /// Host path of the X11 socket to bind. For the host plan this is the real
+    /// display socket or the private filter socket once the helper replaces the
+    /// plan; for the filter path it is the proxy's listening socket.
     x11_host: Option<PathBuf>,
+    /// DISPLAY value handed to the sandboxed client.
     x11_display: Option<OsString>,
+    /// Path inside the sandbox the socket is bind-mounted at. `None` means
+    /// the same path as `x11_host` (the host display's own path).
+    x11_sandbox_path: Option<PathBuf>,
     xauthority: Option<PathBuf>,
 }
 
@@ -203,10 +214,13 @@ struct Request {
     /// the bridge is missing instead of silently launching a silent game.
     with_audio: bool,
     /// Block connections to abstract Unix sockets created outside this Landlock
-    /// domain. Used for the private-Xwayland path so the host X server's
-    /// abstract socket cannot be reached; direct host-X11 fallback leaves it
-    /// off because it needs that socket.
+    /// domain. Used for the private-X11 path so the host X server's abstract
+    /// socket cannot be reached; the direct host-X11 fallback leaves it off.
     isolate_abstract_unix: bool,
+    /// Put the game's X11 connection behind the policy-enforcing proxy. The
+    /// helper starts the proxy and replaces `display` with its private socket
+    /// and cookie before building the sandbox.
+    xfilter: bool,
     root: PathBuf,
     version: OsString,
     cwd: PathBuf,
@@ -252,91 +266,119 @@ pub fn run_helper_if_requested() -> Option<i32> {
     if program.as_deref() == Some(OsStr::new(HELPER_ARG)) {
         return Some(run_helper());
     }
-    // Gamescope cannot set argv[0] for its child, so it starts the launcher
-    // binary with the marker as the first argument. Clean the environment and
-    // re-exec with the marker as argv[0] before bwrap mounts /proc, keeping
-    // `/proc/1/cmdline` and `/proc/1/environ` identical to the direct path.
-    if argv.next().as_deref() == Some(OsStr::new(GAMESCOPE_HELPER_ARG)) {
-        return Some(run_gamescope_helper());
+    if program.as_deref() == Some(OsStr::new(X11_FILTER_ARG)) {
+        return Some(run_xfilter_helper());
     }
     None
 }
 
-/// Stage one of the Gamescope launch: strip the host environment, replace the
-/// host display plan with Gamescope's private Xwayland, then re-exec the helper
-/// with [`HELPER_ARG`] as argv[0]. The request moves across the exec through a
-/// memfd on stdin, so no command-line argument carries the game command.
-fn run_gamescope_helper() -> i32 {
+/// Arguments passed to the X11 filter proxy process on its stdin.
+struct XfilterRequest {
+    /// The real display to forward to (`":0"` or `"host:0"`).
+    upstream_display: OsString,
+    /// Authority file holding the cookie for the upstream display.
+    upstream_auth: Option<PathBuf>,
+    /// Host path the proxy is to listen on.
+    listen_path: PathBuf,
+    /// The cookie clients must present (minted by the sandbox helper).
+    client_cookie: Vec<u8>,
+}
+
+fn encode_xfilter_request(request: &XfilterRequest) -> Vec<u8> {
+    let mut out = Vec::new();
+    encode_os(&mut out, &request.upstream_display);
+    encode_os(
+        &mut out,
+        request
+            .upstream_auth
+            .as_deref()
+            .map_or(OsStr::new(""), Path::as_os_str),
+    );
+    encode_os(&mut out, request.listen_path.as_os_str());
+    out.extend_from_slice(&(request.client_cookie.len() as u32).to_le_bytes());
+    out.extend_from_slice(&request.client_cookie);
+    out
+}
+
+fn parse_xfilter_request(bytes: &[u8]) -> Result<XfilterRequest, String> {
+    let mut pos = 0usize;
+    let upstream_display = take_os(bytes, &mut pos)?;
+    let upstream_auth = optional_path(take_os(bytes, &mut pos)?);
+    let listen_path = PathBuf::from(take_os(bytes, &mut pos)?);
+    let len_raw = take_bytes(bytes, &mut pos, 4)?;
+    let len = u32::from_le_bytes([len_raw[0], len_raw[1], len_raw[2], len_raw[3]]) as usize;
+    let client_cookie = take_bytes(bytes, &mut pos, len)?.to_vec();
+    Ok(XfilterRequest {
+        upstream_display,
+        upstream_auth,
+        listen_path,
+        client_cookie,
+    })
+}
+
+/// The X11 filter proxy process: a re-exec of the launcher binary that runs on
+/// the host, outside the sandbox, and holds the real display cookie.
+///
+/// It is spawned by the sandbox helper, so its lifetime is tied to the game
+/// (the helper is the sandbox's monitor and lives until the sandbox is gone);
+/// a parent-death signal guarantees it cannot outlive the helper.
+fn run_xfilter_helper() -> i32 {
     if let Err(error) = hide_helper_process() {
         return refuse_when_helper_cannot_hide(error);
     }
-    let mut request_bytes = Vec::new();
-    if let Err(error) = std::io::stdin().read_to_end(&mut request_bytes) {
-        eprintln!("{HELPER_DIAGNOSTIC_PREFIX}reading the helper request: {error}");
+    let mut bytes = Vec::new();
+    if let Err(error) = std::io::stdin().read_to_end(&mut bytes) {
+        eprintln!("{HELPER_DIAGNOSTIC_PREFIX}xfilter: reading the filter request: {error}");
         return 2;
     }
-    let (mut request, request_len) = match parse_request(&request_bytes) {
-        Ok(parsed) => parsed,
+    let request = match parse_xfilter_request(&bytes) {
+        Ok(request) => request,
         Err(error) => {
-            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}parsing the helper request: {error}");
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}xfilter: parsing the filter request: {error}");
             return 2;
         }
     };
-    // The audio entry script (if any) follows the request; it has to survive the
-    // re-encode below, or the gamescope path would launch the game with a shell
-    // reading an empty stdin.
-    let entry_script = request_bytes[request_len..].to_vec();
-    let display = match std::env::var_os("DISPLAY") {
-        Some(display) if !display.is_empty() => display,
-        _ => {
+    let prepared = match aotium_xfilter::server::prepare(&aotium_xfilter::server::Options {
+        upstream_display: request.upstream_display.to_string_lossy().into_owned(),
+        upstream_auth: request.upstream_auth.clone(),
+        allow_empty_auth: true,
+        enforce: true,
+        gate: aotium_xfilter::judge::Gate::Deny,
+    }) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}xfilter: {error}");
+            return 1;
+        }
+    };
+    let listener = match aotium_xfilter::socket::listen_at(&request.listen_path) {
+        Ok(listener) => listener,
+        Err(error) => {
             eprintln!(
-                "{HELPER_DIAGNOSTIC_PREFIX}finding the gamescope display: DISPLAY is not set"
+                "{HELPER_DIAGNOSTIC_PREFIX}xfilter: listening on {}: {error}",
+                request.listen_path.display()
             );
-            return 2;
+            return 1;
         }
     };
-    let Some(socket) = x11_socket_for(&display) else {
-        eprintln!(
-            "{HELPER_DIAGNOSTIC_PREFIX}finding the gamescope display: its X11 socket is missing"
-        );
-        return 2;
-    };
-    request.display = private_gamescope_display(socket);
-    let mut encoded = encode_request(&request);
-    encoded.extend_from_slice(&entry_script);
-    let file = match create_config_memfd(&encoded) {
-        Ok(file) => file,
+    eprintln!(
+        "{HELPER_DIAGNOSTIC_PREFIX}xfilter: listening on {}, forwarding to {} ({})",
+        request.listen_path.display(),
+        request.upstream_display.to_string_lossy(),
+        aotium_xfilter::server::format_opcodes(&prepared.extension_opcodes)
+    );
+    match aotium_xfilter::server::serve(
+        listener,
+        prepared,
+        request.client_cookie,
+        true,
+        aotium_xfilter::judge::Gate::Deny,
+    ) {
+        Ok(()) => 0,
         Err(error) => {
-            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}creating the helper config memfd: {error}");
-            return 2;
+            eprintln!("{HELPER_DIAGNOSTIC_PREFIX}xfilter: {error}");
+            1
         }
-    };
-    let version = request.version.to_string_lossy();
-    let env = sanitized_env(&request.root, &version, &request.display, &request.audio);
-    let mut command = Command::new("/proc/self/exe");
-    command.arg0(HELPER_ARG);
-    command.env_clear();
-    command.envs(env);
-    command.stdin(Stdio::from(file));
-    let error = command.exec();
-    eprintln!("{HELPER_DIAGNOSTIC_PREFIX}re-executing the sandbox helper: {error}");
-    1
-}
-
-/// Replace whatever host display the launcher passed with the private Xwayland
-/// Gamescope put in this process's environment. Host X11/Wayland fields and the
-/// host Xauthority are dropped; the private audio bridge is tracked separately
-/// in [`Request::audio`].
-fn private_gamescope_display(socket: PathBuf) -> DisplayPlan {
-    DisplayPlan {
-        wayland_host: None,
-        wayland_display: None,
-        // Point libxcb at the filesystem socket directly. Without this it tries
-        // the abstract socket first; the Landlock scope below rejects that
-        // with EPERM and libxcb does not retry the filesystem path on EPERM.
-        x11_display: Some(socket.as_os_str().to_os_string()),
-        x11_host: Some(socket),
-        xauthority: None,
     }
 }
 
@@ -366,6 +408,7 @@ fn encode_request(request: &Request) -> Vec<u8> {
     out.push(u8::from(request.die_with_parent));
     out.push(u8::from(request.with_audio));
     out.push(u8::from(request.isolate_abstract_unix));
+    out.push(u8::from(request.xfilter));
     encode_os(&mut out, request.root.as_os_str());
     encode_os(&mut out, &request.version);
     encode_os(&mut out, request.cwd.as_os_str());
@@ -390,6 +433,14 @@ fn encode_request(request: &Request) -> Vec<u8> {
         request
             .display
             .x11_host
+            .as_deref()
+            .map_or(OsStr::new(""), Path::as_os_str),
+    );
+    encode_os(
+        &mut out,
+        request
+            .display
+            .x11_sandbox_path
             .as_deref()
             .map_or(OsStr::new(""), Path::as_os_str),
     );
@@ -458,12 +509,17 @@ fn parse_request(bytes: &[u8]) -> Result<(Request, usize), String> {
         .first()
         .ok_or_else(|| "sandbox helper: truncated request".to_string())?
         != 0;
+    let xfilter = *take_bytes(bytes, &mut pos, 1)?
+        .first()
+        .ok_or_else(|| "sandbox helper: truncated request".to_string())?
+        != 0;
     let root = PathBuf::from(take_os(bytes, &mut pos)?);
     let version = take_os(bytes, &mut pos)?;
     let cwd = PathBuf::from(take_os(bytes, &mut pos)?);
     let wayland_host = optional_path(take_os(bytes, &mut pos)?);
     let wayland_display = optional_os(take_os(bytes, &mut pos)?);
     let x11_host = optional_path(take_os(bytes, &mut pos)?);
+    let x11_sandbox_path = optional_path(take_os(bytes, &mut pos)?);
     let xauthority = optional_path(take_os(bytes, &mut pos)?);
     let host_pulse_host = optional_path(take_os(bytes, &mut pos)?);
     let host_pulse_cookie = optional_path(take_os(bytes, &mut pos)?);
@@ -480,6 +536,7 @@ fn parse_request(bytes: &[u8]) -> Result<(Request, usize), String> {
             die_with_parent,
             with_audio,
             isolate_abstract_unix,
+            xfilter,
             root,
             version,
             cwd,
@@ -488,6 +545,7 @@ fn parse_request(bytes: &[u8]) -> Result<(Request, usize), String> {
                 wayland_display,
                 x11_host,
                 x11_display: None,
+                x11_sandbox_path,
                 xauthority,
             },
             audio: AudioPlan {
@@ -718,6 +776,158 @@ fn create_private_audio_dir() -> Option<PathBuf> {
     None
 }
 
+/// A running X11 filter proxy, owned by the sandbox helper for the life of the
+/// sandbox. Dropping it kills the proxy and removes its private directory
+/// (socket and client cookie); the helper exits with the sandbox, and the
+/// parent-death signal guarantees the proxy cannot outlive it.
+struct XfilterProxy {
+    child: Child,
+    dir: PathBuf,
+    host_socket: PathBuf,
+    sandbox_socket: PathBuf,
+    auth_path: PathBuf,
+    display: OsString,
+}
+
+impl Drop for XfilterProxy {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The sandbox path at which the filter's private socket is mounted, and the
+/// DISPLAY value the game is given. A path-style DISPLAY makes libxcb connect
+/// to the filesystem socket directly instead of trying the abstract socket
+/// first (the abstract scope below would reject that with EPERM).
+const XFILTER_SANDBOX_SOCKET: &str = "/tmp/.X11-unix/X21";
+const XFILTER_DISPLAY: &str = "/tmp/.X11-unix/X21";
+
+fn create_xfilter_dir() -> Option<PathBuf> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let pid = std::process::id();
+    for attempt in 0..16u32 {
+        let dir = PathBuf::from(format!("/tmp/aotium-xfilter-{pid}-{nanos}-{attempt}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Some(dir),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Start the X11 filter proxy for the upstream display in `host`.
+///
+/// The proxy runs as a separate, non-dumpable process (a re-exec of this
+/// launcher binary with [`X11_FILTER_ARG`]); it holds the real display cookie
+/// and listens on a private socket in a 0700 directory. The sandbox is then
+/// given that socket and a freshly minted cookie instead of the host's own
+/// display and cookie -- so the game's only route to X11 is the filter.
+fn start_xfilter_proxy(host: &DisplayPlan) -> Result<XfilterProxy, String> {
+    let upstream_display = host
+        .x11_display
+        .clone()
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("DISPLAY"))
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "the host display has no DISPLAY name".to_string())?;
+    let upstream_auth = host.xauthority.clone();
+
+    let dir =
+        create_xfilter_dir().ok_or_else(|| "cannot create the xfilter directory".to_string())?;
+    let host_socket = dir.join("X21");
+    let auth_path = dir.join("Xauthority");
+
+    // The client cookie: written for display number 0 (what libxcb derives
+    // from a path-style DISPLAY) and for the number a ":21" display would use.
+    let cookie = aotium_xfilter::xauth::ensure_cookie(&auth_path, "0")
+        .map_err(|error| format!("minting the client cookie: {error}"))?;
+    aotium_xfilter::xauth::write_xauth_entry(
+        &auth_path,
+        "21",
+        aotium_xfilter::xauth::COOKIE_NAME,
+        &cookie,
+    )
+    .map_err(|error| format!("writing the client cookie: {error}"))?;
+
+    let request = encode_xfilter_request(&XfilterRequest {
+        upstream_display: upstream_display.clone(),
+        upstream_auth,
+        listen_path: host_socket.clone(),
+        client_cookie: cookie.clone(),
+    });
+
+    let mut command = Command::new("/proc/self/exe");
+    command.arg0(X11_FILTER_ARG);
+    command.env_clear();
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit());
+    // SAFETY: pre_exec runs between fork and exec; prctl is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(format!("cannot start the xfilter proxy: {error}"));
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        if let Err(error) = stdin.write_all(&request) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(format!(
+                "cannot send the request to the xfilter proxy: {error}"
+            ));
+        }
+    }
+
+    // Wait for the listener to appear (bind + listen happen in one call, so
+    // the socket file existing means it is accepting).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if host_socket.exists() {
+            break;
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(format!(
+                "the xfilter proxy exited before listening ({status})"
+            ));
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err("the xfilter proxy did not start listening".to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    Ok(XfilterProxy {
+        child,
+        dir,
+        host_socket,
+        sandbox_socket: PathBuf::from(XFILTER_SANDBOX_SOCKET),
+        auth_path,
+        display: OsString::from(XFILTER_DISPLAY),
+    })
+}
+
 fn run_helper() -> i32 {
     if let Err(error) = hide_helper_process() {
         return refuse_when_helper_cannot_hide(error);
@@ -745,6 +955,42 @@ fn run_helper() -> i32 {
     if let Some(bridge) = &bridge {
         request.audio_fifo_host = Some(bridge.fifo.clone());
     }
+    // Put the game's X11 connection behind the filter when this launch asked
+    // for it and the host display is X11 (Wayland has no global capture or
+    // input-injection surface, so the Wayland socket path is already safe).
+    let _xfilter_proxy = if request.xfilter
+        && request.display.wayland_host.is_none()
+        && request.display.x11_host.is_some()
+    {
+        match start_xfilter_proxy(&request.display) {
+            Ok(proxy) => {
+                // The sandboxed game sees only the proxy's socket and its
+                // freshly minted cookie; the host's own display socket and
+                // cookie stay out of the sandbox. Abstract-socket scoping
+                // blocks the host's @/tmp/.X11-unix/X0 as a second route.
+                request.isolate_abstract_unix = true;
+                request.display = DisplayPlan {
+                    wayland_host: None,
+                    wayland_display: None,
+                    x11_host: Some(proxy.host_socket.clone()),
+                    x11_display: Some(proxy.display.clone()),
+                    x11_sandbox_path: Some(proxy.sandbox_socket.clone()),
+                    xauthority: Some(proxy.auth_path.clone()),
+                };
+                // The sandboxed process inherits this process's environment
+                // (Config has no env ops of its own). Point it at the proxy.
+                std::env::set_var("DISPLAY", &proxy.display);
+                std::env::set_var("XAUTHORITY", "/tmp/.aotium-runtime/Xauthority");
+                Some(proxy)
+            }
+            Err(error) => {
+                eprintln!("{HELPER_DIAGNOSTIC_PREFIX}xfilter: {error}");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
     // The stdin pipe carried the request. Replace it before bwrap starts: with
     // the entry script when audio is bridged, with a quiet /dev/null otherwise.
     let script = if bridge.is_some() { entry_script } else { &[] };
@@ -843,7 +1089,7 @@ pub fn abstract_unix_socket_isolation_supported() -> Result<(), std::io::Error> 
 
 /// Restrict this process and its descendants from connecting to abstract Unix
 /// sockets created outside its Landlock domain. Filesystem Unix sockets are
-/// unaffected, so the mounted private Xwayland/audio sockets still work while
+/// unaffected, so the mounted private display/audio sockets still work while
 /// the host X server's abstract socket is denied.
 fn restrict_abstract_unix_sockets() -> Result<(), String> {
     let fd = create_abstract_socket_ruleset()
@@ -1387,13 +1633,19 @@ fn push_display_mounts(
         )?;
     }
 
-    // X11 fallback: only the one display socket and its authority cookie.
+    // X11: the one display socket and its authority cookie. `x11_sandbox_path`
+    // is where the socket is mounted inside the sandbox (the proxy's private
+    // socket lives elsewhere on the host); for the direct path it is the same
+    // path as the host socket.
     if let Some(socket) = &display.x11_host {
-        push_dir(ops, Path::new("/tmp/.X11-unix"), 0o1777)?;
+        let dest = display.x11_sandbox_path.as_deref().unwrap_or(socket);
+        if let Some(parent) = dest.parent() {
+            push_dir(ops, parent, 0o1777)?;
+        }
         push_bind_required(
             ops,
             socket,
-            socket,
+            dest,
             BindKind::ReadWrite,
             "the X11 display socket",
         )?;
@@ -2068,6 +2320,7 @@ pub fn wrapped_command(
     cwd: &Path,
     die_with_parent: bool,
     with_audio: bool,
+    use_xfilter: bool,
 ) -> (Command, Vec<u8>) {
     let plan = detect_display_plan();
     let audio = if with_audio {
@@ -2079,6 +2332,7 @@ pub fn wrapped_command(
         die_with_parent,
         with_audio,
         isolate_abstract_unix: false,
+        xfilter: use_xfilter,
         root: absolute(root),
         version: OsString::from(version),
         cwd: absolute(cwd),
@@ -2115,179 +2369,6 @@ pub fn wrapped_command(
     ));
     command.stdin(Stdio::piped());
     (command, config)
-}
-
-/// Build the command that runs Gamescope on the host and launches the sandbox
-/// helper as its private Xwayland child.
-///
-/// Gamescope itself keeps the trimmed host display environment (it is the
-/// trusted display proxy outside bwrap). The helper later re-executes itself
-/// with only the private `DISPLAY` and the sandbox environment, so the game
-/// never receives the host X11/Wayland socket or Xauthority.
-pub struct GamescopeLaunch<'a> {
-    pub helper: &'a Path,
-    pub gamescope: &'a Path,
-    pub root: &'a Path,
-    pub version: &'a str,
-    pub exe: &'a Path,
-    pub args: &'a [String],
-    pub cwd: &'a Path,
-    pub die_with_parent: bool,
-    pub with_audio: bool,
-    pub width: u32,
-    pub height: u32,
-}
-
-pub fn wrapped_gamescope_command(
-    launch: GamescopeLaunch<'_>,
-) -> crate::error::Result<(Command, Vec<u8>)> {
-    if let Err(error) = abstract_unix_socket_isolation_supported() {
-        return Err(crate::error::Error::missing(
-            t!("core_launch_014", detail = error).to_string(),
-        ));
-    }
-    let plan = detect_display_plan();
-    let Some(backend) = gamescope_backend(&plan) else {
-        return Err(crate::error::Error::missing(
-            t!("core_launch_013").to_string(),
-        ));
-    };
-    let audio = if launch.with_audio {
-        detect_audio_plan()
-    } else {
-        AudioPlan::default()
-    };
-    let request = Request {
-        die_with_parent: launch.die_with_parent,
-        with_audio: launch.with_audio,
-        isolate_abstract_unix: true,
-        root: absolute(launch.root),
-        version: OsString::from(launch.version),
-        cwd: absolute(launch.cwd),
-        display: DisplayPlan {
-            x11_display: plan.x11_display.clone(),
-            ..plan.clone()
-        },
-        audio,
-        audio_fifo_host: None,
-        exe: absolute(launch.exe).into_os_string(),
-        args: launch.args.iter().map(OsString::from).collect(),
-    };
-    let mut config = encode_request(&request);
-    if request.with_audio {
-        config.extend_from_slice(&audio_entry_script(
-            &request.cwd,
-            &request.exe,
-            &request.args,
-        ));
-    }
-    let command = gamescope_command(
-        launch.helper,
-        launch.gamescope,
-        &plan,
-        backend,
-        launch.cwd,
-        launch.width,
-        launch.height,
-    );
-    Ok((command, config))
-}
-
-/// Pick the Gamescope backend for this host session.
-///
-/// Gamescope 3.17 has no `x11` backend; nested X11 windows go through SDL.
-/// Passing the removed name makes gamescope exit before starting the helper,
-/// which looks like the game crashing with no log.
-fn gamescope_backend(plan: &DisplayPlan) -> Option<&'static str> {
-    if plan.wayland_host.is_some() {
-        Some("wayland")
-    } else if plan.x11_host.is_some() {
-        Some("sdl")
-    } else {
-        None
-    }
-}
-
-/// Assemble the Gamescope argv and host environment from a resolved host plan.
-fn gamescope_command(
-    helper: &Path,
-    gamescope: &Path,
-    plan: &DisplayPlan,
-    backend: &str,
-    cwd: &Path,
-    width: u32,
-    height: u32,
-) -> Command {
-    let mut command = Command::new(absolute(gamescope));
-    command.env_clear();
-    command.envs(gamescope_env(plan));
-    // Games that lock the pointer by hiding it and recentering it (Minecraft's
-    // GLFW and SDL3 mouse helpers both do this) break when Gamescope keeps the
-    // host pointer absolute: each recenter is immediately undone by the next
-    // absolute position, so the camera snaps back. Always use the host's
-    // relative mouse mode while the nested session is focused.
-    command
-        .arg("--backend")
-        .arg(backend)
-        .arg("--force-grab-cursor")
-        .arg("-W")
-        .arg(width.to_string())
-        .arg("-H")
-        .arg(height.to_string())
-        .arg("-w")
-        .arg(width.to_string())
-        .arg("-h")
-        .arg(height.to_string())
-        .arg("--")
-        .arg(absolute(helper))
-        .arg(GAMESCOPE_HELPER_ARG);
-    command.current_dir(cwd);
-    command.stdin(Stdio::piped());
-    command
-}
-
-/// The minimal host environment Gamescope needs to open a nested window. It is
-/// outside the sandbox and talks to the host compositor/X server; the helper
-/// re-exec drops this environment before bwrap starts.
-fn gamescope_env(plan: &DisplayPlan) -> Vec<(OsString, OsString)> {
-    let mut env: Vec<(OsString, OsString)> = Vec::new();
-    let pair = |name: &str, value: &OsStr| (OsString::from(name), value.to_os_string());
-    env.push(pair("PATH", OsStr::new("/usr/local/bin:/usr/bin:/bin")));
-    for name in [
-        "HOME",
-        "XDG_RUNTIME_DIR",
-        "XDG_CONFIG_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_DATA_HOME",
-        "TMPDIR",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TZ",
-    ] {
-        if let Some(value) = std::env::var_os(name) {
-            env.push((OsString::from(name), value));
-        }
-    }
-    if std::env::var_os("LANG").is_none() && std::env::var_os("LC_ALL").is_none() {
-        env.push(pair("LANG", OsStr::new("C.UTF-8")));
-    }
-    if plan.wayland_host.is_some() {
-        if let Some(display) = &plan.wayland_display {
-            env.push((OsString::from("WAYLAND_DISPLAY"), display.clone()));
-        }
-    } else if plan.x11_host.is_some() {
-        if let Some(display) = &plan.x11_display {
-            env.push((OsString::from("DISPLAY"), display.clone()));
-        }
-        if let Some(authority) = &plan.xauthority {
-            env.push((
-                OsString::from("XAUTHORITY"),
-                authority.as_os_str().to_os_string(),
-            ));
-        }
-    }
-    env
 }
 
 /// Find the host PID of the spawned JVM among the helper's descendants.
@@ -2585,6 +2666,7 @@ mod tests {
             die_with_parent: false,
             with_audio: false,
             isolate_abstract_unix: false,
+            xfilter: false,
             root: root.clone(),
             version: OsString::from("1.21.1"),
             cwd: root.join("versions/1.21.1"),
@@ -2731,6 +2813,7 @@ mod tests {
             die_with_parent: false,
             with_audio: true,
             isolate_abstract_unix: true,
+            xfilter: false,
             root: PathBuf::from("/root"),
             version: OsString::from("1.21.1"),
             cwd: PathBuf::from("/root/versions/1.21.1"),
@@ -2777,6 +2860,7 @@ mod tests {
             die_with_parent: false,
             with_audio: false,
             isolate_abstract_unix: false,
+            xfilter: false,
             root: root.clone(),
             version: OsString::from("1.21.1"),
             cwd: root.join("versions/1.21.1"),
@@ -2898,6 +2982,7 @@ mod tests {
             die_with_parent: false,
             with_audio: false,
             isolate_abstract_unix: false,
+            xfilter: false,
             root: root.clone(),
             version: OsString::from("1.21.1"),
             cwd: root.join("versions/1.21.1"),
@@ -3074,117 +3159,91 @@ mod tests {
     }
 
     #[test]
-    fn a_gamescope_display_replaces_the_host_display() {
-        let display = private_gamescope_display(PathBuf::from("/tmp/.X11-unix/X7"));
-        assert!(display.wayland_host.is_none());
-        assert!(display.wayland_display.is_none());
-        assert!(display.xauthority.is_none());
-        assert_eq!(
-            display.x11_host.as_deref(),
-            Some(Path::new("/tmp/.X11-unix/X7"))
+    fn the_helper_request_carries_the_xfilter_flag_and_sandbox_path() {
+        let request = Request {
+            die_with_parent: false,
+            with_audio: false,
+            isolate_abstract_unix: false,
+            xfilter: true,
+            root: PathBuf::from("/game"),
+            version: OsString::from("1.21.1"),
+            cwd: PathBuf::from("/game/versions/1.21.1"),
+            display: DisplayPlan {
+                x11_host: Some(PathBuf::from("/tmp/aotium-xfilter-1/X21")),
+                x11_sandbox_path: Some(PathBuf::from("/tmp/.X11-unix/X21")),
+                xauthority: Some(PathBuf::from("/tmp/aotium-xfilter-1/Xauthority")),
+                ..DisplayPlan::default()
+            },
+            audio: AudioPlan::default(),
+            audio_fifo_host: None,
+            exe: OsString::from("/jdk/bin/java"),
+            args: vec![OsString::from("-version")],
+        };
+        let encoded = encode_request(&request);
+        let (parsed, _) = parse_request(&encoded).unwrap();
+        assert!(
+            parsed.xfilter,
+            "the xfilter flag must survive the request encoding"
         );
         assert_eq!(
-            display.x11_display.as_deref(),
-            Some(OsStr::new("/tmp/.X11-unix/X7"))
+            parsed.display.x11_sandbox_path.as_deref(),
+            Some(Path::new("/tmp/.X11-unix/X21"))
+        );
+        assert_eq!(
+            parsed.display.x11_host.as_deref(),
+            Some(Path::new("/tmp/aotium-xfilter-1/X21"))
         );
     }
 
     #[test]
-    fn the_gamescope_command_keeps_game_arguments_out_of_its_argv() {
-        let plan = DisplayPlan {
-            x11_host: Some(PathBuf::from("/tmp/.X11-unix/X0")),
-            x11_display: Some(OsString::from(":0")),
-            xauthority: Some(PathBuf::from("/home/user/.Xauthority")),
+    fn xfilter_request_round_trips() {
+        let request = XfilterRequest {
+            upstream_display: OsString::from(":0"),
+            upstream_auth: Some(PathBuf::from("/home/user/.Xauthority")),
+            listen_path: PathBuf::from("/tmp/aotium-xfilter-1/X21"),
+            client_cookie: vec![0xAB; 16],
+        };
+        let encoded = encode_xfilter_request(&request);
+        let parsed = parse_xfilter_request(&encoded).unwrap();
+        assert_eq!(parsed.upstream_display, request.upstream_display);
+        assert_eq!(parsed.upstream_auth, request.upstream_auth);
+        assert_eq!(parsed.listen_path, request.listen_path);
+        assert_eq!(parsed.client_cookie, request.client_cookie);
+
+        let bare = XfilterRequest {
+            upstream_display: OsString::from(":0"),
+            upstream_auth: None,
+            listen_path: PathBuf::from("/tmp/x"),
+            client_cookie: vec![1, 2, 3],
+        };
+        let parsed = parse_xfilter_request(&encode_xfilter_request(&bare)).unwrap();
+        assert!(parsed.upstream_auth.is_none());
+        assert_eq!(parsed.client_cookie, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn the_filter_socket_is_mounted_at_the_sandbox_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host_socket = tmp.path().join("X21");
+        let host_auth = tmp.path().join("Xauthority");
+        std::fs::write(&host_socket, b"").unwrap();
+        std::fs::write(&host_auth, b"").unwrap();
+        let display = DisplayPlan {
+            x11_host: Some(host_socket.clone()),
+            x11_sandbox_path: Some(PathBuf::from("/tmp/.X11-unix/X21")),
+            xauthority: Some(host_auth.clone()),
             ..DisplayPlan::default()
         };
-        let command = gamescope_command(
-            Path::new("/data/aotium"),
-            Path::new("/data/dependencies/gamescope/gamescope.AppImage"),
-            &plan,
-            gamescope_backend(&plan).unwrap(),
-            Path::new("/game/versions/v"),
-            1280,
-            720,
-        );
-        let args: Vec<String> = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(
-            args,
-            [
-                "--backend",
-                "sdl",
-                "--force-grab-cursor",
-                "-W",
-                "1280",
-                "-H",
-                "720",
-                "-w",
-                "1280",
-                "-h",
-                "720",
-                "--",
-                "/data/aotium",
-                GAMESCOPE_HELPER_ARG,
-            ]
-        );
-        assert!(
-            !GAMESCOPE_HELPER_ARG.starts_with('-'),
-            "gamescope rejects child arguments that start with '-'"
-        );
-        assert!(
-            !args.iter().any(|arg| arg.contains("accessToken")),
-            "the game argv travels over stdin, not gamescope's command line"
-        );
-        let env: Vec<(String, String)> = command
-            .get_envs()
-            .map(|(name, value)| {
-                (
-                    name.to_string_lossy().into_owned(),
-                    value
-                        .map(|value| value.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                )
-            })
-            .collect();
-        assert!(env
+        let mut ops = Vec::new();
+        push_display_mounts(&mut ops, &tmp.path().join("runtime"), &display).unwrap();
+        let bind = ops
             .iter()
-            .any(|(name, value)| name == "DISPLAY" && value == ":0"));
-        assert!(env.iter().any(|(name, _)| name == "XAUTHORITY"));
-        assert!(!env.iter().any(|(name, _)| name == "WAYLAND_DISPLAY"));
-    }
-
-    #[test]
-    fn a_wayland_host_uses_the_wayland_backend_without_host_x11_vars() {
-        let plan = DisplayPlan {
-            wayland_host: Some(PathBuf::from("/run/user/1000/wayland-0")),
-            wayland_display: Some(OsString::from("wayland-0")),
-            x11_host: Some(PathBuf::from("/tmp/.X11-unix/X0")),
-            x11_display: Some(OsString::from(":0")),
-            xauthority: Some(PathBuf::from("/home/user/.Xauthority")),
-        };
-        let command = gamescope_command(
-            Path::new("/data/aotium"),
-            Path::new("/data/dependencies/gamescope/gamescope.AppImage"),
-            &plan,
-            "wayland",
-            Path::new("/game/versions/v"),
-            854,
-            480,
-        );
-        let args: Vec<String> = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(gamescope_backend(&plan), Some("wayland"));
-        assert!(args.windows(2).any(|pair| pair == ["--backend", "wayland"]));
-        let env: Vec<String> = command
-            .get_envs()
-            .map(|(name, _)| name.to_string_lossy().into_owned())
-            .collect();
-        assert!(env.iter().any(|name| name == "WAYLAND_DISPLAY"));
-        assert!(!env.iter().any(|name| name == "DISPLAY"));
-        assert!(!env.iter().any(|name| name == "XAUTHORITY"));
+            .find_map(|op| match op {
+                SetupOp::Bind { src, dest, .. } => Some((src.to_string(), dest.to_string())),
+                _ => None,
+            })
+            .expect("a bind");
+        assert_eq!(bind.0, host_socket.to_string_lossy());
+        assert_eq!(bind.1, "/tmp/.X11-unix/X21");
     }
 }

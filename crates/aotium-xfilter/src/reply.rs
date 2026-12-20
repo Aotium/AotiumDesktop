@@ -8,7 +8,7 @@
 //! moment a reply-bearing request is refused, because the denial is a
 //! different request from the one the client sent.
 
-use crate::judge::{Answer, PolicyConnection, PointerLayout, Verdict};
+use crate::judge::{Answer, PointerLayout, PolicyConnection, Verdict};
 use crate::policy;
 use crate::relay::{ConnState, EventAction, Policy};
 use crate::wire::{Endian, Wire};
@@ -156,7 +156,9 @@ impl Policy for PolicyConnection {
             return Some(scrub_reply(head, body, &ranges));
         }
         if let Some((offsets, stand_in)) = self.reply_foreign.remove(&sequence) {
-            return Some(scrub_foreign_windows(endian, state, head, body, &offsets, stand_in));
+            return Some(scrub_foreign_windows(
+                endian, state, head, body, &offsets, stand_in,
+            ));
         }
         if let Some((size, layout)) = self.reply_pointer.remove(&sequence) {
             return Some(bound_pointer_reply(endian, head, body, size, layout));
@@ -289,7 +291,8 @@ impl Policy for PolicyConnection {
         if !passed {
             return self.withhold();
         }
-        if name.as_deref() == Some("XInputExtension") && matches!(evtype, 2 | 3 | 4 | 5 | 6 | 7 | 8) {
+        if name.as_deref() == Some("XInputExtension") && matches!(evtype, 2 | 3 | 4 | 5 | 6 | 7 | 8)
+        {
             return self.bound_xi_event(endian, state, evtype, head, body);
         }
         EventAction::Pass
@@ -385,12 +388,7 @@ fn error_reply(endian: Endian, sequence: u16, code: u8) -> Vec<u8> {
 }
 
 /// Build a synthesized answer from its recipe, with the connection's facts.
-fn build_answer(
-    endian: Endian,
-    conn: &PolicyConnection,
-    sequence: u16,
-    answer: Answer,
-) -> Vec<u8> {
+fn build_answer(endian: Endian, conn: &PolicyConnection, sequence: u16, answer: Answer) -> Vec<u8> {
     match answer {
         Answer::Error(code) => error_reply(endian, sequence, code),
         Answer::Empty => empty_reply(endian, sequence),

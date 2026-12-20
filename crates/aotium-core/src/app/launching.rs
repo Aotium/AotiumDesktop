@@ -6,8 +6,6 @@ enum Essential {
     Java,
     TinyRemapper,
     Aria2,
-    #[cfg(target_os = "linux")]
-    Gamescope,
 }
 
 impl Essential {
@@ -16,8 +14,6 @@ impl Essential {
             Essential::Java => format!("JDK {} EA", crate::java::FEATURE),
             Essential::TinyRemapper => "TinyRemapper".to_string(),
             Essential::Aria2 => "aria2c".to_string(),
-            #[cfg(target_os = "linux")]
-            Essential::Gamescope => "Gamescope".to_string(),
         }
     }
 }
@@ -311,10 +307,6 @@ impl App {
         }
         if !self.aria2_ready() {
             return Some(Essential::Aria2);
-        }
-        #[cfg(target_os = "linux")]
-        if !self.gamescope_ready() {
-            return Some(Essential::Gamescope);
         }
         None
     }

@@ -78,14 +78,6 @@ fn aria2_effect(app: &App) -> Option<(crate::aria2::Build, String)> {
     })
 }
 
-#[cfg(target_os = "linux")]
-fn gamescope_effect(app: &App) -> Option<(crate::gamescope::Build, String)> {
-    app.effects().iter().rev().find_map(|effect| match effect {
-        Effect::InstallGamescope { build, proxy } => Some((*build, proxy.clone())),
-        _ => None,
-    })
-}
-
 fn has_fetch_versions(app: &App) -> bool {
     app.effects()
         .iter()
@@ -355,21 +347,10 @@ fn aria2_ready(app: &mut App) {
     app.pages.aria2.dep.installed = Some(crate::aria2::VERSION.to_string());
 }
 
-fn gamescope_ready(app: &mut App) {
-    #[cfg(target_os = "linux")]
-    {
-        app.pages.gamescope.dep.installed = Some(crate::gamescope::VERSION.to_string());
-        app.pages.gamescope.dep.path = Some(PathBuf::from("/deps/gamescope/gamescope.AppImage"));
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
-}
-
 /// Mark every tool under 必需品 except Java as installed.
 fn non_java_essentials_ready(app: &mut App) {
     tiny_remapper_ready(app);
     aria2_ready(app);
-    gamescope_ready(app);
 }
 
 /// Mark every tool under 必需品 as installed.

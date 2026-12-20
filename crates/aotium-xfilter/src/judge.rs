@@ -81,7 +81,10 @@ pub enum Verdict {
     /// Forward and blank window fields of the reply only where foreign.
     ScrubForeign { offsets: Vec<usize>, stand_in: u32 },
     /// Forward and bound the pointer reply to the queried own-window's size.
-    Pointer { size: Option<(u16, u16)>, layout: PointerLayout },
+    Pointer {
+        size: Option<(u16, u16)>,
+        layout: PointerLayout,
+    },
     /// Forward and blank the LED words of every keyboard feedback.
     Feedback,
     /// Answer a foreign read with a synthesized reply.
@@ -245,14 +248,21 @@ impl PolicyConnection {
     }
 
     /// Log an operation the first time this connection meets it.
-    pub(crate) fn sentinel(&mut self, state: &ConnState<'_>, opcode: u8, minor: u8, passed: bool, reason: &str) {
+    pub(crate) fn sentinel(
+        &mut self,
+        state: &ConnState<'_>,
+        opcode: u8,
+        minor: u8,
+        passed: bool,
+        reason: &str,
+    ) {
         let key = if opcode < 128 {
-            format!(
-                "core:{}",
-                protocol::core_name(opcode).unwrap_or("?")
-            )
+            format!("core:{}", protocol::core_name(opcode).unwrap_or("?"))
         } else {
-            let name = state.profile.extension_name(opcode).unwrap_or_else(|| format!("ext{opcode}"));
+            let name = state
+                .profile
+                .extension_name(opcode)
+                .unwrap_or_else(|| format!("ext{opcode}"));
             format!("{name}:{minor}")
         };
         if !self.seen.insert((key.clone(), passed)) {
@@ -272,7 +282,10 @@ impl PolicyConnection {
 
     fn describe(&self) -> String {
         if let (Some(class), Some(pid)) = (self.identity.get("class"), self.identity.get("pid")) {
-            return format!("{class} (pid {pid} on {})", self.identity.get("host").map(|h| h.as_str()).unwrap_or("?"));
+            return format!(
+                "{class} (pid {pid} on {})",
+                self.identity.get("host").map(|h| h.as_str()).unwrap_or("?")
+            );
         }
         for field in ["class", "name", "pid"] {
             if let Some(v) = self.identity.get(field) {
@@ -322,13 +335,7 @@ impl PolicyConnection {
     // -- the judge ---------------------------------------------------------
 
     #[allow(clippy::too_many_lines)]
-    pub fn judge(
-        &mut self,
-        state: &ConnState<'_>,
-        opcode: u8,
-        minor: u8,
-        body: &[u8],
-    ) -> Verdict {
+    pub fn judge(&mut self, state: &ConnState<'_>, opcode: u8, minor: u8, body: &[u8]) -> Verdict {
         let endian = state.endian;
         let profile = state.profile;
 
@@ -364,14 +371,24 @@ impl PolicyConnection {
                 "RANDR" => self.judge_randr(minor),
                 "SYNC" => self.judge_sync(state, minor, body),
                 "DOUBLE-BUFFER" => self.judge_dbe(state, minor, body),
-                "XC-MISC" => self.judge_minor_allowlist(minor, policy::xcmisc_allowed(), false, "XC-MISC"),
-                "XINERAMA" => self.judge_minor_allowlist(minor, policy::xinerama_allowed(), false, "XINERAMA"),
-                "Generic Event Extension" => {
-                    self.judge_minor_allowlist(minor, policy::generic_event_allowed(), false, "Generic Event Extension")
+                "XC-MISC" => {
+                    self.judge_minor_allowlist(minor, policy::xcmisc_allowed(), false, "XC-MISC")
                 }
-                "BIG-REQUESTS" => {
-                    self.judge_minor_allowlist(minor, policy::big_requests_allowed(), false, "BIG-REQUESTS")
+                "XINERAMA" => {
+                    self.judge_minor_allowlist(minor, policy::xinerama_allowed(), false, "XINERAMA")
                 }
+                "Generic Event Extension" => self.judge_minor_allowlist(
+                    minor,
+                    policy::generic_event_allowed(),
+                    false,
+                    "Generic Event Extension",
+                ),
+                "BIG-REQUESTS" => self.judge_minor_allowlist(
+                    minor,
+                    policy::big_requests_allowed(),
+                    false,
+                    "BIG-REQUESTS",
+                ),
                 _ => Verdict::Block,
             };
         }
@@ -380,8 +397,12 @@ impl PolicyConnection {
         if opcode == 98 {
             // QueryExtension
             let len = endian.u16(body, 0).unwrap_or(0) as usize;
-            let name = body.get(4..4 + len).map(|b| String::from_utf8_lossy(b).into_owned());
-            let Some(name) = name else { return Verdict::Block };
+            let name = body
+                .get(4..4 + len)
+                .map(|b| String::from_utf8_lossy(b).into_owned());
+            let Some(name) = name else {
+                return Verdict::Block;
+            };
             if policy::KNOWN_DENIED_EXTENSIONS.contains(&name.as_str()) {
                 return Verdict::HideExtension;
             }
@@ -555,7 +576,10 @@ impl PolicyConnection {
 
         if opcode == 43 {
             // GetInputFocus: blank only the foreign focus window.
-            return Verdict::ScrubForeign { offsets: vec![8], stand_in: 0 };
+            return Verdict::ScrubForeign {
+                offsets: vec![8],
+                stand_in: 0,
+            };
         }
 
         if opcode == 15 {
@@ -763,7 +787,10 @@ impl PolicyConnection {
             // QueryPointer
             if body.len() >= 4 {
                 let size = self.pointer_bound(profile, self.word(endian, body, 0));
-                return Verdict::Pointer { size, layout: PointerLayout::Core };
+                return Verdict::Pointer {
+                    size,
+                    layout: PointerLayout::Core,
+                };
             }
             return Verdict::Allow;
         }
@@ -792,7 +819,9 @@ impl PolicyConnection {
 
     fn names_foreign_window(&self, state: &ConnState<'_>, offsets: &[usize], body: &[u8]) -> bool {
         for &off in offsets {
-            if body.len() < off + 4 || self.is_foreign_window(state, self.word(state.endian, body, off)) {
+            if body.len() < off + 4
+                || self.is_foreign_window(state, self.word(state.endian, body, off))
+            {
                 return true;
             }
         }
@@ -819,17 +848,17 @@ impl PolicyConnection {
             .and_then(|r| self.screen_size.get(&r).copied())
             .unwrap_or((self.screen_width, self.screen_height));
         let frac = policy::FULLSCREEN_FRACTION;
-        sw > 0
-            && sh > 0
-            && width as f64 >= sw as f64 * frac
-            && height as f64 >= sh as f64 * frac
+        sw > 0 && sh > 0 && width as f64 >= sw as f64 * frac && height as f64 >= sh as f64 * frac
     }
 
     fn screen_of(&self, profile: &Profile, parent: u32) -> u32 {
         if self.roots.contains(&parent) {
             parent
         } else {
-            profile.window_state(parent).map(|w| w.root).unwrap_or(self.root)
+            profile
+                .window_state(parent)
+                .map(|w| w.root)
+                .unwrap_or(self.root)
         }
     }
 
@@ -861,7 +890,14 @@ impl PolicyConnection {
                 override_redirect = self.word(endian, body, off) != 0;
             }
             let root = self.screen_of(profile, self.word(endian, body, 4));
-            profile.note_window(window, self.word(endian, body, 4), width, height, override_redirect, root);
+            profile.note_window(
+                window,
+                self.word(endian, body, 4),
+                width,
+                height,
+                override_redirect,
+                root,
+            );
             if override_redirect && self.is_fullscreen(Some(root), width, height) {
                 return Some(Verdict::Fullscreen {
                     deny_body: Some(self.stripped_override(endian, body, 28, mask)),
@@ -908,7 +944,10 @@ impl PolicyConnection {
             let mask = endian.u16(body, 4).unwrap_or(0) as u32;
             let st = profile.window_state(window);
             let (mut width, mut height) = st.map(|s| (s.width, s.height)).unwrap_or((0, 0));
-            for (bit, is_width) in [(policy::CONFIGURE_WIDTH, true), (policy::CONFIGURE_HEIGHT, false)] {
+            for (bit, is_width) in [
+                (policy::CONFIGURE_WIDTH, true),
+                (policy::CONFIGURE_HEIGHT, false),
+            ] {
                 if mask & bit != 0 {
                     let off = Self::value_offset(8, mask, bit);
                     if body.len() < off + 4 {
@@ -971,16 +1010,23 @@ impl PolicyConnection {
         if body.len() < 32 {
             return false;
         }
-        if self.atom_name(profile, self.word(endian, body, 16)).as_deref() != Some(policy::NET_WM_STATE) {
+        if self
+            .atom_name(profile, self.word(endian, body, 16))
+            .as_deref()
+            != Some(policy::NET_WM_STATE)
+        {
             return false;
         }
         let action = self.word(endian, body, 20);
         if action != 1 && action != 2 {
             return false;
         }
-        self.atom_name(profile, self.word(endian, body, 24)).as_deref()
+        self.atom_name(profile, self.word(endian, body, 24))
+            .as_deref()
             == Some(policy::NET_WM_STATE_FULLSCREEN)
-            || self.atom_name(profile, self.word(endian, body, 28)).as_deref()
+            || self
+                .atom_name(profile, self.word(endian, body, 28))
+                .as_deref()
                 == Some(policy::NET_WM_STATE_FULLSCREEN)
     }
 
@@ -993,7 +1039,11 @@ impl PolicyConnection {
         if body.len() < 20 {
             return None;
         }
-        if self.atom_name(profile, self.word(endian, body, 4)).as_deref() != Some(policy::NET_WM_STATE) {
+        if self
+            .atom_name(profile, self.word(endian, body, 4))
+            .as_deref()
+            != Some(policy::NET_WM_STATE)
+        {
             return None;
         }
         if body.get(12).copied() != Some(32) {
@@ -1005,7 +1055,9 @@ impl PolicyConnection {
             if body.len() < off + 4 {
                 break;
             }
-            if self.atom_name(profile, self.word(endian, body, off)).as_deref()
+            if self
+                .atom_name(profile, self.word(endian, body, off))
+                .as_deref()
                 == Some(policy::NET_WM_STATE_FULLSCREEN)
             {
                 let mut patched = body.to_vec();
@@ -1036,15 +1088,19 @@ impl PolicyConnection {
         let deadline = Instant::now() + Duration::from_secs(SELECTION_GRANT_SECONDS);
         self.selection_requests.insert((window, prop), deadline);
         self.selection_requestors.insert(window, deadline);
-        self.selection_requests
-            .retain(|_, e| *e > Instant::now());
-        self.selection_requestors
-            .retain(|_, e| *e > Instant::now());
+        self.selection_requests.retain(|_, e| *e > Instant::now());
+        self.selection_requestors.retain(|_, e| *e > Instant::now());
     }
 
     pub(crate) fn renew_selection_grant(&mut self, window: u32, prop: u32) -> bool {
         let now = Instant::now();
-        if self.selection_requestors.get(&window).copied().unwrap_or(Instant::now()) <= now {
+        if self
+            .selection_requestors
+            .get(&window)
+            .copied()
+            .unwrap_or(Instant::now())
+            <= now
+        {
             return false;
         }
         let deadline = now + Duration::from_secs(SELECTION_GRANT_SECONDS);
@@ -1057,7 +1113,13 @@ impl PolicyConnection {
 
     // -- extension judges ----------------------------------------------------
 
-    fn judge_minor_allowlist(&self, minor: u8, allowed: policy::MinorSet, _reply: bool, _label: &str) -> Verdict {
+    fn judge_minor_allowlist(
+        &self,
+        minor: u8,
+        allowed: policy::MinorSet,
+        _reply: bool,
+        _label: &str,
+    ) -> Verdict {
         if allowed.contains(&minor) {
             Verdict::Allow
         } else {
@@ -1119,7 +1181,13 @@ impl PolicyConnection {
         Verdict::Allow
     }
 
-    fn judge_xfixes(&self, state: &ConnState<'_>, minor: u8, body: &[u8], profile: &Profile) -> Verdict {
+    fn judge_xfixes(
+        &self,
+        state: &ConnState<'_>,
+        minor: u8,
+        body: &[u8],
+        profile: &Profile,
+    ) -> Verdict {
         if minor == 3 {
             // SelectCursorInput: cursor-change monitor.
             return Verdict::Silent;
@@ -1185,9 +1253,9 @@ impl PolicyConnection {
     fn judge_xkb(&self, state: &ConnState<'_>, minor: u8, body: &[u8]) -> Verdict {
         let _ = body;
         match minor {
-            4 => Verdict::Scrub(vec![(8, Some(18))]),       // XkbGetState
-            12 => Verdict::Scrub(vec![(8, Some(4))]),       // XkbGetIndicatorState
-            15 => Verdict::Scrub(vec![(13, Some(1))]),      // XkbGetNamedIndicator
+            4 => Verdict::Scrub(vec![(8, Some(18))]),  // XkbGetState
+            12 => Verdict::Scrub(vec![(8, Some(4))]),  // XkbGetIndicatorState
+            15 => Verdict::Scrub(vec![(13, Some(1))]), // XkbGetNamedIndicator
             24 if body.len() < 4 => Verdict::Answer(Answer::Error(policy::BAD_ACCESS)),
             24 => {
                 // XkbGetDeviceInfo: strip the indicator facets rather than
@@ -1320,7 +1388,10 @@ impl PolicyConnection {
                 return Verdict::Feedback;
             }
             20 | 50 => {
-                return Verdict::ScrubForeign { offsets: vec![8], stand_in: 0 };
+                return Verdict::ScrubForeign {
+                    offsets: vec![8],
+                    stand_in: 0,
+                };
             }
             m if policy::xi_foreign_window_read(m) => {
                 if self.names_foreign_window(state, &[0], body) {
@@ -1345,7 +1416,10 @@ impl PolicyConnection {
             }
             40 if body.len() >= 4 => {
                 let size = self.pointer_bound(state.profile, self.word(endian, body, 0));
-                return Verdict::Pointer { size, layout: PointerLayout::Xi };
+                return Verdict::Pointer {
+                    size,
+                    layout: PointerLayout::Xi,
+                };
             }
             6 if body.len() >= 4 => {
                 if state.is_foreign(self.word(endian, body, 0)) {
@@ -1354,7 +1428,10 @@ impl PolicyConnection {
             }
             13 if body.len() >= 4 => {
                 if state.is_foreign(self.word(endian, body, 0)) {
-                    return Verdict::Answer(Answer::Data { data: vec![1], first: 0 });
+                    return Verdict::Answer(Answer::Data {
+                        data: vec![1],
+                        first: 0,
+                    });
                 }
                 self.keyboard_grabbed = true;
             }
@@ -1376,7 +1453,10 @@ impl PolicyConnection {
             }
             51 if body.len() >= 4 => {
                 if state.is_foreign(self.word(endian, body, 0)) {
-                    return Verdict::Answer(Answer::Data { data: vec![1], first: 0 });
+                    return Verdict::Answer(Answer::Data {
+                        data: vec![1],
+                        first: 0,
+                    });
                 }
                 self.keyboard_grabbed = true;
             }

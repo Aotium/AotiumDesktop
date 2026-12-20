@@ -29,8 +29,8 @@ use crate::wire::{Endian, Wire};
 
 /// Core opcodes that expect a reply, so a denial has to answer something.
 pub const REPLY_REQUESTS: &[u8] = &[
-    3, 14, 15, 16, 17, 20, 21, 23, 26, 31, 38, 39, 40, 43, 44, 47, 48, 49, 50, 52, 73, 83, 84,
-    85, 86, 87, 91, 92, 97, 98, 99, 101, 103, 106, 108, 110, 116, 117, 118, 119,
+    3, 14, 15, 16, 17, 20, 21, 23, 26, 31, 38, 39, 40, 43, 44, 47, 48, 49, 50, 52, 73, 83, 84, 85,
+    86, 87, 91, 92, 97, 98, 99, 101, 103, 106, 108, 110, 116, 117, 118, 119,
 ];
 
 /// What the policy layer implements.  The relay calls these at the one point
@@ -192,7 +192,7 @@ impl<P: Policy + 'static> Connection<P> {
     /// Handshake, then run both directions concurrently.  Returns when both
     /// sides have closed.
     pub fn run(mut self) {
-        let (cfg, setup_body) = match self.handshake() {
+        let (cfg, setup_body, upstream) = match self.handshake() {
             Ok(v) => v,
             Err(_) => return,
         };
@@ -216,17 +216,16 @@ impl<P: Policy + 'static> Connection<P> {
         };
         let client_write = self.client;
 
-        // The server socket established by the handshake is the read half; a
-        // fresh one is the write half.  (X servers accept many connections; a
-        // game opens several anyway.)
-        let server_read = match socket::connect_upstream(&self.upstream_target) {
+        // Split the upstream connection the handshake established: one half is
+        // read by the reply thread, the other written by the request thread.
+        // Both directions must share that one setup-negotiated connection; a
+        // fresh connection has not sent a setup request and would be closed by
+        // the server.
+        let server_read = match upstream.try_clone() {
             Ok(s) => s,
             Err(_) => return,
         };
-        let server_write = match socket::connect_upstream(&self.upstream_target) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
+        let server_write = upstream;
 
         let shared = Arc::new(Shared::new(initial_max_units));
         let profile = Arc::clone(&self.profile);
@@ -272,13 +271,18 @@ impl<P: Policy + 'static> Connection<P> {
 
     // -- handshake ---------------------------------------------------------
 
-    fn handshake(&mut self) -> io::Result<(ConnCfg, Vec<u8>)> {
+    fn handshake(&mut self) -> io::Result<(ConnCfg, Vec<u8>, Stream)> {
         let peer = self.read_peer_credentials();
 
         let mut fds = Vec::new();
         let head = match socket::recv_fds(&mut self.client, 12, &mut fds)? {
             Some(h) => h,
-            None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no setup request")),
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "no setup request",
+                ))
+            }
         };
         let order = head[0];
         let Some(endian) = Endian::from_order(order) else {
@@ -287,10 +291,16 @@ impl<P: Policy + 'static> Connection<P> {
         };
         let name_len = endian.u16(&head, 6).unwrap_or(0) as usize;
         let data_len = endian.u16(&head, 8).unwrap_or(0) as usize;
-        let rest_len = name_len + crate::wire::pad4(name_len) + data_len + crate::wire::pad4(data_len);
+        let rest_len =
+            name_len + crate::wire::pad4(name_len) + data_len + crate::wire::pad4(data_len);
         let rest = match socket::recv_fds(&mut self.client, rest_len, &mut fds)? {
             Some(r) => r,
-            None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no setup auth")),
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "no setup auth",
+                ))
+            }
         };
         let data = rest[name_len + crate::wire::pad4(name_len)..][..data_len].to_vec();
 
@@ -303,7 +313,10 @@ impl<P: Policy + 'static> Connection<P> {
                     if data.is_empty() { "no auth data".to_string() } else { "a different cookie".to_string() }
                 );
                 self.reject("Invalid MIT-MAGIC-COOKIE-1 key")?;
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "bad cookie"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "bad cookie",
+                ));
             }
         }
 
@@ -326,7 +339,12 @@ impl<P: Policy + 'static> Connection<P> {
 
         let upstream_head = match socket::recv_fds(&mut server, 8, &mut fds)? {
             Some(h) => h,
-            None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no setup reply")),
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "no setup reply",
+                ))
+            }
         };
         let status = upstream_head[0];
         let extra = endian.u16(&upstream_head, 6).unwrap_or(0) as usize * 4;
@@ -345,7 +363,10 @@ impl<P: Policy + 'static> Connection<P> {
             eprintln!(
                 "the upstream display refused our connection setup; the client will report a cookie error that is ours, not its own"
             );
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "upstream refused"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "upstream refused",
+            ));
         }
 
         // The resource-id range: what this connection may create.  Anything
@@ -356,18 +377,26 @@ impl<P: Policy + 'static> Connection<P> {
         // units; 0 means the server did not report one, in which case the
         // protocol floor of 65535 units applies (the original's `... or 65535`).
         let reported = endian.u16(&body, 18).unwrap_or(0);
-        let max_units = if reported == 0 { 65535 } else { reported as u32 };
+        let max_units = if reported == 0 {
+            65535
+        } else {
+            reported as u32
+        };
         self.profile.note_range(id_base, id_mask);
 
-        Ok((ConnCfg {
-            endian,
-            id_base,
-            id_mask,
-            max_units,
-            peer_pid: peer.0,
-            peer_uid: peer.1,
-            peer_gid: peer.2,
-        }, body))
+        Ok((
+            ConnCfg {
+                endian,
+                id_base,
+                id_mask,
+                max_units,
+                peer_pid: peer.0,
+                peer_uid: peer.1,
+                peer_gid: peer.2,
+            },
+            body,
+            server,
+        ))
     }
 
     fn reject(&mut self, reason: &str) -> io::Result<()> {
@@ -519,7 +548,11 @@ impl Direction {
             // no following big request races the flag.
             if *shared.bigreq_opcode.lock().unwrap() == Some(opcode) && minor == 0 {
                 bigreq_enabled = true;
-                shared.pending.lock().unwrap().insert(sequence, Pending::BigReq);
+                shared
+                    .pending
+                    .lock()
+                    .unwrap()
+                    .insert(sequence, Pending::BigReq);
             }
 
             Self::learn(endian, &shared.pending, sequence, opcode, &body);

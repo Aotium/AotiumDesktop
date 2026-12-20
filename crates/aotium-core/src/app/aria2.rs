@@ -46,8 +46,6 @@ impl App {
     pub fn set_dependencies(&mut self, dependencies: PathBuf) {
         self.env.dependencies = dependencies;
         self.refresh_aria2();
-        #[cfg(target_os = "linux")]
-        self.refresh_gamescope();
         self.refresh_tiny_remapper();
         self.refresh_arthas();
     }

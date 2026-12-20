@@ -35,8 +35,6 @@ use aotium_core::app::{
     App as State, BlockedOn, DownloadStage, Effect, JavaStage, LoginStep, ModrinthTab, MusicFocus,
     MusicKind, Screen, TaskKind, UiRequest, VersionFilter,
 };
-#[cfg(target_os = "linux")]
-use aotium_core::gamescope;
 use aotium_core::install::{self, InstallEvent};
 use aotium_core::launch;
 use aotium_core::login::{self, LoginEvent};
@@ -217,8 +215,7 @@ impl Launcher {
         #[cfg(target_os = "linux")]
         {
             state.config.launch_options.disable_sandbox = settings.disable_sandbox;
-            state.config.launch_options.disable_gamescope = settings.disable_gamescope;
-            state.config.launch_options.gamescope = Some(gamescope::binary(&data.dependencies()));
+            state.config.launch_options.disable_xfilter = settings.disable_xfilter;
             state.config.launch_options.sandbox_helper = std::env::current_exe().ok();
         }
         state.config.settings = settings;
@@ -397,7 +394,7 @@ impl Launcher {
     /// scrim.
     fn modal_open(&self) -> bool {
         #[cfg(target_os = "linux")]
-        let sandbox_warning = self.chrome.sandbox_warning || self.chrome.gamescope_warning;
+        let sandbox_warning = self.chrome.sandbox_warning || self.chrome.xfilter_warning;
         #[cfg(not(target_os = "linux"))]
         let sandbox_warning = false;
         self.chrome.about_open || self.state.uninstall_pending() || sandbox_warning

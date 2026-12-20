@@ -40,7 +40,11 @@ pub fn parse_display(spec: &str) -> io::Result<Target> {
     if host.is_empty() || host == "unix" {
         Ok(Target::Unix(PathBuf::from(format!("/tmp/.X11-unix/X{n}"))))
     } else {
-        let host = if host == "localhost" { "127.0.0.1" } else { host };
+        let host = if host == "localhost" {
+            "127.0.0.1"
+        } else {
+            host
+        };
         Ok(Target::Tcp(host.to_string(), 6000 + n))
     }
 }
@@ -191,11 +195,7 @@ pub fn send_fds(stream: &mut Stream, data: &[u8], fds: &mut Vec<RawFd>) -> io::R
     Ok(())
 }
 
-unsafe fn recv_one_with_fds(
-    fd: RawFd,
-    buf: &mut [u8],
-    fds: &mut Vec<RawFd>,
-) -> io::Result<usize> {
+unsafe fn recv_one_with_fds(fd: RawFd, buf: &mut [u8], fds: &mut Vec<RawFd>) -> io::Result<usize> {
     let fds_per_msg = 253usize;
     let control_len = fds_per_msg * std::mem::size_of::<RawFd>() + 256;
     let mut control = vec![0u8; control_len];
@@ -275,6 +275,21 @@ unsafe fn send_one_with_fds(fd: RawFd, data: &[u8], fds: &[RawFd]) -> io::Result
         return Err(io::Error::last_os_error());
     }
     Ok(n as usize)
+}
+
+/// Bind a listening unix socket at an explicit path (the launcher's private
+/// host-side socket, which is then bind-mounted into the sandbox at the path
+/// the game's DISPLAY names).
+pub fn listen_at(path: &std::path::Path) -> io::Result<UnixListener> {
+    if path.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} exists", path.display()),
+        ));
+    }
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
 }
 
 /// Bind a listening unix socket for `display`, returning it and the socket

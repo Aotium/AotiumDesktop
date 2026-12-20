@@ -197,13 +197,11 @@ pub struct Options {
     /// Disable the Linux bubblewrap sandbox. Defaults to false (sandbox on).
     #[cfg(target_os = "linux")]
     pub disable_sandbox: bool,
-    /// Do not run the sandboxed game under Gamescope; use the direct display
-    /// fallback instead. Defaults to false (Gamescope on).
+    /// Do not run the sandboxed game behind the policy-enforcing X11 filter;
+    /// the game's X11 connection goes straight to the host display instead.
+    /// Defaults to false (the filter is on).
     #[cfg(target_os = "linux")]
-    pub disable_gamescope: bool,
-    /// Path to `data/dependencies/gamescope/gamescope.AppImage`.
-    #[cfg(target_os = "linux")]
-    pub gamescope: Option<PathBuf>,
+    pub disable_xfilter: bool,
     /// The launcher binary, re-executed with a hidden flag as the single-threaded
     /// sandbox helper. Only the GUI sets this; tests without it spawn directly.
     #[cfg(target_os = "linux")]
@@ -221,9 +219,7 @@ impl Default for Options {
             #[cfg(target_os = "linux")]
             disable_sandbox: false,
             #[cfg(target_os = "linux")]
-            disable_gamescope: false,
-            #[cfg(target_os = "linux")]
-            gamescope: None,
+            disable_xfilter: false,
             #[cfg(target_os = "linux")]
             sandbox_helper: None,
         }
@@ -506,28 +502,10 @@ pub(crate) fn process_command(
     #[cfg(target_os = "linux")]
     match crate::sandbox::setup(options.disable_sandbox, options.sandbox_helper.as_deref())? {
         crate::sandbox::Sandbox::Enabled(helper) => {
-            if !options.disable_gamescope {
-                let gamescope = options
-                    .gamescope
-                    .as_deref()
-                    .filter(|path| path.is_file())
-                    .ok_or_else(|| Error::missing(t!("core_launch_012").to_string()))?;
-                let (command, config) =
-                    crate::sandbox::wrapped_gamescope_command(crate::sandbox::GamescopeLaunch {
-                        helper,
-                        gamescope,
-                        root,
-                        version,
-                        exe,
-                        args,
-                        cwd,
-                        die_with_parent,
-                        with_audio,
-                        width: options.width,
-                        height: options.height,
-                    })?;
-                return Ok((command, Some(config)));
-            }
+            // The X11 filter is on unless the user explicitly turned it off;
+            // on a Wayland host the helper skips it (there is no X11 capture
+            // surface to filter). Nothing here silently falls back to a direct
+            // host X11 connection when the filter is requested.
             let (command, config) = crate::sandbox::wrapped_command(
                 helper,
                 root,
@@ -537,6 +515,7 @@ pub(crate) fn process_command(
                 cwd,
                 die_with_parent,
                 with_audio,
+                !options.disable_xfilter,
             );
             return Ok((command, Some(config)));
         }
@@ -602,8 +581,6 @@ pub fn spawn_game(
                     return;
                 }
             };
-        #[cfg(target_os = "linux")]
-        let gamescope_used = sandboxed && !options.disable_gamescope;
         let (mut command, helper_config) = match process_command(
             &root,
             &version_dir,
@@ -649,16 +626,12 @@ pub fn spawn_game(
                 // than to the launcher's helper process.
                 #[cfg(target_os = "linux")]
                 let pid = if sandboxed {
-                    // Gamescope starts its own Xwayland before the helper exists,
-                    // so finding the JVM can take a little longer than the
-                    // direct sandbox path.
-                    let timeout = if gamescope_used {
-                        std::time::Duration::from_secs(8)
-                    } else {
-                        std::time::Duration::from_secs(2)
-                    };
-                    crate::sandbox::wait_for_game_pid(helper_pid, &prepared.exe, timeout)
-                        .unwrap_or(helper_pid)
+                    crate::sandbox::wait_for_game_pid(
+                        helper_pid,
+                        &prepared.exe,
+                        std::time::Duration::from_secs(2),
+                    )
+                    .unwrap_or(helper_pid)
                 } else {
                     helper_pid
                 };

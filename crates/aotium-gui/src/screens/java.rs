@@ -1,5 +1,5 @@
-//! The dependency page: the Java 28 EA JDK, aria2c, TinyRemapper and (on Linux)
-//! gamescope under 必需品, and Arthas under 可选的. Each is a compact card instead of a
+//! The dependency page: the Java 28 EA JDK, aria2c and TinyRemapper under
+//! 必需品, and Arthas under 可选的. Each is a compact card instead of a
 //! page-filling list — one pinned build, one button — because the launcher
 //! offers exactly one of each. The first three are required before a version
 //! can be installed, and the download page says which one is missing.
@@ -175,56 +175,6 @@ impl Launcher {
                 })
         };
 
-        // gamescope is Linux-only: one unofficial but pinned AppImage per
-        // Linux architecture, verified against the release asset's SHA-256.
-        #[cfg(target_os = "linux")]
-        let gamescope_card = {
-            let gs = &self.state.pages.gamescope;
-            let installed = gs.dep.installed.clone();
-            let build = gs.build;
-            let busy = gs.dep.downloading;
-            let update = gs.update_available();
-            let (label, can_click) = match (build.is_some(), installed.is_some(), update) {
-                (false, _, _) => (t!("gui_screens_java_010").to_string(), false),
-                (true, false, _) => (t!("gui_screens_java_011").to_string(), true),
-                (true, true, true) => (t!("gui_screens_java_012").to_string(), true),
-                (true, true, false) => (t!("gui_screens_java_013").to_string(), false),
-            };
-
-            let mut card = DependencyCard::new(colors, "Gamescope");
-            if installed.is_some() {
-                card = card.chip(&t!("gui_screens_java_014"), colors.status_success);
-            }
-            if installed.is_some() && update {
-                card = card.chip(&t!("gui_screens_java_015"), colors.status_warning);
-            }
-            if let Some(version) = installed {
-                card = card.summary_version(version);
-            }
-            card = card.caption(match build {
-                Some(build) => t!(
-                    "gui_screens_java_016",
-                    arg1 = gamescope::VERSION,
-                    arg2 = build.target.label(),
-                    arg3 = discover::human_size(build.size)
-                )
-                .to_string(),
-                None => t!("gui_screens_java_017", arg1 = gamescope::VERSION).to_string(),
-            });
-            let progress = gs.dep.progress_text();
-            if !progress.is_empty() {
-                card = card.progress(&progress, aotium_core::app::fraction(gs.dep.progress));
-            }
-            if let Some(message) = &gs.dep.message {
-                card = card.note(message.clone());
-            }
-            card.busy(busy)
-                .button(label, can_click && !busy, cx, |this, cx| {
-                    this.state.start_gamescope_install();
-                    this.refresh(cx);
-                })
-        };
-
         // Arthas is optional: the card reads the newest release manifest, so its
         // install can be updated in place. Nothing on the launch path waits for
         // it; only the debug menu consumes the installed copy. Before the
@@ -354,36 +304,7 @@ impl Launcher {
                     .overflow_y_scroll()
                     .child(screen_title(colors, &t!("gui_screens_java_037")))
                     .child(section_header(colors, &t!("gui_screens_java_038")))
-                    .child({
-                        #[cfg(target_os = "linux")]
-                        {
-                            div()
-                                .v_flex()
-                                .w_full()
-                                .gap(px(space::MD))
-                                .child(essentials_row)
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .w_full()
-                                        .items_stretch()
-                                        .gap(px(space::MD))
-                                        .child(
-                                            div()
-                                                .v_flex()
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .child(gamescope_card.h_full()),
-                                        )
-                                        .child(div().flex_1().min_w(px(0.0)))
-                                        .child(div().flex_1().min_w(px(0.0))),
-                                )
-                        }
-                        #[cfg(not(target_os = "linux"))]
-                        {
-                            essentials_row
-                        }
-                    })
+                    .child(essentials_row)
                     .child(section_header(colors, &t!("gui_screens_java_039")))
                     .child(
                         div()

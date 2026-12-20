@@ -49,10 +49,18 @@ impl Anchor {
         socket::send_fds(&mut sock, setup.as_slice(), &mut fds)?;
         let head = match socket::recv_fds(&mut sock, 8, &mut fds)? {
             Some(h) => h,
-            None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "no setup reply")),
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "no setup reply",
+                ))
+            }
         };
         if head[0] != 1 {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "upstream refused cookie"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "upstream refused cookie",
+            ));
         }
         let extra = endian.u16(&head, 6).unwrap_or(0) as usize * 4;
         let _ = socket::recv_fds(&mut sock, extra, &mut fds)?;
@@ -72,6 +80,9 @@ impl Anchor {
         let padded = name.len() + crate::wire::pad4(name.len());
         req.push_u16(2 + padded as u16 / 4);
         req.push_u16(name.len() as u16);
+        // QueryExtension/InternAtom carry 2 bytes of padding between name-length
+        // and the name itself.
+        req.push_u16(0);
         req.push_raw(name.as_bytes());
         req.push_zero(crate::wire::pad4(name.len()));
         let mut fds = Vec::new();
@@ -101,6 +112,9 @@ impl Anchor {
         let padded = name.len() + crate::wire::pad4(name.len());
         req.push_u16(2 + padded as u16 / 4);
         req.push_u16(name.len() as u16);
+        // QueryExtension/InternAtom carry 2 bytes of padding between name-length
+        // and the name itself.
+        req.push_u16(0);
         req.push_raw(name.as_bytes());
         req.push_zero(crate::wire::pad4(name.len()));
         let mut fds = Vec::new();

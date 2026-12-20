@@ -216,4 +216,3 @@ mod tests {
         assert_eq!(Endian::Big.u32(w.as_slice(), 4), None);
     }
 }
-
