@@ -51,8 +51,7 @@ fn the_assembly_keeps_the_training_gc_heap_and_module_options() {
         "--enable-native-access=ALL-UNNAMED".to_string(),
         "-cp".to_string(),
         "game.jar".to_string(),
-        "-XX:+UseZGC".to_string(),
-        "-XX:+ZAdaptiveHeapSizing".to_string(),
+        "-XX:+UseG1GC".to_string(),
         "-Xmx4096M".to_string(),
         "-javaagent:ignored.jar".to_string(),
         "net.minecraft.client.main.Main".to_string(),
@@ -66,8 +65,7 @@ fn the_assembly_keeps_the_training_gc_heap_and_module_options() {
             "--add-exports",
             "java.base/jdk.internal.misc=ALL-UNNAMED",
             "--enable-native-access=ALL-UNNAMED",
-            "-XX:+UseZGC",
-            "-XX:+ZAdaptiveHeapSizing",
+            "-XX:+UseG1GC",
             "-Xmx4096M",
         ]
     );
@@ -90,7 +88,7 @@ fn the_assembly_reuses_the_training_line_without_its_aot_phase_options() {
         "java.base/jdk.internal.misc=ALL-UNNAMED".to_string(),
         "-cp".to_string(),
         "1.8.9.jar:../../libraries/a.jar".to_string(),
-        "-XX:+UseZGC".to_string(),
+        "-XX:+UseG1GC".to_string(),
         "-Xmx4096M".to_string(),
         "net.minecraft.client.main.Main".to_string(),
         "--username".to_string(),
@@ -104,7 +102,7 @@ fn the_assembly_reuses_the_training_line_without_its_aot_phase_options() {
             "-XX:+AOTStreamableObjects",
             "--add-exports",
             "java.base/jdk.internal.misc=ALL-UNNAMED",
-            "-XX:+UseZGC",
+            "-XX:+UseG1GC",
             "-Xmx4096M",
         ]
     );
@@ -117,7 +115,7 @@ fn the_aot_options_are_added_once_ahead_of_the_unlock_they_need() {
     let mut args = vec![
         "-Djava.library.path=natives".to_string(),
         "-XX:+UnlockDiagnosticVMOptions".to_string(),
-        "-XX:+UseZGC".to_string(),
+        "-XX:+UseG1GC".to_string(),
         "Main".to_string(),
         "--username".to_string(),
         "Steve".to_string(),
@@ -129,7 +127,7 @@ fn the_aot_options_are_added_once_ahead_of_the_unlock_they_need() {
             "-XX:+UnlockDiagnosticVMOptions",
             "-XX:+AOTStreamableObjects",
             "-Djava.library.path=natives",
-            "-XX:+UseZGC",
+            "-XX:+UseG1GC",
             "Main",
             "--username",
             "Steve",

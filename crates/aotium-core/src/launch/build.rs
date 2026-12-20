@@ -92,25 +92,9 @@ fn is_profile_gc_option(arg: &str) -> bool {
 /// The GC policy forced on every launch.
 ///
 /// Every version runs on the same runtime, so the collector is the launcher's
-/// call, not a version JSON's. ZGC has the short pauses a game wants on a shared
-/// desktop, and on JDK 28 `ZAdaptiveHeapSizing` (JEP 546) lets it use whatever
-/// headroom `-Xmx` leaves without asking the user to tune a collector.
-///
-/// `-Xms` and `-XX:+AlwaysPreTouch` are deliberately absent: since JEP 545, ZGC
-/// starts on a 2 MB heap and expands aggressively, so committing a large heap
-/// up front only delays startup. `-XX:+UseCompactObjectHeaders` is default on
-/// JDK 27+ (JEP 534), so forcing it would be a no-op that only looks thorough.
-fn forced_gc_args(java_major: u32) -> Vec<String> {
-    // Only a pinned AOT runtime can be older than the launch JDK, and there is no
-    // point passing ZGC to a JVM that does not have it.
-    if java_major < 15 {
-        return Vec::new();
-    }
-    let mut args = vec!["-XX:+UseZGC".to_string()];
-    if java_major >= 28 {
-        args.push("-XX:+ZAdaptiveHeapSizing".to_string());
-    }
-    args
+/// call, not a version JSON's.
+fn forced_gc_args() -> Vec<String> {
+    vec!["-XX:+UseG1GC".to_string()]
 }
 
 /// Every `.jar` directly inside `<version_dir>/mods`, sorted for a stable order.
@@ -155,7 +139,7 @@ pub(super) fn prepare_inner(
         None
     };
     let route = launch_path(merged.loader, Some(&merged.main_class));
-    let (java, java_major) = if let Some(selection) = &aot {
+    let (java, _) = if let Some(selection) = &aot {
         (selection.java.clone(), selection.java_major)
     } else if let Some(override_java) = java_override {
         override_java
@@ -330,7 +314,7 @@ pub(super) fn prepare_inner(
     // Forced, so it goes after the profile's own arguments: a collector flag
     // the profile carried was filtered out above, and the JVM would honour the
     // later one anyway.
-    args.extend(forced_gc_args(java_major));
+    args.extend(forced_gc_args());
 
     // Required no matter what the profile claimed.
     args.push(format!("-Xmx{}M", options.memory_mb));

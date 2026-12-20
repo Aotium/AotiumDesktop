@@ -34,7 +34,8 @@
 //! relative to the version directory, which is the JVM's working directory.
 //!
 //! The assembly JVM also has to run with the training run's GC and heap options:
-//! ZGC disables compressed oops, and the configuration records that state.
+//! a collector can change compressed oops availability, and the configuration
+//! records that state.
 //!
 //! A new cache is assembled under an ASCII scratch directory inside the
 //! version folder and only replaces the previous cache once the assembly JVM
@@ -616,7 +617,7 @@ fn aot_work_name(version_dir: &Path) -> String {
 /// Copy the JVM options that decide AOT compatibility from the training run.
 ///
 /// The configuration records compressed oops availability and the module graph.
-/// ZGC disables compressed oops, and profiles pass `--add-exports` for
+/// The collector can change compressed oops availability, and profiles pass `--add-exports` for
 /// `jdk.internal.misc`; starting the assembly without either makes the create
 /// JVM reject the configuration. Profile JVM arguments also put `-cp` before
 /// the launcher appends its forced GC and heap flags, so scan the whole command

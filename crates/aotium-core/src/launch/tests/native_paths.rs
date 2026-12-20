@@ -356,7 +356,8 @@ fn the_forced_gc_policy_replaces_a_profiles_own_collector_flags() {
             "arguments": {
                 "jvm": [
                     "-Xms2G",
-                    "-XX:+UseG1GC",
+                    "-XX:+UseZGC",
+                    "-XX:+ZAdaptiveHeapSizing",
                     "-XX:G1NewSizePercent=20",
                     "-XX:+UnlockExperimentalVMOptions",
                     "-XX:+AlwaysPreTouch",
@@ -379,17 +380,14 @@ fn the_forced_gc_policy_replaces_a_profiles_own_collector_flags() {
     let args = &launch.args;
 
     assert_eq!(
-        args.iter().filter(|arg| *arg == "-XX:+UseZGC").count(),
+        args.iter().filter(|arg| *arg == "-XX:+UseG1GC").count(),
         1,
-        "{args:?}"
-    );
-    assert!(
-        args.iter().any(|arg| arg == "-XX:+ZAdaptiveHeapSizing"),
         "{args:?}"
     );
     for dropped in [
         "-Xms2G",
-        "-XX:+UseG1GC",
+        "-XX:+UseZGC",
+        "-XX:+ZAdaptiveHeapSizing",
         "-XX:G1NewSizePercent=20",
         "-XX:+AlwaysPreTouch",
         "-XX:-UseCompactObjectHeaders",
@@ -411,11 +409,11 @@ fn the_forced_gc_policy_replaces_a_profiles_own_collector_flags() {
         .iter()
         .position(|arg| arg == "net.minecraft.client.main.Main")
         .expect("main class");
-    let zgc = args
+    let gc = args
         .iter()
-        .position(|arg| arg == "-XX:+UseZGC")
-        .expect("zgc");
-    assert!(zgc < main, "a `-X` after the main class is a game argument");
+        .position(|arg| arg == "-XX:+UseG1GC")
+        .expect("gc");
+    assert!(gc < main, "a `-X` after the main class is a game argument");
 }
 
 #[test]
@@ -436,11 +434,7 @@ fn the_forced_gc_policy_applies_to_versions_that_ask_for_nothing() {
     )
     .unwrap();
 
-    assert!(launch.args.iter().any(|arg| arg == "-XX:+UseZGC"));
-    assert!(launch
-        .args
-        .iter()
-        .any(|arg| arg == "-XX:+ZAdaptiveHeapSizing"));
+    assert!(launch.args.iter().any(|arg| arg == "-XX:+UseG1GC"));
     assert!(launch.args.iter().any(|arg| arg == "-Xmx2048M"));
 }
 
