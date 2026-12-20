@@ -2422,6 +2422,12 @@ pub fn wrapped_command(
     } else {
         AudioPlan::default()
     };
+    // The sandbox exposes host resource limits through cgroups just like a
+    // container does; make HotSpot honour them. This is only added on the
+    // sandbox launch path, so exported commands and scripts stay unchanged.
+    let mut sandbox_args = Vec::with_capacity(args.len() + 1);
+    sandbox_args.push(OsString::from("-XX:+UseContainerSupport"));
+    sandbox_args.extend(args.iter().map(OsString::from));
     let request = Request {
         die_with_parent,
         with_audio,
@@ -2437,7 +2443,7 @@ pub fn wrapped_command(
         audio,
         audio_fifo_host: None,
         exe: absolute(exe).into_os_string(),
-        args: args.iter().map(OsString::from).collect(),
+        args: sandbox_args,
     };
     let mut config = encode_request(&request);
     // The entry script rides behind the request, never on a command line: it
@@ -3011,6 +3017,36 @@ mod tests {
         );
         assert!(parsed.audio_fifo_host.is_none());
         assert!(parsed.isolate_abstract_unix);
+    }
+
+    #[test]
+    fn sandboxed_launch_adds_container_support_to_the_jvm_args() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("game");
+        let (_command, config) = wrapped_command(
+            Path::new("/bin/true"),
+            &root,
+            "1.21.1",
+            Path::new("/jdk/bin/java"),
+            &["-Xmx2G".to_string(), "net.minecraft.Main".to_string()],
+            &root.join("versions/1.21.1"),
+            false,
+            false,
+            false,
+        );
+        let (request, request_len) = parse_request(&config).unwrap();
+        assert_eq!(request_len, config.len());
+        assert_eq!(
+            request.args.first().and_then(|arg| arg.to_str()),
+            Some("-XX:+UseContainerSupport")
+        );
+        assert_eq!(
+            &request.args[1..],
+            &[
+                OsString::from("-Xmx2G"),
+                OsString::from("net.minecraft.Main")
+            ]
+        );
     }
 
     #[test]
