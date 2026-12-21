@@ -120,6 +120,9 @@ pub struct PolicyConnection {
     pub(crate) selection_requests: HashMap<(u32, u32), Instant>,
     pub(crate) selection_requestors: HashMap<u32, Instant>,
     pub(crate) keyboard_grabbed: bool,
+    /// Whether the last key event was withheld for the focus rule; only the
+    /// transition is logged, so a long key-press stream stays out of the log.
+    pub(crate) keys_withheld: bool,
     pub(crate) identity: HashMap<String, String>,
     pub(crate) seen: HashSet<(String, bool)>,
 
@@ -159,6 +162,7 @@ impl PolicyConnection {
             selection_requests: HashMap::new(),
             selection_requestors: HashMap::new(),
             keyboard_grabbed: false,
+            keys_withheld: false,
             identity: HashMap::new(),
             seen: HashSet::new(),
             root: 0,
@@ -247,6 +251,66 @@ impl PolicyConnection {
             return;
         }
         self.identity.insert(field.to_string(), value);
+    }
+
+    /// Change the sticky "the client holds a keyboard grab" flag, logging every
+    /// transition.
+    ///
+    /// The per-operation sentinel only prints the first occurrence of an
+    /// opcode, so a grab that is repeated after the first one, or an ungrab
+    /// that never comes, leaves no trace in that log. The flag decides whether
+    /// key events reach the client at all, so its transitions are logged in
+    /// full: both the value and the request that caused it.
+    pub(crate) fn set_keyboard_grabbed(&mut self, state: &ConnState<'_>, grabbed: bool, why: &str) {
+        if self.keyboard_grabbed == grabbed {
+            return;
+        }
+        self.keyboard_grabbed = grabbed;
+        eprintln!(
+            "keyboard grab: {} — {} [{}]",
+            if grabbed { "HELD" } else { "released" },
+            why,
+            self.peer_description(state)
+        );
+    }
+
+    /// Log every grab-family request, including repeats the sentinel skips.
+    pub(crate) fn log_grab_request(&self, state: &ConnState<'_>, what: &str, allowed: bool) {
+        eprintln!(
+            "grab request: {what:<28} {} [{}] keyboard_grabbed={}",
+            if allowed { "allowed" } else { "refused" },
+            self.peer_description(state),
+            self.keyboard_grabbed
+        );
+    }
+
+    fn peer_description(&self, state: &ConnState<'_>) -> String {
+        match state.peer_pid {
+            Some(pid) => format!(
+                "{}, local pid {pid}, uid {}",
+                self.describe(),
+                state.peer_uid.unwrap_or(0)
+            ),
+            None => format!("{}, remote client", self.describe()),
+        }
+    }
+
+    /// Log when key events start being withheld or stop being withheld for the
+    /// focus rule. Called from both event paths; only a change is printed.
+    pub(crate) fn note_keys(&mut self, state: &ConnState<'_>, withheld: bool, what: &str) {
+        if self.keys_withheld == withheld {
+            return;
+        }
+        self.keys_withheld = withheld;
+        let detail = if withheld {
+            format!(
+                "withheld ({what}; keyboard_grabbed={})",
+                self.keyboard_grabbed
+            )
+        } else {
+            format!("delivered again ({what})")
+        };
+        eprintln!("key events {detail} [{}]", self.peer_description(state));
     }
 
     /// Log an operation the first time this connection meets it.
@@ -611,18 +675,34 @@ impl PolicyConnection {
 
         if opcode == 26 || opcode == 31 {
             // Grab{Pointer,Keyboard}
+            let what = if opcode == 26 {
+                "core:GrabPointer"
+            } else {
+                "core:GrabKeyboard"
+            };
             if body.len() >= 4 && state.is_foreign(self.word(endian, body, 0)) {
+                self.log_grab_request(state, what, false);
                 return Verdict::Answer(Answer::EmptyFirst(1));
             }
+            self.log_grab_request(state, what, true);
             // The grab is allowed and the *delivery* is bounded instead: a key
             // event reaches this client only while a window of its own holds
             // the focus.
-            self.keyboard_grabbed = true;
+            self.set_keyboard_grabbed(state, true, what);
+            return Verdict::Allow;
+        }
+
+        if opcode == 27 {
+            // UngrabPointer: releases the pointer, never the keyboard. Logged
+            // because it is the request the bug report's grab/ungrab pair uses
+            // where the keyboard grab keeps being held.
+            self.log_grab_request(state, "core:UngrabPointer", true);
             return Verdict::Allow;
         }
 
         if opcode == 32 {
-            self.keyboard_grabbed = false;
+            self.log_grab_request(state, "core:UngrabKeyboard", true);
+            self.set_keyboard_grabbed(state, false, "core:UngrabKeyboard");
             return Verdict::Allow;
         }
 
@@ -1424,14 +1504,19 @@ impl PolicyConnection {
             }
             13 if body.len() >= 4 => {
                 if state.is_foreign(self.word(endian, body, 0)) {
+                    self.log_grab_request(state, "XInput:XIGrabDevice(13)", false);
                     return Verdict::Answer(Answer::Data {
                         data: vec![1],
                         first: 0,
                     });
                 }
-                self.keyboard_grabbed = true;
+                self.log_grab_request(state, "XInput:XIGrabDevice(13)", true);
+                self.set_keyboard_grabbed(state, true, "XInput:XIGrabDevice(13)");
             }
-            14 => self.keyboard_grabbed = false,
+            14 => {
+                self.log_grab_request(state, "XInput:XIUngrabDevice(14)", true);
+                self.set_keyboard_grabbed(state, false, "XInput:XIUngrabDevice(14)");
+            }
             15 | 17 if body.len() >= 4 => {
                 if state.is_foreign(self.word(endian, body, 0)) {
                     return Verdict::Silent;
@@ -1449,14 +1534,19 @@ impl PolicyConnection {
             }
             51 if body.len() >= 4 => {
                 if state.is_foreign(self.word(endian, body, 0)) {
+                    self.log_grab_request(state, "XInput:XIPassiveGrabDevice(51)", false);
                     return Verdict::Answer(Answer::Data {
                         data: vec![1],
                         first: 0,
                     });
                 }
-                self.keyboard_grabbed = true;
+                self.log_grab_request(state, "XInput:XIPassiveGrabDevice(51)", true);
+                self.set_keyboard_grabbed(state, true, "XInput:XIPassiveGrabDevice(51)");
             }
-            52 => self.keyboard_grabbed = false,
+            52 => {
+                self.log_grab_request(state, "XInput:XIPassiveUngrabDevice(52)", true);
+                self.set_keyboard_grabbed(state, false, "XInput:XIPassiveUngrabDevice(52)");
+            }
             61 if body.len() >= 4 => {
                 for i in 0..self.word(endian, body, 0) as usize {
                     let off = 8 + i * 12;
@@ -1541,7 +1631,7 @@ impl PolicyConnection {
 
     /// The event-position bound, applied to an XInput2 device event.
     pub(crate) fn bound_xi_event(
-        &self,
+        &mut self,
         endian: Endian,
         state: &ConnState<'_>,
         evtype: u16,
@@ -1550,7 +1640,17 @@ impl PolicyConnection {
     ) -> EventAction {
         if evtype == 2 || evtype == 3 {
             // XI_KeyPress / XI_KeyRelease: the focus rule.
-            if !self.focus_is_ours(state) {
+            let ours = self.focus_is_ours(state);
+            self.note_keys(
+                state,
+                !ours,
+                if evtype == 2 {
+                    "XI2 KeyPress"
+                } else {
+                    "XI2 KeyRelease"
+                },
+            );
+            if !ours {
                 return self.withhold();
             }
         }

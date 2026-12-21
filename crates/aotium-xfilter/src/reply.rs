@@ -220,8 +220,20 @@ impl Policy for PolicyConnection {
             }
         }
 
-        if policy::key_event_code(code) && !self.focus_is_ours(state) {
-            return self.withhold();
+        if policy::key_event_code(code) {
+            let ours = self.focus_is_ours(state);
+            self.note_keys(
+                state,
+                !ours,
+                if code == 2 {
+                    "core KeyPress"
+                } else {
+                    "core KeyRelease"
+                },
+            );
+            if !ours {
+                return self.withhold();
+            }
         }
 
         if policy::pointer_event_code(code) && head.len() >= 32 {
