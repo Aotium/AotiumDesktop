@@ -345,6 +345,7 @@ dependencies = [
  "flate2",
  "futures",
  "gpui-kit",
+ "gpui_renderer_wgpu",
  "image",
  "memmap2",
  "open",
@@ -3234,8 +3235,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 dependencies = [
  "accesskit 0.24.1",
  "accesskit_windows 0.34.0",
@@ -3253,6 +3252,8 @@ dependencies = [
  "rand 0.9.5",
  "raw-window-handle",
  "smallvec",
+ "swash",
+ "ttf-parser",
  "uuid",
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -3289,8 +3290,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -10165,11 +10164,3 @@ dependencies = [
  "syn 3.0.9",
  "winnow 1.0.5",
 ]
-
-[[patch.unused]]
-name = "gpui-pre-wgpu"
-version = "0.3.16"
-
-[[patch.unused]]
-name = "gpui-pre-windows"
-version = "0.3.16"

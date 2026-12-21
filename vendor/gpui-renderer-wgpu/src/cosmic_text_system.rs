@@ -585,9 +585,7 @@ impl CosmicTextSystemState {
             let Some(source) = image.data.get(row..row + source_width) else {
                 break;
             };
-            let Some(target_y) = (y + shadow).checked_sub(0) else {
-                continue;
-            };
+            let target_y = y + shadow;
             if target_y >= height {
                 break;
             }

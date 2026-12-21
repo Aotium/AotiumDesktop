@@ -39,7 +39,7 @@ opt-level = 3
 [profile.release.package.tar]
 opt-level = 3
 
-# The renderer is vendored for two local changes:
+# The wgpu renderer (`gpui_renderer_wgpu`) is vendored for two local changes:
 #
 # - GPUI normally offsets rasterized glyphs by their subpixel position. The
 #   embedded Unifont is a bitmap face, and that offset blurs its pixel grid, so
@@ -53,7 +53,8 @@ opt-level = 3
 #   the app in step, including the ones gpui-component draws for menus and
 #   fields.
 #
-# The Windows platform crate is vendored for two local changes:
+# The Windows platform crate (`gpui_platform_windows`) is vendored for two
+# local changes:
 #
 # - DirectWrite only looked for the requested fallback families in the system
 #   font collection. Embedded faces live in the app's custom collection, so the
@@ -66,5 +67,5 @@ opt-level = 3
 #   strikes where they exist, hinted outlines otherwise, whole-pixel origins,
 #   and the same glyph shadow the other platforms draw.
 [patch.crates-io]
-gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui_renderer_wgpu = { path = "vendor/gpui-renderer-wgpu" }
+gpui_platform_windows = { path = "vendor/gpui-platform-windows" }

@@ -30,3 +30,6 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "b
 
 [dev-dependencies]
 tempfile = "3"
+# 字形阴影的回归测试直接对着 vendor 里的渲染器跑：它由 `[patch.crates-io]`
+# 固定，不是 workspace 成员，`cargo test -p` 够不到它自己的单测。
+gpui_renderer_wgpu = "0.3.0"
