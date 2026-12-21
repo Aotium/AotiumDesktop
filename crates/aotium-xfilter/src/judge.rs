@@ -119,7 +119,20 @@ pub struct PolicyConnection {
     pub(crate) gated: HashMap<(u32, u32), u32>,
     pub(crate) selection_requests: HashMap<(u32, u32), Instant>,
     pub(crate) selection_requestors: HashMap<u32, Instant>,
+    /// Derived from the grabs below: true while this client holds a keyboard
+    /// grab, which is the only thing that makes its keys "not ours".
     pub(crate) keyboard_grabbed: bool,
+    /// The core keyboard grab this client holds: `(grab window, sequence)`.
+    ///
+    /// `GrabPointer` is deliberately absent from this model.  A pointer grab
+    /// moves the pointer and its button events; it does not deliver another
+    /// window's keystrokes, so it must never stand in for a keyboard grab.
+    pub(crate) core_keyboard_grab: Option<(u32, u16)>,
+    /// XInput device grabs, keyed by device id: `(grab window, sequence)`.
+    pub(crate) xi_grabs: HashMap<u16, (u32, u16)>,
+    /// `XIGrabDevice` requests whose reply decides whether the grab exists:
+    /// sequence -> `(device id, grab window)`.
+    pub(crate) pending_xi_grabs: HashMap<u16, (u16, u32)>,
     /// Whether the last key event was withheld for the focus rule; only the
     /// transition is logged, so a long key-press stream stays out of the log.
     pub(crate) keys_withheld: bool,
@@ -162,6 +175,9 @@ impl PolicyConnection {
             selection_requests: HashMap::new(),
             selection_requestors: HashMap::new(),
             keyboard_grabbed: false,
+            core_keyboard_grab: None,
+            xi_grabs: HashMap::new(),
+            pending_xi_grabs: HashMap::new(),
             keys_withheld: false,
             identity: HashMap::new(),
             seen: HashSet::new(),
@@ -282,6 +298,159 @@ impl PolicyConnection {
             self.peer_description(state),
             self.keyboard_grabbed
         );
+    }
+
+    /// Recompute the derived flag after a grab was taken, released, or failed.
+    fn refresh_keyboard_grabbed(&mut self, state: &ConnState<'_>, why: &str) {
+        let held = self.core_keyboard_grab.is_some() || !self.xi_grabs.is_empty();
+        self.set_keyboard_grabbed(state, held, why);
+    }
+
+    /// Follow one grab-family request into the model.
+    ///
+    /// `allowed` says whether the request actually reaches the server: a grab
+    /// the policy answers itself (a foreign grab window) never happens, so it
+    /// must not change the state either.
+    ///
+    /// Core `GrabKeyboard` has no reply, so its success is only known by the
+    /// absence of an error; [`Self::discard_sequence`] undoes it when the
+    /// server refuses.  XInput grabs are reply-bearing: they are held as
+    /// pending until the reply's status says whether they took effect.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn track_grab(
+        &mut self,
+        state: &ConnState<'_>,
+        sequence: u16,
+        opcode: u8,
+        minor: u8,
+        xinput: bool,
+        body: &[u8],
+        allowed: bool,
+    ) {
+        let endian = state.endian;
+        if opcode < 128 {
+            match opcode {
+                26 => self.log_grab_request(state, "core:GrabPointer", allowed),
+                27 => self.log_grab_request(state, "core:UngrabPointer", allowed),
+                31 => {
+                    self.log_grab_request(state, "core:GrabKeyboard", allowed);
+                    if allowed {
+                        let window = self.word(endian, body, 0);
+                        self.core_keyboard_grab = Some((window, sequence));
+                        self.refresh_keyboard_grabbed(state, "core:GrabKeyboard");
+                    }
+                }
+                32 => {
+                    self.log_grab_request(state, "core:UngrabKeyboard", allowed);
+                    if allowed {
+                        self.core_keyboard_grab = None;
+                        self.refresh_keyboard_grabbed(state, "core:UngrabKeyboard");
+                    }
+                }
+                4 if allowed => {
+                    // DestroyWindow releases every grab whose grab window it
+                    // is, server-side; the model has to agree.
+                    let window = self.word(endian, body, 0);
+                    if self.core_keyboard_grab.is_some_and(|(gw, _)| gw == window) {
+                        self.core_keyboard_grab = None;
+                        self.refresh_keyboard_grabbed(state, "the grab window was destroyed");
+                    }
+                    self.xi_grabs.retain(|_, (gw, _)| *gw != window);
+                    self.refresh_keyboard_grabbed(state, "the grab window was destroyed");
+                }
+                _ => {}
+            }
+            return;
+        }
+        // Minor numbers are per extension: XKEYBOARD's 13/14 are not XInput
+        // grabs. Only the XInput extension is interpreted here.
+        if !xinput {
+            return;
+        }
+        match minor {
+            // XInput 1: GrabDevice / UngrabDevice. The grab carries a reply, so
+            // it is confirmed like the XI2 form; the id field is one byte.
+            13 => {
+                self.log_grab_request(state, "XInput:XIGrabDevice", allowed);
+                if allowed {
+                    let window = self.word(endian, body, 0);
+                    let device = body.get(13).copied().unwrap_or(0) as u16;
+                    self.pending_xi_grabs.insert(sequence, (device, window));
+                }
+            }
+            14 => {
+                self.log_grab_request(state, "XInput:XIUngrabDevice", allowed);
+                if allowed {
+                    let device = body.get(4).copied().unwrap_or(0) as u16;
+                    if self.xi_grabs.remove(&device).is_some() {
+                        self.refresh_keyboard_grabbed(state, "XInput:XIUngrabDevice");
+                    }
+                }
+            }
+            // XInput 2: XIGrabDevice(51) / XIUngrabDevice(52) / passive forms.
+            51 => {
+                self.log_grab_request(state, "XInput:XIGrabDevice", allowed);
+                if allowed {
+                    let window = self.word(endian, body, 0);
+                    let device = endian.u16(body, 12).unwrap_or(0);
+                    self.pending_xi_grabs.insert(sequence, (device, window));
+                }
+            }
+            52 => {
+                self.log_grab_request(state, "XInput:XIUngrabDevice", allowed);
+                if allowed {
+                    let device = endian.u16(body, 4).unwrap_or(0);
+                    if self.xi_grabs.remove(&device).is_some() {
+                        self.refresh_keyboard_grabbed(state, "XInput:XIUngrabDevice");
+                    }
+                }
+            }
+            // Passive grabs only fire on a matching press while the window is
+            // focused; they are not a held grab and change nothing here.
+            54 => self.log_grab_request(state, "XInput:XIPassiveGrabDevice", allowed),
+            55 => self.log_grab_request(state, "XInput:XIPassiveUngrabDevice", allowed),
+            _ => {}
+        }
+    }
+
+    /// Apply an `XIGrabDevice` reply's status to the model.
+    ///
+    /// `status` is the reply's first data byte: 0 = Success, 1 = AlreadyGrabbed,
+    /// 2 = InvalidTime, 3 = NotViewable, 4 = Frozen.
+    pub(crate) fn note_grab_reply(
+        &mut self,
+        state: &ConnState<'_>,
+        device: u16,
+        window: u32,
+        sequence: u16,
+        status: u8,
+    ) {
+        if status == 0 {
+            self.xi_grabs.insert(device, (window, sequence));
+            self.refresh_keyboard_grabbed(state, "an XInput device grab succeeded");
+        } else {
+            eprintln!(
+                "grab request: XInput:XIGrabDevice        refused by the server (status {status}) [{}]",
+                self.peer_description(state)
+            );
+        }
+    }
+
+    /// Undo a grab whose request the server answered with an error.
+    pub(crate) fn forget_grab(&mut self, state: &ConnState<'_>, sequence: u16) {
+        let mut changed = false;
+        if self.core_keyboard_grab.is_some_and(|(_, s)| s == sequence) {
+            self.core_keyboard_grab = None;
+            changed = true;
+        }
+        if self.xi_grabs.values().any(|(_, s)| *s == sequence) {
+            self.xi_grabs.retain(|_, (_, s)| *s != sequence);
+            changed = true;
+        }
+        changed |= self.pending_xi_grabs.remove(&sequence).is_some();
+        if changed {
+            self.refresh_keyboard_grabbed(state, "the grab request failed");
+        }
     }
 
     fn peer_description(&self, state: &ConnState<'_>) -> String {
@@ -675,34 +844,19 @@ impl PolicyConnection {
 
         if opcode == 26 || opcode == 31 {
             // Grab{Pointer,Keyboard}
-            let what = if opcode == 26 {
-                "core:GrabPointer"
-            } else {
-                "core:GrabKeyboard"
-            };
             if body.len() >= 4 && state.is_foreign(self.word(endian, body, 0)) {
-                self.log_grab_request(state, what, false);
                 return Verdict::Answer(Answer::EmptyFirst(1));
             }
-            self.log_grab_request(state, what, true);
             // The grab is allowed and the *delivery* is bounded instead: a key
             // event reaches this client only while a window of its own holds
-            // the focus.
-            self.set_keyboard_grabbed(state, true, what);
+            // the focus. Which of the two grabs this is, and whether it took
+            // effect, is tracked by `track_grab` from the forwarding side:
+            // only GrabKeyboard touches the keyboard state.
             return Verdict::Allow;
         }
 
-        if opcode == 27 {
-            // UngrabPointer: releases the pointer, never the keyboard. Logged
-            // because it is the request the bug report's grab/ungrab pair uses
-            // where the keyboard grab keeps being held.
-            self.log_grab_request(state, "core:UngrabPointer", true);
-            return Verdict::Allow;
-        }
-
-        if opcode == 32 {
-            self.log_grab_request(state, "core:UngrabKeyboard", true);
-            self.set_keyboard_grabbed(state, false, "core:UngrabKeyboard");
+        if opcode == 27 || opcode == 32 {
+            // UngrabPointer / UngrabKeyboard
             return Verdict::Allow;
         }
 
@@ -1504,19 +1658,13 @@ impl PolicyConnection {
             }
             13 if body.len() >= 4 => {
                 if state.is_foreign(self.word(endian, body, 0)) {
-                    self.log_grab_request(state, "XInput:XIGrabDevice(13)", false);
                     return Verdict::Answer(Answer::Data {
                         data: vec![1],
                         first: 0,
                     });
                 }
-                self.log_grab_request(state, "XInput:XIGrabDevice(13)", true);
-                self.set_keyboard_grabbed(state, true, "XInput:XIGrabDevice(13)");
             }
-            14 => {
-                self.log_grab_request(state, "XInput:XIUngrabDevice(14)", true);
-                self.set_keyboard_grabbed(state, false, "XInput:XIUngrabDevice(14)");
-            }
+            14 => {}
             15 | 17 if body.len() >= 4 => {
                 if state.is_foreign(self.word(endian, body, 0)) {
                     return Verdict::Silent;
@@ -1534,19 +1682,13 @@ impl PolicyConnection {
             }
             51 if body.len() >= 4 => {
                 if state.is_foreign(self.word(endian, body, 0)) {
-                    self.log_grab_request(state, "XInput:XIPassiveGrabDevice(51)", false);
                     return Verdict::Answer(Answer::Data {
                         data: vec![1],
                         first: 0,
                     });
                 }
-                self.log_grab_request(state, "XInput:XIPassiveGrabDevice(51)", true);
-                self.set_keyboard_grabbed(state, true, "XInput:XIPassiveGrabDevice(51)");
             }
-            52 => {
-                self.log_grab_request(state, "XInput:XIPassiveUngrabDevice(52)", true);
-                self.set_keyboard_grabbed(state, false, "XInput:XIPassiveUngrabDevice(52)");
-            }
+            52 => {}
             61 if body.len() >= 4 => {
                 for i in 0..self.word(endian, body, 0) as usize {
                     let off = 8 + i * 12;
@@ -1691,5 +1833,123 @@ impl PolicyConnection {
         out.extend_from_slice(&patched_head);
         out.extend_from_slice(&patched_body);
         EventAction::Replace(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::Endian;
+
+    fn policy() -> (PolicyConnection, crate::profile::Profile) {
+        let profile = crate::profile::Profile::new();
+        let policy = PolicyConnection::new(
+            true,
+            Gate::Deny,
+            HashMap::new(),
+            HashSet::new(),
+            HashSet::new(),
+        );
+        (policy, profile)
+    }
+
+    fn state<'a>(profile: &'a crate::profile::Profile) -> ConnState<'a> {
+        ConnState {
+            endian: Endian::Little,
+            id_base: 0x0200_0000,
+            id_mask: 0x001f_ffff,
+            profile,
+            peer_pid: Some(1),
+            peer_uid: Some(1000),
+            peer_gid: Some(1000),
+        }
+    }
+
+    fn word(v: u32) -> Vec<u8> {
+        v.to_le_bytes().to_vec()
+    }
+
+    #[test]
+    fn a_pointer_grab_never_counts_as_a_keyboard_grab() {
+        let (mut p, profile) = policy();
+        let st = state(&profile);
+        // GrabPointer(26): window at body offset 0.
+        p.track_grab(&st, 1, 26, 0, false, &word(0x0200_0001), true);
+        assert!(!p.keyboard_grabbed, "GrabPointer must not withhold keys");
+        p.track_grab(&st, 2, 27, 0, false, &[], true);
+        assert!(!p.keyboard_grabbed);
+    }
+
+    #[test]
+    fn a_keyboard_grab_holds_keys_until_it_is_released_or_fails() {
+        let (mut p, profile) = policy();
+        let st = state(&profile);
+        p.track_grab(&st, 10, 31, 0, false, &word(0x0200_0001), true);
+        assert!(p.keyboard_grabbed);
+        p.track_grab(&st, 11, 32, 0, false, &[], true);
+        assert!(!p.keyboard_grabbed);
+
+        // The server answers AlreadyGrabbed with an error: the hold is undone.
+        p.track_grab(&st, 12, 31, 0, false, &word(0x0200_0001), true);
+        assert!(p.keyboard_grabbed);
+        p.forget_grab(&st, 12);
+        assert!(!p.keyboard_grabbed);
+
+        // A grab the policy refused never changed the state.
+        p.track_grab(&st, 13, 31, 0, false, &word(0x0200_0001), false);
+        assert!(!p.keyboard_grabbed);
+    }
+
+    #[test]
+    fn destroying_the_grab_window_releases_the_grab() {
+        let (mut p, profile) = policy();
+        let st = state(&profile);
+        p.track_grab(&st, 20, 31, 0, false, &word(0x0200_0001), true);
+        assert!(p.keyboard_grabbed);
+        // Another window going away leaves the grab in place.
+        p.track_grab(&st, 21, 4, 0, false, &word(0x0200_0002), true);
+        assert!(p.keyboard_grabbed);
+        p.track_grab(&st, 22, 4, 0, false, &word(0x0200_0001), true);
+        assert!(!p.keyboard_grabbed);
+    }
+
+    #[test]
+    fn another_extensions_minor_13_is_not_a_grab() {
+        let (mut p, profile) = policy();
+        let st = state(&profile);
+        // e.g. XKEYBOARD's minor 13, on a non-XInput extension opcode.
+        p.track_grab(&st, 40, 135, 13, false, &word(0x0200_0001), true);
+        assert!(!p.keyboard_grabbed);
+    }
+
+    #[test]
+    fn an_xinput_grab_counts_only_after_a_successful_reply() {
+        let (mut p, profile) = policy();
+        let st = state(&profile);
+        // XIGrabDevice(51): window at 0, device id (u16) at 12.
+        let mut body = word(0x0200_0001);
+        body.extend_from_slice(&[0u8; 8]);
+        body.extend_from_slice(&3u16.to_le_bytes());
+        body.extend_from_slice(&[0u8; 8]);
+        p.track_grab(&st, 30, 128, 51, true, &body, true);
+        assert!(!p.keyboard_grabbed, "a pending grab does not hold keys yet");
+
+        // AlreadyGrabbed (status 1) leaves the state alone.
+        p.note_grab_reply(&st, 3, 0x0200_0001, 30, 1);
+        assert!(!p.keyboard_grabbed);
+
+        p.track_grab(&st, 31, 128, 51, true, &body, true);
+        p.note_grab_reply(&st, 3, 0x0200_0001, 31, 0);
+        assert!(p.keyboard_grabbed, "a successful device grab holds keys");
+
+        // Ungrabbing a different device must not release it.
+        let mut ungrab = [0u8; 4].to_vec();
+        ungrab.extend_from_slice(&7u16.to_le_bytes());
+        p.track_grab(&st, 32, 128, 52, true, &ungrab, true);
+        assert!(p.keyboard_grabbed);
+        let mut ungrab = [0u8; 4].to_vec();
+        ungrab.extend_from_slice(&3u16.to_le_bytes());
+        p.track_grab(&st, 33, 128, 52, true, &ungrab, true);
+        assert!(!p.keyboard_grabbed);
     }
 }

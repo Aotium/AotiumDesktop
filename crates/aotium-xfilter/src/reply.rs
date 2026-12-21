@@ -39,6 +39,21 @@ impl Policy for PolicyConnection {
         // Log each new operation once, with its verdict.
         let passed = verdict_passed(&verdict);
         self.sentinel(state, opcode, minor, passed, verdict_reason(&verdict));
+        // Keep the keyboard-grab model in step with what the server will see:
+        // only a grab that is actually forwarded can take effect.
+        let xinput = opcode >= 128
+            && (state.profile.extension_name(opcode).as_deref() == Some("XInputExtension")
+                || self.extension_opcodes.get(&opcode).map(String::as_str)
+                    == Some("XInputExtension"));
+        self.track_grab(
+            state,
+            sequence,
+            opcode,
+            minor,
+            xinput,
+            body,
+            matches!(verdict, Verdict::Allow),
+        );
 
         match verdict {
             Verdict::Allow => {
@@ -153,6 +168,14 @@ impl Policy for PolicyConnection {
         body: &[u8],
     ) -> Option<Vec<u8>> {
         let endian = state.endian;
+
+        // An XIGrabDevice reply carries the grab's status; only Success makes
+        // the grab exist, and only an existing grab may withhold keys.
+        if let Some((device, window)) = self.pending_xi_grabs.remove(&sequence) {
+            if head.first().copied() == Some(1) && head.len() >= 9 {
+                self.note_grab_reply(state, device, window, sequence, head[8]);
+            }
+        }
 
         if let Some(ranges) = self.reply_scrubs.remove(&sequence) {
             return Some(scrub_reply(head, body, &ranges));
@@ -311,7 +334,10 @@ impl Policy for PolicyConnection {
         EventAction::Pass
     }
 
-    fn discard_sequence(&mut self, sequence: u16) {
+    fn discard_sequence(&mut self, state: &ConnState<'_>, sequence: u16) {
+        // A grab whose request failed never took effect (and without this a
+        // refused GrabKeyboard would keep every key withheld for the session).
+        self.forget_grab(state, sequence);
         // A failed request produces no reply: drop whatever was registered for
         // it.  More than tidiness -- the tables are keyed by a 16-bit sequence,
         // so an entry left behind is a mine applied to an unrelated reply

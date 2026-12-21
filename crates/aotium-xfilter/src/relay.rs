@@ -82,7 +82,7 @@ pub trait Policy: Send {
 
     /// A request at `sequence` failed (the server sent an error, no reply
     /// follows): whatever the policy held for its reply will never be claimed.
-    fn discard_sequence(&mut self, sequence: u16);
+    fn discard_sequence(&mut self, state: &ConnState<'_>, sequence: u16);
 }
 
 /// The policy's decision about an event.
@@ -683,7 +683,8 @@ impl Direction {
                 if kind == 0 {
                     let sequence = endian.u16(&head, 2).unwrap_or(0);
                     shared.pending.lock().unwrap().remove(&sequence);
-                    policy.lock().unwrap().discard_sequence(sequence);
+                    let state = cfg.state(&profile);
+                    policy.lock().unwrap().discard_sequence(&state, sequence);
                     if socket::send_fds(&mut client, &head, &mut reply_fds).is_err() {
                         break;
                     }
