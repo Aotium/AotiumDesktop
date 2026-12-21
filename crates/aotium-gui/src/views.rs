@@ -263,6 +263,9 @@ pub(crate) struct Chrome {
     /// The "disable the X11 filter" warning dialog is on screen (Linux only).
     #[cfg(target_os = "linux")]
     pub(crate) xfilter_warning: bool,
+    /// The launcher-owned X11 filter of a debug launch, while it runs.
+    #[cfg(target_os = "linux")]
+    pub(crate) xfilter_debug: Option<debug::DebugSession>,
     /// Games this window started, in start order; the debug menu attaches to
     /// the newest one that is still running.
     pub(crate) running_games: Vec<debug::GameRun>,

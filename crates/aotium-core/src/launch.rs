@@ -205,6 +205,11 @@ pub struct Options {
     /// sandbox helper. Only the GUI sets this; tests without it spawn directly.
     #[cfg(target_os = "linux")]
     pub sandbox_helper: Option<PathBuf>,
+    /// A launcher-owned X11 filter to send this launch through, instead of the
+    /// sandbox helper's own. Only the debug action sets it; see
+    /// [`crate::xfilter_debug`].
+    #[cfg(target_os = "linux")]
+    pub debug_xfilter: Option<XfilterDebug>,
 }
 
 impl Default for Options {
@@ -221,8 +226,21 @@ impl Default for Options {
             disable_xfilter: false,
             #[cfg(target_os = "linux")]
             sandbox_helper: None,
+            #[cfg(target_os = "linux")]
+            debug_xfilter: None,
         }
     }
+}
+
+/// Where a debug launch's X11 connection goes: the launcher's own proxy.
+///
+/// The game gets this display and cookie and nothing else, exactly as it would
+/// from the sandbox helper, so the filter sees the same traffic either way.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XfilterDebug {
+    pub display: String,
+    pub auth: PathBuf,
 }
 
 /// A process that is ready to run.
@@ -591,6 +609,14 @@ pub fn spawn_game(
             }
         };
         let helper_started = helper_config.is_some();
+        // A debug launch runs unsandboxed behind the launcher's own X11
+        // filter: the sandbox would hide the proxy's private socket in its
+        // tmpfs /tmp, so this path never reaches the helper's display mounts.
+        #[cfg(target_os = "linux")]
+        if let Some(debug) = options.debug_xfilter.as_ref() {
+            command.env("DISPLAY", &debug.display);
+            command.env("XAUTHORITY", &debug.auth);
+        }
         command
             // The game writes its own output; inheriting stdio would
             // scribble over whatever the front-end is showing.

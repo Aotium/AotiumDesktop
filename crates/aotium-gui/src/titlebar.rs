@@ -175,23 +175,30 @@ pub(super) fn titlebar_menu(
 }
 
 /// One row of an open title bar menu.
+///
+/// `enabled` is drawn and behaves: a greyed row still shows why the action is
+/// unavailable (its label), but takes neither hover nor press.
 pub(super) fn titlebar_menu_row(
     id: &'static str,
     label: impl AsRef<str>,
+    enabled: bool,
     colors: &'static color::Palette,
     cx: &mut Context<Launcher>,
     action: impl Fn(&mut Launcher, &mut Context<Launcher>) + 'static,
 ) -> impl IntoElement {
     let label = label.as_ref().to_string();
-    div()
+    let row = div()
         .id(id)
         .h_flex()
         .h(px(layout::CONTROL_HEIGHT))
         .items_center()
         .px(px(space::MD))
         .text_size(px(font::BODY))
-        .line_height(relative(font::LINE_HEIGHT_TITLE))
-        .text_color(rgb(colors.text_primary))
+        .line_height(relative(font::LINE_HEIGHT_TITLE));
+    if !enabled {
+        return row.text_color(rgb(colors.text_secondary)).child(label);
+    }
+    row.text_color(rgb(colors.text_primary))
         .cursor_pointer()
         .hover(move |style| style.bg(rgb(colors.hover)))
         // Press, not click: the root closes an open menu on the same press, and
@@ -207,6 +214,7 @@ pub(super) fn titlebar_menu_row(
 pub(super) fn titlebar_menu_popup(
     menu: TitlebarMenu,
     colors: &'static color::Palette,
+    xfilter_debug: bool,
     cx: &mut Context<Launcher>,
 ) -> impl IntoElement {
     let mut popup = div()
@@ -224,6 +232,7 @@ pub(super) fn titlebar_menu_popup(
             .child(titlebar_menu_row(
                 "titlebar-menu-import-pack",
                 &t!("gui_titlebar_001"),
+                true,
                 colors,
                 cx,
                 |this, cx| this.import_modpack(cx),
@@ -231,6 +240,7 @@ pub(super) fn titlebar_menu_popup(
             .child(titlebar_menu_row(
                 "titlebar-menu-export-pack",
                 &t!("gui_titlebar_002"),
+                true,
                 colors,
                 cx,
                 |this, cx| this.export_modpack(cx),
@@ -238,6 +248,7 @@ pub(super) fn titlebar_menu_popup(
             .child(titlebar_menu_row(
                 "titlebar-menu-open-data",
                 &t!("gui_titlebar_003"),
+                true,
                 colors,
                 cx,
                 |this, cx| this.open_data_folder(cx),
@@ -246,6 +257,7 @@ pub(super) fn titlebar_menu_popup(
             .child(titlebar_menu_row(
                 "titlebar-menu-copy-command",
                 &t!("gui_titlebar_004"),
+                true,
                 colors,
                 cx,
                 |this, cx| {
@@ -257,6 +269,7 @@ pub(super) fn titlebar_menu_popup(
             .child(titlebar_menu_row(
                 "titlebar-menu-export-script",
                 &t!("gui_titlebar_005"),
+                true,
                 colors,
                 cx,
                 |this, cx| {
@@ -264,16 +277,35 @@ pub(super) fn titlebar_menu_popup(
                     this.export_script(cx);
                 },
             )),
-        TitlebarMenu::Debug => popup.child(titlebar_menu_row(
-            "titlebar-menu-arthas",
-            &t!("gui_titlebar_006"),
-            colors,
-            cx,
-            |this, cx| this.attach_arthas(cx),
-        )),
+        TitlebarMenu::Debug => {
+            let popup = popup.child(titlebar_menu_row(
+                "titlebar-menu-arthas",
+                &t!("gui_titlebar_006"),
+                true,
+                colors,
+                cx,
+                |this, cx| this.attach_arthas(cx),
+            ));
+            // The X11 filter is Linux-only, so this row is compiled in only
+            // there: a Windows build has no such menu entry at all, not one
+            // that is always greyed.
+            #[cfg(target_os = "linux")]
+            let popup = popup.child(titlebar_menu_row(
+                "titlebar-menu-xfilter-debug",
+                &t!("gui_titlebar_008"),
+                xfilter_debug,
+                colors,
+                cx,
+                |this, cx| this.launch_and_debug_xfilter(cx),
+            ));
+            #[cfg(not(target_os = "linux"))]
+            let _ = xfilter_debug;
+            popup
+        }
         TitlebarMenu::Help => popup.child(titlebar_menu_row(
             "titlebar-menu-about",
             &t!("gui_titlebar_007"),
+            true,
             colors,
             cx,
             |this, cx| this.open_about(cx),

@@ -316,6 +316,25 @@ fn parse_xfilter_request(bytes: &[u8]) -> Result<XfilterRequest, String> {
     })
 }
 
+/// The request bytes a filter proxy reads from its stdin.
+///
+/// The helper builds one for the proxy it starts inside a sandboxed launch;
+/// the debug tool starts its own proxy, and must speak exactly the same
+/// framing without duplicating it.
+pub(crate) fn xfilter_request_bytes(
+    upstream_display: &OsStr,
+    upstream_auth: Option<&Path>,
+    listen_path: &Path,
+    client_cookie: &[u8],
+) -> Vec<u8> {
+    encode_xfilter_request(&XfilterRequest {
+        upstream_display: upstream_display.to_os_string(),
+        upstream_auth: upstream_auth.map(Path::to_path_buf),
+        listen_path: listen_path.to_path_buf(),
+        client_cookie: client_cookie.to_vec(),
+    })
+}
+
 /// The X11 filter proxy process: a re-exec of the launcher binary that runs on
 /// the host, outside the sandbox, and holds the real display cookie.
 ///

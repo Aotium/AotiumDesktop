@@ -341,6 +341,9 @@ pub enum TaskKind {
     Music,
     /// Attaching Arthas to a running game.
     Arthas,
+    /// The launcher-owned X11 filter of a debug launch, until it stops.
+    #[cfg(target_os = "linux")]
+    XfilterDebug,
     /// Walking one version directory to report its size.
     Measure,
     /// Modrinth search request.
@@ -384,6 +387,8 @@ impl TaskKind {
             TaskKind::LaunchCommand => t!("core_app_mod_018").to_string(),
             TaskKind::Music => t!("core_app_mod_019").to_string(),
             TaskKind::Arthas => "Arthas".to_string(),
+            #[cfg(target_os = "linux")]
+            TaskKind::XfilterDebug => t!("core_app_mod_032").to_string(),
             TaskKind::Measure => t!("core_app_mod_020").to_string(),
             TaskKind::ModSearch => t!("core_app_mod_021").to_string(),
             TaskKind::ModVersions => t!("core_app_mod_022").to_string(),

@@ -106,6 +106,8 @@ impl Launcher {
     /// a report (an AOT training run after an install, a retried refresh) start
     /// without waiting for the next key press.
     pub(crate) fn step(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        self.expire_xfilter_debug();
         if self.shell.blocked {
             // Do not even drain the queues: every effect writes to a data
             // directory someone else is using.
@@ -222,12 +224,24 @@ impl Launcher {
                         .watch(TaskKind::Repair, rx, deliver_repair, repair_done);
                 }
                 Effect::Launch { dir, credentials } => {
-                    let rx = launch::spawn_game(
-                        self.state.env.root.clone(),
-                        dir,
-                        credentials,
-                        self.state.config.launch_options.clone(),
-                    );
+                    // A debug session arms exactly one launch: this one, if it
+                    // is the next launch after 调试 → 启动并调试 X11 过滤器.
+                    let options = self.state.config.launch_options.clone();
+                    #[cfg(target_os = "linux")]
+                    let options = match self.take_xfilter_debug_launch() {
+                        Some(debug) => {
+                            // The proxy's socket lives in the host's /tmp, which
+                            // the sandbox replaces with its own; the debug
+                            // launch is therefore unsandboxed by design.
+                            let mut options = options;
+                            options.disable_sandbox = true;
+                            options.debug_xfilter = Some(debug);
+                            options
+                        }
+                        None => options,
+                    };
+                    let rx =
+                        launch::spawn_game(self.state.env.root.clone(), dir, credentials, options);
                     self.shell
                         .tasks
                         .watch(TaskKind::Game, rx, deliver_game, game_done);
@@ -1008,14 +1022,32 @@ fn deliver_game(launcher: &mut Launcher, event: launch::GameEvent) {
                 dir: dir.clone(),
                 pid: *pid,
             });
+            // The debug filter learns which JVM it is filtering, which is what
+            // its log file is named after.
+            #[cfg(target_os = "linux")]
+            launcher.xfilter_debug_game_started(*pid);
         }
         launch::GameEvent::Exited { pid, .. } => {
             launcher
                 .chrome
                 .running_games
                 .retain(|game| game.pid != *pid);
+            #[cfg(target_os = "linux")]
+            launcher.finish_xfilter_debug(*pid);
         }
-        launch::GameEvent::Note(_) | launch::GameEvent::Failed { .. } => {}
+        launch::GameEvent::Failed { .. } => {
+            // Nothing was started, so the filter armed for it has no run left.
+            #[cfg(target_os = "linux")]
+            if launcher
+                .chrome
+                .xfilter_debug
+                .as_ref()
+                .is_some_and(|debug| debug.armed)
+            {
+                launcher.chrome.xfilter_debug = None;
+            }
+        }
+        launch::GameEvent::Note(_) => {}
     }
     launcher.state.handle_game_event(event);
 }

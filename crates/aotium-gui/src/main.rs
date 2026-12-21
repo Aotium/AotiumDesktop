@@ -314,9 +314,26 @@ impl Launcher {
             )),
         );
         if open {
+            // The X11 filter row is Linux-only; on other builds the popup has
+            // no such entry to decide about.
+            let xfilter_debug = {
+                #[cfg(target_os = "linux")]
+                {
+                    self.xfilter_debug_available()
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    false
+                }
+            };
             // Deferred: the menu hangs over the page below, not under it in
             // paint order.
-            entry = entry.child(deferred(titlebar_menu_popup(menu, colors, cx)));
+            entry = entry.child(deferred(titlebar_menu_popup(
+                menu,
+                colors,
+                xfilter_debug,
+                cx,
+            )));
         }
         entry
     }
@@ -363,6 +380,12 @@ impl Launcher {
             }
             (Some(TitlebarMenu::Debug), 'A') => {
                 self.attach_arthas(cx);
+                return true;
+            }
+            // Linux only: the X11 filter has no other build to debug.
+            (Some(TitlebarMenu::Debug), 'L') => {
+                #[cfg(target_os = "linux")]
+                self.launch_and_debug_xfilter(cx);
                 return true;
             }
             _ => {}
