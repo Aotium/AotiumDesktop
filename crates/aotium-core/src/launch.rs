@@ -525,6 +525,10 @@ pub(crate) fn process_command(
                 die_with_parent,
                 with_audio,
                 !options.disable_xfilter,
+                options
+                    .debug_xfilter
+                    .as_ref()
+                    .map(|debug| (debug.display.as_str(), debug.auth.as_path())),
             );
             return Ok((command, Some(config)));
         }
@@ -609,13 +613,16 @@ pub fn spawn_game(
             }
         };
         let helper_started = helper_config.is_some();
-        // A debug launch runs unsandboxed behind the launcher's own X11
-        // filter: the sandbox would hide the proxy's private socket in its
-        // tmpfs /tmp, so this path never reaches the helper's display mounts.
+        // A debug launch behind the launcher's own X11 filter: with the sandbox
+        // on, the helper's display plan already mounts the proxy socket and
+        // points the game at the sandbox's own XAUTHORITY, so the host paths
+        // would be wrong here. They are only set on the unsandboxed path.
         #[cfg(target_os = "linux")]
         if let Some(debug) = options.debug_xfilter.as_ref() {
-            command.env("DISPLAY", &debug.display);
-            command.env("XAUTHORITY", &debug.auth);
+            if !helper_started {
+                command.env("DISPLAY", &debug.display);
+                command.env("XAUTHORITY", &debug.auth);
+            }
         }
         command
             // The game writes its own output; inheriting stdio would

@@ -587,22 +587,35 @@ impl Launcher {
                         .text_color(rgb(colors.text_secondary))
                         .child(t!("gui_screens_settings_034").to_string()),
                 )
-                .child(checkbox(
-                    &t!("gui_screens_settings_040"),
-                    self.state.config.settings.disable_xfilter,
-                    cx,
-                    |this: &mut Launcher, cx| {
-                        if this.state.config.settings.disable_xfilter {
-                            this.state.config.settings.disable_xfilter = false;
-                            this.state.config.launch_options.disable_xfilter = false;
-                        } else {
-                            // Opting out gives the game direct host X11 access:
-                            // ask for an explicit confirmation first.
-                            this.chrome.xfilter_warning = true;
-                        }
-                        this.refresh(cx);
-                    },
-                ))
+                // The filter only exists on the sandbox launch path: with the
+                // sandbox off, the game is spawned directly and never sees a
+                // proxy, so the switch has nothing left to control.
+                .child(if self.state.config.settings.disable_sandbox {
+                    checkbox_disabled(
+                        &t!("gui_screens_settings_040"),
+                        self.state.config.settings.disable_xfilter,
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    checkbox(
+                        &t!("gui_screens_settings_040"),
+                        self.state.config.settings.disable_xfilter,
+                        cx,
+                        |this: &mut Launcher, cx| {
+                            if this.state.config.settings.disable_xfilter {
+                                this.state.config.settings.disable_xfilter = false;
+                                this.state.config.launch_options.disable_xfilter = false;
+                            } else {
+                                // Opting out gives the game direct host X11 access:
+                                // ask for an explicit confirmation first.
+                                this.chrome.xfilter_warning = true;
+                            }
+                            this.refresh(cx);
+                        },
+                    )
+                    .into_any_element()
+                })
                 .child(
                     div()
                         .text_size(px(font::CAPTION))

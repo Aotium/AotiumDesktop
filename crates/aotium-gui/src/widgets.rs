@@ -816,6 +816,48 @@ pub(crate) fn checkbox(
         )
 }
 
+/// A checkbox that cannot be toggled: same geometry and label, muted colors,
+/// no cursor, no hover, no focus row and no click handler.
+///
+/// Used where a setting is decided by another one (disabling the sandbox makes
+/// the X11 filter moot, since the filter only exists on the sandbox launch
+/// path). Keeping the row in place rather than hiding it means the state the
+/// user last chose stays visible while it cannot be changed.
+pub(crate) fn checkbox_disabled(
+    label: impl AsRef<str>,
+    checked: bool,
+    cx: &mut Context<Launcher>,
+) -> impl IntoElement {
+    let label = label.as_ref();
+    let colors = theme::colors(cx);
+    div()
+        .id(crate::focus::widget_id(cx, &format!("checkbox-{label}")))
+        .h_flex()
+        .items_center()
+        .gap(px(space::MD))
+        .py(px(space::SM))
+        .bg(rgb(colors.canvas))
+        .child(
+            div()
+                .w(px(layout::CHECKBOX))
+                .h(px(layout::CHECKBOX))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::SM))
+                .bg(rgb(colors.raised))
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(colors.text_secondary))
+                .child(if checked { "✓" } else { "" }),
+        )
+        .child(
+            div()
+                .text_size(px(font::CAPTION))
+                .text_color(rgb(colors.text_secondary))
+                .child(label.to_string()),
+        )
+}
+
 /// Shared button geometry; the variants only choose semantic colors.
 ///
 /// A disabled button keeps its slot and its label but drops the cursor, the

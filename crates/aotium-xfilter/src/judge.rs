@@ -624,6 +624,7 @@ impl PolicyConnection {
                     false,
                     "BIG-REQUESTS",
                 ),
+                "MIT-SHM" => self.judge_mit_shm(minor),
                 _ => Verdict::Block,
             };
         }
@@ -639,6 +640,12 @@ impl PolicyConnection {
                 return Verdict::Block;
             };
             if policy::KNOWN_DENIED_EXTENSIONS.contains(&name.as_str()) {
+                // Advertised-only extensions answer QueryExtension truthfully
+                // so a client can size its WSI; every request in them is still
+                // judged below. The rest stay hidden.
+                if policy::ADVERTISED_ONLY_EXTENSIONS.contains(&name.as_str()) {
+                    return Verdict::Allow;
+                }
                 return Verdict::HideExtension;
             }
             if !policy::extension_allowed(&name) {
@@ -1359,6 +1366,19 @@ impl PolicyConnection {
             Verdict::Allow
         } else {
             Verdict::Silent
+        }
+    }
+
+    /// MIT-SHM is advertised but its read path stays shut: `ShmGetImage` and
+    /// `ShmCreateSegment` are answered with an error, everything else is the
+    /// client's own buffer transport and passes. The extension is only
+    /// advertised because Mesa's lavapipe needs a truthful QueryExtension
+    /// answer to initialise its X11 WSI.
+    fn judge_mit_shm(&self, minor: u8) -> Verdict {
+        if policy::mit_shm_replies().contains(&minor) {
+            Verdict::Answer(Answer::Error(policy::BAD_ACCESS))
+        } else {
+            Verdict::Allow
         }
     }
 

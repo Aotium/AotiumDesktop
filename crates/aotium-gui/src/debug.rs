@@ -240,8 +240,9 @@ impl Launcher {
         self.refresh(cx);
     }
 
-    /// Hand the armed proxy to the next launch: it takes the proxy's display
-    /// and skips the sandbox.
+    /// Hand the armed proxy to the next launch: the sandbox mounts that proxy's
+    /// socket and cookie, so the launch stays confined and simply talks to the
+    /// filter instead of the host display.
     ///
     /// Returns the override for that one launch, if this session is armed.
     pub(crate) fn take_xfilter_debug_launch(

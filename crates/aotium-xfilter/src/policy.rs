@@ -13,6 +13,18 @@ use std::collections::HashSet;
 /// window by itself.
 pub const PASSTHROUGH_EXTENSIONS: &[&str] = &["GLX"];
 
+/// Extensions advertised as present while their requests are still judged.
+///
+/// `MIT-SHM` has to answer `QueryExtension` truthfully: Mesa's lavapipe (the
+/// CPU Vulkan device) decides during instance creation whether an X11 WSI
+/// exists from this answer alone. Told "absent", it never initialises its xcb
+/// connection, yet the loader still forwards
+/// `vkGetPhysicalDeviceXlibPresentationSupportKHR` to it, and the function
+/// dereferences the null connection -- SIGSEGV in `libvulkan_lvp.so` with
+/// `si_addr=0x1`. Advertising it and judging every request keeps the read path
+/// shut while a client can still size its WSI against a real server.
+pub const ADVERTISED_ONLY_EXTENSIONS: &[&str] = &["MIT-SHM"];
+
 /// Extensions explicitly named as dangerous and refused.  Default-deny does
 /// the refusing; this list names the out-of-band capture/extraction channels
 /// so their denial is a positive, auditable statement.
@@ -51,7 +63,9 @@ pub const EXTENSION_INSPECTORS: &[(&str, &str)] = &[
 
 /// Whether an extension name is on the allowlist (inspected or pass-through).
 pub fn extension_allowed(name: &str) -> bool {
-    PASSTHROUGH_EXTENSIONS.contains(&name) || EXTENSION_INSPECTORS.iter().any(|(n, _)| *n == name)
+    PASSTHROUGH_EXTENSIONS.contains(&name)
+        || ADVERTISED_ONLY_EXTENSIONS.contains(&name)
+        || EXTENSION_INSPECTORS.iter().any(|(n, _)| *n == name)
 }
 
 /// Core requests safe to pass as-is.  Written as opcodes; resolve the names
@@ -516,6 +530,15 @@ pub fn dbe_replies() -> MinorSet {
 
 pub fn xinerama_allowed() -> MinorSet {
     set(&[0, 1, 2, 3, 4, 5])
+}
+
+/// MIT-SHM minors that carry a reply and are refused on their own:
+/// `ShmGetImage` (4) reads a drawable this connection may not own, and
+/// `ShmCreateSegment` (7) hands out a shareable segment. The rest -- query,
+/// attach, detach, put-image, create-pixmap, attach-fd -- are the client's own
+/// buffer transport and pass.
+pub fn mit_shm_replies() -> MinorSet {
+    set(&[4, 7])
 }
 pub fn xcmisc_allowed() -> MinorSet {
     set(&[0, 1, 2])

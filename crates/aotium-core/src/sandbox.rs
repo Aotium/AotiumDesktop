@@ -1609,6 +1609,26 @@ fn x11_socket_for(display: &OsStr) -> Option<PathBuf> {
     exists(&socket).then_some(socket)
 }
 
+/// Display plan for a proxy the launcher started itself (调试 → 启动并调试
+/// X11 过滤器).
+///
+/// The proxy's socket keeps its own absolute path inside the sandbox and its
+/// cookie lands at the usual `XAUTHORITY` location, so a sandboxed game sees
+/// the same display and credential shape it would get from the helper's own
+/// filter. The socket lives under the host `/tmp`, which the sandbox replaces:
+/// the plan mounts it explicitly rather than relying on host paths.
+fn debug_display_plan(display: &str, auth: &Path) -> Option<DisplayPlan> {
+    let socket = x11_socket_for(OsStr::new(display))?;
+    Some(DisplayPlan {
+        wayland_host: None,
+        wayland_display: None,
+        x11_host: Some(socket.clone()),
+        x11_display: Some(OsString::from(display)),
+        x11_sandbox_path: Some(socket),
+        xauthority: Some(auth.to_path_buf()),
+    })
+}
+
 /// Inspect the launcher's host environment once and derive both the display
 /// mounts and the sanitized environment handed to the helper.
 fn detect_display_plan() -> DisplayPlan {
@@ -1770,7 +1790,59 @@ fn sanitized_env(
             OsStr::new(PRIVATE_AUDIO_LATENCY_MSEC),
         ));
     }
+    // Keep lavapipe out of the sandbox. Behind the X11 filter the CPU device's
+    // X11 WSI never initialises, and the loader still asks it for presentation
+    // support, which dereferences the null connection (SIGSEGV in
+    // libvulkan_lvp.so, si_addr=0x1). Restricting the ICD list to hardware
+    // drivers removes that device from enumeration; no hardware ICD means no
+    // override and the client keeps whatever the host offers.
+    if let Some(drivers) = sandbox_vulkan_driver_files() {
+        env.push(pair("VK_DRIVER_FILES", drivers.as_os_str()));
+        env.push(pair("VK_ICD_FILENAMES", drivers.as_os_str()));
+    }
     env
+}
+
+/// The Vulkan ICDs a sandboxed client may see: every installed hardware driver,
+/// minus lavapipe.
+///
+/// The CPU device is the only one that cannot work behind the X11 filter, so
+/// it is the only one dropped. Paths come from the host, and both the ICD json
+/// files and the libraries they name are already visible inside the sandbox
+/// (`/usr/share`, `/usr/lib`, `/etc/vulkan`).
+fn sandbox_vulkan_driver_files() -> Option<OsString> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for dir in ["/etc/vulkan/icd.d", "/usr/share/vulkan/icd.d"] {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.contains("lvp") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if !text.contains("library_path") || text.contains("libvulkan_lvp") {
+                continue;
+            }
+            paths.push(path);
+        }
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    let joined = paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(":");
+    Some(OsString::from(joined))
 }
 
 fn push_display_mounts(
@@ -2486,8 +2558,14 @@ pub fn wrapped_command(
     die_with_parent: bool,
     with_audio: bool,
     use_xfilter: bool,
+    debug_display: Option<(&str, &Path)>,
 ) -> (Command, Vec<u8>) {
-    let plan = detect_display_plan();
+    // A debug session already started the launcher's own proxy: point the
+    // sandbox at that socket and cookie instead of the host display, and let
+    // the helper skip its own filter so the game is not proxied twice.
+    let debug_plan = debug_display.and_then(|(display, auth)| debug_display_plan(display, auth));
+    let plan = debug_plan.clone().unwrap_or_else(detect_display_plan);
+    let use_xfilter = use_xfilter && debug_plan.is_none();
     let audio = if with_audio {
         detect_audio_plan()
     } else {
@@ -3162,6 +3240,7 @@ mod tests {
             false,
             false,
             false,
+            None,
         );
         let (request, request_len) = parse_request(&config).unwrap();
         assert_eq!(request_len, config.len());
@@ -3224,6 +3303,11 @@ mod tests {
             "XAUTHORITY",
             "PULSE_RUNTIME_PATH",
             "PULSE_LATENCY_MSEC",
+            // Vulkan ICDs are narrowed to hardware drivers: lavapipe cannot
+            // initialise its X11 WSI behind the filter and crashes the client
+            // on a presentation-support query.
+            "VK_DRIVER_FILES",
+            "VK_ICD_FILENAMES",
         ];
         for (name, _) in &env {
             assert!(

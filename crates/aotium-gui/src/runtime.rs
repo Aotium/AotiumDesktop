@@ -230,11 +230,11 @@ impl Launcher {
                     #[cfg(target_os = "linux")]
                     let options = match self.take_xfilter_debug_launch() {
                         Some(debug) => {
-                            // The proxy's socket lives in the host's /tmp, which
-                            // the sandbox replaces with its own; the debug
-                            // launch is therefore unsandboxed by design.
+                            // The proxy's socket and cookie are mounted into the
+                            // sandbox by the helper's display plan, so this
+                            // launch keeps the same confinement as an ordinary
+                            // one; only the display target differs.
                             let mut options = options;
-                            options.disable_sandbox = true;
                             options.debug_xfilter = Some(debug);
                             options
                         }
