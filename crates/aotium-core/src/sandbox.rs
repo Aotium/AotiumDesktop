@@ -1463,31 +1463,25 @@ fn push_system_mounts(ops: &mut Vec<SetupOp>, with_entry_script: bool) -> bwrap_
         }
     }
 
-    if Path::new("/sys").is_dir() {
-        push_bind_try(
-            ops,
-            Path::new("/sys"),
-            Path::new("/sys"),
-            BindKind::ReadOnly,
-        )?;
-        // /sys/fs exposes host kernel filesystems: cgroup hierarchy, bpf, fuse,
-        // pstore, etc. Games never need it, but its presence leaks host state
-        // and may expose privileged interfaces. Mask the whole subtree with an
-        // empty read-only tmpfs (this also hides /sys/fs/cgroup).
-        if Path::new("/sys/fs").is_dir() {
-            ops.push(SetupOp::Tmpfs {
-                dest: sandbox_path("--tmpfs", Path::new("/sys/fs"))?,
-                perms: Mode::from_bits(0o555),
-                size: None,
-            });
-            ops.push(SetupOp::RemountRo {
-                dest: sandbox_path("--remount-ro", Path::new("/sys/fs"))?,
-            });
+    // The host's `/sys` is never bind-mounted. The graphics stack only needs
+    // the render node's own device directory (see `push_gpu_sysfs`), and the
+    // three CPU topology files below are what glibc reads for
+    // `sysconf(_SC_NPROCESSORS_ONLN)`; everything else under `/sys` (devices,
+    // buses, modules, firmware, `/sys/fs` with cgroup/bpf/fuse, power state,
+    // kernel parameters) stays completely absent.
+    for name in SYSFS_CPU_FILES {
+        let path = Path::new("/sys/devices/system/cpu").join(name);
+        if path.is_file() {
+            push_bind_try(ops, &path, &path, BindKind::ReadOnly)?;
         }
     }
 
     Ok(())
 }
+
+/// The only `/sys` files the generic process environment needs: the CPU
+/// topology entries glibc reads when a process asks how many CPUs are online.
+const SYSFS_CPU_FILES: &[&str] = &["online", "possible", "present"];
 
 fn push_device_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
     ops.push(SetupOp::Dev {
@@ -1516,6 +1510,7 @@ fn push_device_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
         render_nodes.sort();
         if !render_nodes.is_empty() {
             for node in render_nodes {
+                push_gpu_sysfs(ops, &node)?;
                 push_bind_try(ops, &node, &node, BindKind::Dev)?;
             }
         }
@@ -1543,6 +1538,64 @@ fn push_device_mounts(ops: &mut Vec<SetupOp>) -> bwrap_core::Result<()> {
         dest: sandbox_path("--remount-ro", Path::new("/dev/shm"))?,
     });
     Ok(())
+}
+
+/// Resolve the sysfs identity of a render node: the `/sys/dev/char/<major>:<minor>`
+/// symlink, the literal target it stores, and the device directory that link
+/// ultimately points through.
+///
+/// libdrm and Mesa resolve the render node to its parent device and read
+/// `vendor`, `device`, `revision`, `uevent` and the `drm` subdirectory there.
+/// Those files are the only sysfs state the game needs for GPU detection.
+fn sysfs_paths_for_render_node(render_node: &Path) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(render_node).ok()?;
+    let major = libc::major(meta.rdev());
+    let minor = libc::minor(meta.rdev());
+    sysfs_paths_for_char_device(Path::new("/sys"), major, minor)
+}
+
+fn sysfs_paths_for_char_device(
+    sysfs: &Path,
+    major: u32,
+    minor: u32,
+) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let char_link = sysfs.join(format!("dev/char/{major}:{minor}"));
+    let link_target = std::fs::read_link(&char_link).ok()?;
+    let render_dir = std::fs::canonicalize(&char_link).ok()?;
+    let device_dir = std::fs::canonicalize(render_dir.join("device")).unwrap_or(render_dir);
+    if !device_dir.starts_with(sysfs.join("devices")) {
+        return None;
+    }
+    Some((char_link, link_target, device_dir))
+}
+
+/// Mount a render node's sysfs identity, not the whole host `/sys`.
+///
+/// The char-device symlink is recreated verbatim so `/sys/dev/char/<major>:<minor>`
+/// resolves; the device directory (which also contains the `drm/renderD*`
+/// directory the link points at) is bound read-only. Nothing else under `/sys`
+/// exists in the sandbox.
+fn push_gpu_sysfs_at(
+    ops: &mut Vec<SetupOp>,
+    char_link: &Path,
+    link_target: &Path,
+    device_dir: &Path,
+) -> bwrap_core::Result<()> {
+    ops.push(SetupOp::Symlink {
+        target: host_path("--symlink", link_target)?,
+        dest: sandbox_path("--symlink", char_link)?,
+    });
+    push_bind_try(ops, device_dir, device_dir, BindKind::ReadOnly)?;
+    Ok(())
+}
+
+fn push_gpu_sysfs(ops: &mut Vec<SetupOp>, render_node: &Path) -> bwrap_core::Result<()> {
+    let Some((char_link, link_target, device_dir)) = sysfs_paths_for_render_node(render_node)
+    else {
+        return Ok(());
+    };
+    push_gpu_sysfs_at(ops, &char_link, &link_target, &device_dir)
 }
 
 fn x11_socket_for(display: &OsStr) -> Option<PathBuf> {
@@ -2686,33 +2739,91 @@ mod tests {
     }
 
     #[test]
-    fn sys_fs_and_cgroup_are_masked_with_a_read_only_tmpfs() {
+    fn the_whole_sys_tree_is_not_bind_mounted() {
         let mut ops = Vec::new();
         push_system_mounts(&mut ops, false).unwrap();
-        let sys_bind = ops
-            .iter()
-            .position(|op| {
-                matches!(op, SetupOp::Bind { dest, kind: BindKind::ReadOnly, .. }
-                    if dest.to_string() == "/sys")
-            })
-            .expect("/sys must be mounted read-only");
-        let mask = ops
-            .iter()
-            .position(|op| {
-                matches!(op, SetupOp::Tmpfs { dest, perms, .. }
-                    if dest.to_string() == "/sys/fs" && perms.bits() == 0o555)
-            })
-            .expect("/sys/fs must be masked with an empty tmpfs");
-        let remount = ops
-            .iter()
-            .position(
-                |op| matches!(op, SetupOp::RemountRo { dest } if dest.to_string() == "/sys/fs"),
-            )
-            .expect("/sys/fs mask must be remounted read-only");
+        let dests = bind_dests(&ops);
         assert!(
-            sys_bind < mask && mask < remount,
-            "/sys/fs must be masked after mounting /sys and then made read-only"
+            !dests.iter().any(|dest| dest == "/sys"),
+            "the host /sys tree must stay unmounted"
         );
+        for dest in &dests {
+            if dest.starts_with("/sys") {
+                assert!(
+                    dest.starts_with("/sys/devices/system/cpu/"),
+                    "only the CPU topology files may be bound from /sys: {dest}"
+                );
+            }
+        }
+        for name in SYSFS_CPU_FILES {
+            let expected = format!("/sys/devices/system/cpu/{name}");
+            if Path::new(&expected).is_file() {
+                assert!(
+                    dests.iter().any(|dest| dest == &expected),
+                    "{expected} must be bound"
+                );
+            }
+        }
+        assert!(
+            !ops.iter().any(|op| matches!(
+                op,
+                SetupOp::Tmpfs { dest, .. } | SetupOp::RemountRo { dest }
+                    if dest.to_string() == "/sys/fs"
+            )),
+            "/sys/fs no longer exists in the sandbox, so it needs no mask"
+        );
+    }
+
+    #[test]
+    fn a_render_node_gets_only_its_own_device_directory_from_sysfs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sysfs = tmp.path();
+        let render = sysfs.join("devices/pci0000:00/0000:00:02.0/drm/renderD128");
+        let device = sysfs.join("devices/pci0000:00/0000:00:02.0");
+        std::fs::create_dir_all(&render).unwrap();
+        std::fs::create_dir_all(sysfs.join("dev/char")).unwrap();
+        std::os::unix::fs::symlink(
+            "../../devices/pci0000:00/0000:00:02.0/drm/renderD128",
+            sysfs.join("dev/char/226:128"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("../../../0000:00:02.0", render.join("device")).unwrap();
+
+        let (char_link, link_target, device_dir) =
+            sysfs_paths_for_char_device(sysfs, 226, 128).expect("render node paths");
+        assert_eq!(char_link, sysfs.join("dev/char/226:128"));
+        assert_eq!(
+            link_target,
+            PathBuf::from("../../devices/pci0000:00/0000:00:02.0/drm/renderD128")
+        );
+        assert_eq!(device_dir, device);
+
+        let mut ops = Vec::new();
+        push_gpu_sysfs_at(&mut ops, &char_link, &link_target, &device_dir).unwrap();
+        assert_eq!(
+            ops.len(),
+            2,
+            "one symlink and one device bind, nothing more"
+        );
+        assert!(matches!(
+            &ops[0],
+            SetupOp::Symlink { target, dest }
+                if target.as_str() == "../../devices/pci0000:00/0000:00:02.0/drm/renderD128"
+                    && dest.to_string() == char_link.to_string_lossy()
+        ));
+        assert!(matches!(
+            &ops[1],
+            SetupOp::Bind { src, dest, kind: BindKind::ReadOnly, .. }
+                if src.as_str() == device.to_string_lossy()
+                    && dest.to_string() == device.to_string_lossy()
+        ));
+    }
+
+    #[test]
+    fn a_missing_render_node_adds_no_sysfs_mounts() {
+        let mut ops = Vec::new();
+        push_gpu_sysfs(&mut ops, Path::new("/dev/dri/definitely-not-a-render-node")).unwrap();
+        assert!(ops.is_empty(), "no render node means no sysfs entries");
     }
 
     #[test]
