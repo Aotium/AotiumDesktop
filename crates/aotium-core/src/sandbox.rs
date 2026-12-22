@@ -2200,63 +2200,93 @@ fn allowed_syscalls() -> Vec<u32> {
 /// allowlist entries return ALLOW. libseccomp rewrites the architecture check
 /// itself, which also rejects foreign syscall ABIs such as 32-bit int 0x80.
 #[cfg(target_os = "linux")]
-fn seccomp_program() -> Result<Vec<u8>, libseccomp::error::SeccompError> {
+fn seccomp_program() -> Result<Vec<u8>, String> {
     use libseccomp::{ScmpAction, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, ScmpSyscall};
 
-    let mut filter = ScmpFilterContext::new(ScmpAction::Errno(libc::EPERM))?;
+    let mut filter =
+        ScmpFilterContext::new(ScmpAction::Errno(libc::EPERM)).map_err(|e| e.to_string())?;
 
     let allow = ScmpAction::Allow;
     let raw = |nr: libc::c_long| ScmpSyscall::from_raw_syscall(nr as libc::c_int);
 
     for &call in ALLOWED_SYSCALLS {
-        filter.add_rule(allow, raw(call as libc::c_long))?;
+        filter
+            .add_rule(allow, raw(call as libc::c_long))
+            .map_err(|e| e.to_string())?;
     }
 
     // clone: allow the namespace-free case; any CLONE_NEW* flag falls through
     // to the default EPERM action, matching the Modrinth allowlist rule.
-    filter.add_rule_conditional(
-        allow,
-        raw(libc::SYS_clone),
-        &[ScmpArgCompare::new(
-            0,
-            ScmpCompareOp::MaskedEqual(CLONE_NAMESPACE_FLAGS as u64),
-            0,
-        )],
-    )?;
+    filter
+        .add_rule_conditional(
+            allow,
+            raw(libc::SYS_clone),
+            &[ScmpArgCompare::new(
+                0,
+                ScmpCompareOp::MaskedEqual(CLONE_NAMESPACE_FLAGS as u64),
+                0,
+            )],
+        )
+        .map_err(|e| e.to_string())?;
 
     // clone3: return ENOSYS so glibc falls back to clone, as in the source.
-    filter.add_rule(ScmpAction::Errno(libc::ENOSYS), raw(libc::SYS_clone3))?;
+    filter
+        .add_rule(ScmpAction::Errno(libc::ENOSYS), raw(libc::SYS_clone3))
+        .map_err(|e| e.to_string())?;
 
     // module-pipe-sink unconditionally calls mkfifo() (mknodat on modern glibc)
     // and ignores EEXIST. Allow only FIFO creation so PulseAudio can open the
     // host-created FIFO, while character/block device nodes stay denied.
     for (call, mode_arg) in [(libc::SYS_mknod, 1u32), (libc::SYS_mknodat, 2)] {
-        filter.add_rule_conditional(
-            allow,
-            raw(call),
-            &[ScmpArgCompare::new(
-                mode_arg,
-                ScmpCompareOp::MaskedEqual(libc::S_IFMT as u64),
-                libc::S_IFIFO as u64,
-            )],
-        )?;
+        filter
+            .add_rule_conditional(
+                allow,
+                raw(call),
+                &[ScmpArgCompare::new(
+                    mode_arg,
+                    ScmpCompareOp::MaskedEqual(libc::S_IFMT as u64),
+                    libc::S_IFIFO as u64,
+                )],
+            )
+            .map_err(|e| e.to_string())?;
     }
 
     // socket: libseccomp rejects a conditional rule for socket with EACCES, so
     // this keeps the generic allow rule matching the hand-written program.
-    filter.add_rule(allow, raw(libc::SYS_socket))?;
+    filter
+        .add_rule(allow, raw(libc::SYS_socket))
+        .map_err(|e| e.to_string())?;
 
     // personality: allow only the personalities the source filter permits,
     // with the default EPERM action covering every other value.
     for value in [0x0u64, 0x8, 0x20000, 0x20008, 0xffff_ffff] {
-        filter.add_rule_conditional(
-            allow,
-            raw(libc::SYS_personality),
-            &[ScmpArgCompare::new(0, ScmpCompareOp::Equal, value)],
-        )?;
+        filter
+            .add_rule_conditional(
+                allow,
+                raw(libc::SYS_personality),
+                &[ScmpArgCompare::new(0, ScmpCompareOp::Equal, value)],
+            )
+            .map_err(|e| e.to_string())?;
     }
 
-    filter.export_bpf_mem()
+    // `export_bpf_mem` is only available when libseccomp is >= 2.6.0 at build
+    // time; `export_bpf` exists in every version, so write through a pipe.
+    let mut fds = [0 as RawFd; 2];
+    // SAFETY: fds is a valid two-element array; pipe2 writes both descriptors.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    // SAFETY: both descriptors came from a successful pipe2 call.
+    let writer = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+    filter.export_bpf(&writer).map_err(|e| e.to_string())?;
+    drop(writer);
+    // SAFETY: the read descriptor came from the same pipe2 call and is owned here.
+    let mut reader = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+    let mut program = Vec::new();
+    reader
+        .read_to_end(&mut program)
+        .map_err(|e| e.to_string())?;
+    Ok(program)
 }
 
 fn create_seccomp_fd() -> bwrap_core::Result<RawFd> {
@@ -2272,7 +2302,7 @@ fn create_seccomp_fd() -> bwrap_core::Result<RawFd> {
     // SAFETY: the syscall returned a fresh owned file descriptor.
     let mut file = unsafe { std::fs::File::from_raw_fd(raw as i32) };
     let program = seccomp_program().map_err(|error| bwrap_core::Error::Io {
-        message: "compile seccomp program".into(),
+        message: format!("compile seccomp program: {error}").into(),
         source: std::io::Error::other(error),
     })?;
     file.write_all(&program)
