@@ -39,6 +39,7 @@ libc = "0.2"
 bwrap-core = { path = "../../vendor/bwrap-rs/crates/bwrap-core" }
 bwrap-sys = { path = "../../vendor/bwrap-rs/crates/bwrap-sys" }
 aotium-xfilter = { path = "../aotium-xfilter" }
+libseccomp = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [

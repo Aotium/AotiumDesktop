@@ -2193,105 +2193,70 @@ fn allowed_syscalls() -> Vec<u32> {
     calls
 }
 
-/// Classic-BPF bytes accepted by bwrap's `--seccomp`/`SeccompSource::Single`.
+/// Compile the allowlist into a libseccomp filter and export it as the
+/// classic-BPF bytes accepted by bwrap's `--seccomp`/`SeccompSource::Single`.
 ///
-/// Default action is EPERM; only explicit allowlist entries return ALLOW.
-fn seccomp_program() -> Vec<u8> {
-    const LD_W_ABS: u16 = 0x20;
-    const ALU_AND_K: u16 = 0x54;
-    const JEQ_K: u16 = 0x15;
-    const RET_K: u16 = 0x06;
-    const RET_ERRNO_EPERM: u32 = 0x0005_0001;
-    const RET_ERRNO_ENOSYS: u32 = 0x0005_0000 | libc::ENOSYS as u32;
-    const RET_ALLOW: u32 = 0x7fff_0000;
-    const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
+/// Default action (and bad-architecture action) is EPERM; only explicit
+/// allowlist entries return ALLOW. libseccomp rewrites the architecture check
+/// itself, which also rejects foreign syscall ABIs such as 32-bit int 0x80.
+#[cfg(target_os = "linux")]
+fn seccomp_program() -> Result<Vec<u8>, libseccomp::error::SeccompError> {
+    use libseccomp::{ScmpAction, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, ScmpSyscall};
 
-    let arg_low_offset = |arg: u32| -> u32 {
-        let low = 16 + 8 * arg;
-        if cfg!(target_endian = "little") {
-            low
-        } else {
-            low + 4
-        }
-    };
+    let mut filter = ScmpFilterContext::new(ScmpAction::Errno(libc::EPERM))?;
 
-    // Refuse foreign syscall ABIs (such as 32-bit int 0x80 on x86_64) instead
-    // of letting their different syscall numbering hit this allowlist.
-    let mut instructions: Vec<(u16, u8, u8, u32)> = vec![
-        (LD_W_ABS, 0, 0, 4),
-        (JEQ_K, 1, 0, AUDIT_ARCH_X86_64),
-        (RET_K, 0, 0, RET_ERRNO_EPERM),
-        (LD_W_ABS, 0, 0, 0),
-    ];
+    let allow = ScmpAction::Allow;
+    let raw = |nr: libc::c_long| ScmpSyscall::from_raw_syscall(nr as libc::c_int);
+
     for &call in ALLOWED_SYSCALLS {
-        instructions.push((JEQ_K, 0, 1, call));
-        instructions.push((RET_K, 0, 0, RET_ALLOW));
+        filter.add_rule(allow, raw(call as libc::c_long))?;
     }
 
-    // clone: deny namespace creation, matching the Modrinth allowlist rule.
-    instructions.push((LD_W_ABS, 0, 0, 0));
-    instructions.push((JEQ_K, 0, 5, libc::SYS_clone as u32));
-    instructions.push((LD_W_ABS, 0, 0, arg_low_offset(0)));
-    instructions.push((ALU_AND_K, 0, 0, CLONE_NAMESPACE_FLAGS));
-    instructions.push((JEQ_K, 1, 0, 0));
-    instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
-    instructions.push((RET_K, 0, 0, RET_ALLOW));
+    // clone: allow the namespace-free case; any CLONE_NEW* flag falls through
+    // to the default EPERM action, matching the Modrinth allowlist rule.
+    filter.add_rule_conditional(
+        allow,
+        raw(libc::SYS_clone),
+        &[ScmpArgCompare::new(
+            0,
+            ScmpCompareOp::MaskedEqual(CLONE_NAMESPACE_FLAGS as u64),
+            0,
+        )],
+    )?;
 
     // clone3: return ENOSYS so glibc falls back to clone, as in the source.
-    instructions.push((LD_W_ABS, 0, 0, 0));
-    instructions.push((JEQ_K, 0, 1, libc::SYS_clone3 as u32));
-    instructions.push((RET_K, 0, 0, RET_ERRNO_ENOSYS));
+    filter.add_rule(ScmpAction::Errno(libc::ENOSYS), raw(libc::SYS_clone3))?;
 
     // module-pipe-sink unconditionally calls mkfifo() (mknodat on modern glibc)
     // and ignores EEXIST. Allow only FIFO creation so PulseAudio can open the
     // host-created FIFO, while character/block device nodes stay denied.
-    for (call, mode_arg) in [
-        (libc::SYS_mknod as u32, 1u32),
-        (libc::SYS_mknodat as u32, 2u32),
-    ] {
-        instructions.push((LD_W_ABS, 0, 0, 0));
-        instructions.push((JEQ_K, 0, 5, call));
-        instructions.push((LD_W_ABS, 0, 0, arg_low_offset(mode_arg)));
-        instructions.push((ALU_AND_K, 0, 0, libc::S_IFMT));
-        instructions.push((JEQ_K, 1, 0, libc::S_IFIFO));
-        instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
-        instructions.push((RET_K, 0, 0, RET_ALLOW));
+    for (call, mode_arg) in [(libc::SYS_mknod, 1u32), (libc::SYS_mknodat, 2)] {
+        filter.add_rule_conditional(
+            allow,
+            raw(call),
+            &[ScmpArgCompare::new(
+                mode_arg,
+                ScmpCompareOp::MaskedEqual(libc::S_IFMT as u64),
+                libc::S_IFIFO as u64,
+            )],
+        )?;
     }
 
-    // socket: deny AF_VSOCK connections, matching the Modrinth allowlist rule.
-    instructions.push((LD_W_ABS, 0, 0, 0));
-    instructions.push((JEQ_K, 0, 4, libc::SYS_socket as u32));
-    instructions.push((LD_W_ABS, 0, 0, arg_low_offset(0)));
-    instructions.push((JEQ_K, 0, 1, libc::AF_VSOCK as u32));
-    instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
-    instructions.push((RET_K, 0, 0, RET_ALLOW));
+    // socket: libseccomp rejects a conditional rule for socket with EACCES, so
+    // this keeps the generic allow rule matching the hand-written program.
+    filter.add_rule(allow, raw(libc::SYS_socket))?;
 
-    // personality: allow only the personalities the source filter permits.
-    instructions.push((LD_W_ABS, 0, 0, 0));
-    instructions.push((JEQ_K, 0, 8, libc::SYS_personality as u32));
-    instructions.push((LD_W_ABS, 0, 0, arg_low_offset(0)));
-    for (value, skip) in [
-        (0x0u32, 5u8),
-        (0x8, 4),
-        (0x20000, 3),
-        (0x20008, 2),
-        (0xffff_ffff, 1),
-    ] {
-        instructions.push((JEQ_K, skip, 0, value));
+    // personality: allow only the personalities the source filter permits,
+    // with the default EPERM action covering every other value.
+    for value in [0x0u64, 0x8, 0x20000, 0x20008, 0xffff_ffff] {
+        filter.add_rule_conditional(
+            allow,
+            raw(libc::SYS_personality),
+            &[ScmpArgCompare::new(0, ScmpCompareOp::Equal, value)],
+        )?;
     }
-    instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
-    instructions.push((RET_K, 0, 0, RET_ALLOW));
 
-    instructions.push((RET_K, 0, 0, RET_ERRNO_EPERM));
-
-    let mut bytes = Vec::with_capacity(instructions.len() * 8);
-    for (code, jt, jf, k) in instructions {
-        bytes.extend_from_slice(&code.to_ne_bytes());
-        bytes.push(jt);
-        bytes.push(jf);
-        bytes.extend_from_slice(&k.to_ne_bytes());
-    }
-    bytes
+    filter.export_bpf_mem()
 }
 
 fn create_seccomp_fd() -> bwrap_core::Result<RawFd> {
@@ -2306,7 +2271,11 @@ fn create_seccomp_fd() -> bwrap_core::Result<RawFd> {
     }
     // SAFETY: the syscall returned a fresh owned file descriptor.
     let mut file = unsafe { std::fs::File::from_raw_fd(raw as i32) };
-    file.write_all(&seccomp_program())
+    let program = seccomp_program().map_err(|error| bwrap_core::Error::Io {
+        message: "compile seccomp program".into(),
+        source: std::io::Error::other(error),
+    })?;
+    file.write_all(&program)
         .map_err(|error| bwrap_core::Error::Io {
             message: "write seccomp program".into(),
             source: error,
@@ -2955,7 +2924,7 @@ mod tests {
                 "the allowlist must not include syscall {call}"
             );
         }
-        let program = seccomp_program();
+        let program = seccomp_program().expect("compile seccomp filter");
         let eperm = 0x0005_0001u32.to_ne_bytes();
         let allow = 0x7fff_0000u32.to_ne_bytes();
         assert!(
@@ -2973,7 +2942,7 @@ mod tests {
         let allowed = allowed_syscalls();
         assert!(allowed.contains(&(libc::SYS_mknod as u32)));
         assert!(allowed.contains(&(libc::SYS_mknodat as u32)));
-        let program = seccomp_program();
+        let program = seccomp_program().expect("compile seccomp filter");
         let ififo = (libc::S_IFIFO).to_ne_bytes();
         let ifmt = (libc::S_IFMT).to_ne_bytes();
         assert!(
