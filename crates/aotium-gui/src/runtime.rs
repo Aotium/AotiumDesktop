@@ -228,17 +228,24 @@ impl Launcher {
                     // is the next launch after 调试 → 启动并调试 X11 过滤器.
                     let options = self.state.config.launch_options.clone();
                     #[cfg(target_os = "linux")]
-                    let options = match self.take_xfilter_debug_launch() {
-                        Some(debug) => {
-                            // The proxy's socket and cookie are mounted into the
-                            // sandbox by the helper's display plan, so this
-                            // launch keeps the same confinement as an ordinary
-                            // one; only the display target differs.
-                            let mut options = options;
-                            options.debug_xfilter = Some(debug);
-                            options
+                    let options = if self.xfilter_debug_available() {
+                        match self.take_xfilter_debug_launch() {
+                            Some(debug) => {
+                                // The proxy's socket and cookie are mounted into
+                                // the sandbox by the helper's display plan, so
+                                // this launch keeps the same confinement as an
+                                // ordinary one; only the display target differs.
+                                let mut options = options;
+                                options.debug_xfilter = Some(debug);
+                                options
+                            }
+                            None => options,
                         }
-                        None => options,
+                    } else {
+                        // The setting changed between arming and launching:
+                        // drop the armed session instead of honouring it.
+                        self.chrome.xfilter_debug = None;
+                        options
                     };
                     let rx =
                         launch::spawn_game(self.state.env.root.clone(), dir, credentials, options);

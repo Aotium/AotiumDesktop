@@ -823,6 +823,7 @@ pub(crate) fn checkbox(
 /// the X11 filter moot, since the filter only exists on the sandbox launch
 /// path). Keeping the row in place rather than hiding it means the state the
 /// user last chose stays visible while it cannot be changed.
+#[cfg(target_os = "linux")]
 pub(crate) fn checkbox_disabled(
     label: impl AsRef<str>,
     checked: bool,

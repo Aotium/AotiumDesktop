@@ -149,11 +149,12 @@ impl Launcher {
 impl Launcher {
     /// Whether 调试 → 启动并调试 X11 过滤器 is usable.
     ///
-    /// The filter is compiled in on every Linux build, but a launch with the
-    /// filter switched off has nothing to debug, so the row is greyed rather
-    /// than starting a proxy the game would not be pointed at.
+    /// Two states make it unusable, and they are the same two that grey out the
+    /// filter switch in 设置 → 沙盒: the filter itself is switched off, or the
+    /// sandbox is off, which greys the switch as well (the filter only exists on
+    /// the sandbox launch path). Anything else may start the proxy.
     pub(crate) fn xfilter_debug_available(&self) -> bool {
-        !self.state.config.settings.disable_xfilter
+        !self.state.config.settings.disable_xfilter && !self.state.config.settings.disable_sandbox
     }
 
     /// 调试 → 启动并调试 X11 过滤器(L)…
