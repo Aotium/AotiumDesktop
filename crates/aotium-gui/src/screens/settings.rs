@@ -620,6 +620,11 @@ impl Launcher {
                     div()
                         .text_size(px(font::CAPTION))
                         .text_color(rgb(colors.text_secondary))
+                        .opacity(if self.state.config.settings.disable_sandbox {
+                            0.5
+                        } else {
+                            1.0
+                        })
                         .child(t!("gui_screens_settings_041").to_string()),
                 );
             page = page.child(panel_fit_icon(
