@@ -2620,17 +2620,34 @@ pub fn wrapped_command(
     (command, config)
 }
 
+/// How long a launch waits for the JVM to appear under the sandbox helper
+/// before it gives up and reports the helper's own pid.
+///
+/// Two seconds was not enough: with the audio bridge on, the entry script waits
+/// up to three seconds for the private PulseAudio socket before it execs the
+/// game, and bwrap setup plus the JVM exec add to that. When the wait expired
+/// the launcher silently handed Arthas the *bwrap helper's* pid instead of the
+/// game's, so the attach failed against the wrong process.
+pub const GAME_PID_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Find the host PID of the spawned JVM among the helper's descendants.
 ///
 /// With a pid namespace the helper's direct child is bwrap's pid-1 reaper and
 /// the JVM is its child; JDK 28's attach implementation maps the host PID to
 /// the inner pid through `NSpid`, so the UI/Arthas needs the host PID.
+///
+/// Returns `None` early when the helper itself is gone: the JVM only ever
+/// exists under the helper, so a dead helper means no pid will ever appear and
+/// there is no point burning the whole timeout.
 pub fn wait_for_game_pid(helper: u32, exe: &Path, timeout: std::time::Duration) -> Option<u32> {
     let want = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
     let deadline = std::time::Instant::now() + timeout;
     loop {
         if let Some(pid) = game_pid(helper, &want) {
             return Some(pid);
+        }
+        if !Path::new(&format!("/proc/{helper}")).exists() {
+            return None;
         }
         if std::time::Instant::now() >= deadline {
             return None;
@@ -2679,6 +2696,9 @@ fn game_pid(helper: u32, want: &Path) -> Option<u32> {
         if !descendant {
             continue;
         }
+        // Strict match: the process's executable is the very Java that was
+        // launched. The sandbox bind-mounts the runtime at the same path, so
+        // the link resolves from the host as well.
         let actual = std::fs::read_link(format!("/proc/{pid}/exe")).ok();
         if actual
             .as_ref()
@@ -2687,6 +2707,16 @@ fn game_pid(helper: u32, want: &Path) -> Option<u32> {
             == Some(want)
         {
             return Some(pid);
+        }
+        // The exe link can be unreadable while the JVM is still exec'ing, or
+        // fail to resolve when its path does not exist in this mount
+        // namespace. The comm is the executable's own name and needs no path
+        // resolution; among the helper's descendants only the JVM is ever
+        // called `java` (the helper, the X11 filter and `pacat` are not).
+        if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
+            if comm.trim_end() == "java" {
+                return Some(pid);
+            }
         }
     }
     None
@@ -3663,5 +3693,44 @@ mod tests {
             .expect("a bind");
         assert_eq!(bind.0, host_socket.to_string_lossy());
         assert_eq!(bind.1, "/tmp/.X11-unix/X21");
+    }
+
+    #[test]
+    fn a_dead_helper_ends_the_pid_wait_at_once() {
+        // The helper is the JVM's parent chain: once it is gone the wait must
+        // not burn its whole timeout looking for a pid that can never appear.
+        let started = std::time::Instant::now();
+        let found = wait_for_game_pid(
+            u32::MAX,
+            Path::new("/bin/sh"),
+            std::time::Duration::from_secs(30),
+        );
+        assert_eq!(found, None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_descendant_called_java_is_found_when_its_exe_path_does_not_resolve() {
+        // The strict /proc/<pid>/exe match fails when the executable's path
+        // does not resolve in the reader's mount namespace; the comm fallback
+        // must still find the JVM. A copy of `sleep` named `java` is exactly
+        // that case: a live descendant whose exe target is not the wanted one.
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_java = tmp.path().join("java");
+        std::fs::copy("/bin/sleep", &fake_java).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_java, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = std::process::Command::new(&fake_java)
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let found = wait_for_game_pid(
+            std::process::id(),
+            Path::new("/nonexistent/java"),
+            std::time::Duration::from_secs(2),
+        );
+        assert_eq!(found, Some(child.id()));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }

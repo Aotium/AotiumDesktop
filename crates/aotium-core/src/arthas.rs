@@ -25,6 +25,28 @@
 //! the agent and core jars by path, loads the agent, and exits; the agent keeps
 //! the HTTP server inside the game. Nothing here waits on the game, and nothing
 //! keeps a child process alive after the call returns.
+//!
+//! ## Where the attach runs when the game is sandboxed
+//!
+//! Under bwrap the game lives in its own pid and mount namespaces, but the
+//! sandbox deliberately keeps the host's **network** namespace, and the attach
+//! only needs three things, all of which work from the host:
+//!
+//! - the JVM attach file: written into the target's cwd, which the sandbox
+//!   bind-mounts at the same path, so host and guest see the same directory;
+//! - the target pid: the launcher reports the JVM's **host** pid (see
+//!   [`crate::sandbox::wait_for_game_pid`]); the JDK maps it to the inner pid
+//!   through `NSpid`, so no in-container pid lookup is needed;
+//! - the WebUI port: the agent binds inside the game, but on the shared
+//!   network namespace, so `127.0.0.1` on the host reaches it.
+//!
+//! Running Arthas inside the container would therefore add a second helper
+//! mode and a narrower mount set without fixing anything this side cannot
+//! already do — and it would still need the host pid to find the JVM. The
+//! instability this file used to have was the *wrong* pid reaching the attach:
+//! the bwrap helper's pid instead of the game's. [`check_target`] now refuses
+//! that before `arthas-core.jar` ever starts, so a degraded pid resolution
+//! fails with a named reason instead of a confusing "attach fail".
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
@@ -178,6 +200,31 @@ pub fn java_for_attach(runtimes: &Path) -> PathBuf {
     PathBuf::from(JAVA_EXE)
 }
 
+/// Linux: the target pid must name a live JVM before Arthas is started.
+///
+/// The launcher reports the JVM's host pid, but that resolution can degrade to
+/// the sandbox helper's pid when the JVM never appears in time. Attaching that
+/// to `arthas-core.jar` fails with a generic "attach fail" that says nothing
+/// about the real cause; checking `/proc` first turns the wrong pid into a
+/// direct, named failure.
+#[cfg(target_os = "linux")]
+fn check_target(pid: u32) -> std::result::Result<(), String> {
+    let proc = Path::new("/proc").join(pid.to_string());
+    if !proc.exists() {
+        return Err(format!("pid {pid} no longer exists"));
+    }
+    let comm = std::fs::read_to_string(proc.join("comm"))
+        .map_err(|error| format!("cannot read the target's comm: {error}"))?;
+    let comm = comm.trim_end();
+    // The sandboxed game is exec'd from the managed runtime's `bin/java`, so
+    // its comm is exactly `java`; the bwrap helper and the X11 filter are
+    // re-execs of the launcher binary and never match.
+    if comm == "java" {
+        return Ok(());
+    }
+    Err(format!("pid {pid} is `{comm}`, not a Java process"))
+}
+
 /// Attach to `pid` and wait until the WebUI port answers.
 ///
 /// Runs on its own thread: attaching starts a JVM and waits for a listener, and
@@ -199,6 +246,13 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
                     return;
                 }
             };
+            #[cfg(target_os = "linux")]
+            if let Err(detail) = check_target(pid) {
+                let _ = sender.send(Event::Failed {
+                    reason: t!("core_arthas_037", pid = pid, detail = detail).to_string(),
+                });
+                return;
+            }
             let java = java_for_attach(&runtimes);
             let core = home.join(CORE_JAR);
             let agent = home.join(AGENT_JAR);
@@ -832,6 +886,18 @@ mod tests {
         assert_eq!(revision(deps.path()), None, "no marker and no manifest");
         fs::write(dir.join(REVISION_FILE), "4.3.6-aotium.0").unwrap();
         assert_eq!(revision(deps.path()).as_deref(), Some("4.3.6-aotium.0"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_attach_target_must_be_a_live_java_process() {
+        // The test binary is not named `java`, and a pid that does not exist
+        // cannot be attached to at all; both must be refused before
+        // arthas-core.jar is started, so a degraded pid resolution fails with
+        // a named reason instead of a generic "attach fail".
+        let err = check_target(std::process::id()).unwrap_err();
+        assert!(err.contains("not a Java process"), "{err}");
+        assert!(check_target(u32::MAX).is_err());
     }
 
     #[test]

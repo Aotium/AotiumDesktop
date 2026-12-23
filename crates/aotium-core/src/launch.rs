@@ -647,15 +647,32 @@ pub fn spawn_game(
                 // The sandbox helper is the direct parent of the Java process
                 // after the pid namespace was removed (needed for attach).
                 // Report the Java pid so Arthas attaches to the game rather
-                // than to the launcher's helper process.
+                // than to the launcher's helper process. The wait covers the
+                // audio entry script (up to three seconds for PulseAudio) and
+                // a slow bwrap/JVM exec; only when the JVM never appears — a
+                // dead helper or a broken sandbox — does the helper's own pid
+                // get reported, and then the log says so instead of passing a
+                // wrong pid to Arthas in silence.
                 #[cfg(target_os = "linux")]
                 let pid = if sandboxed {
-                    crate::sandbox::wait_for_game_pid(
+                    match crate::sandbox::wait_for_game_pid(
                         helper_pid,
                         &prepared.exe,
-                        std::time::Duration::from_secs(2),
-                    )
-                    .unwrap_or(helper_pid)
+                        crate::sandbox::GAME_PID_TIMEOUT,
+                    ) {
+                        Some(pid) => pid,
+                        None => {
+                            let _ = sender.send(GameEvent::Note(
+                                t!(
+                                    "core_launch_018",
+                                    arg1 = crate::sandbox::GAME_PID_TIMEOUT.as_secs(),
+                                    pid = helper_pid
+                                )
+                                .to_string(),
+                            ));
+                            helper_pid
+                        }
+                    }
                 } else {
                     helper_pid
                 };
