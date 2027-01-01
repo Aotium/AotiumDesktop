@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
     # Docs and demo snippets are not part of any build target; without this a
-    # README-only PR burns the full Windows + Linux + core-test matrix.
+    # README-only PR burns the full Linux + core-test matrix.
     paths-ignore:
       - 'docs/**'
       - 'demo/**'
@@ -49,80 +49,6 @@ jobs:
       - name: Audit npm dependencies
         run: npm audit --audit-level=high
 
-  windows:
-    name: Windows build and test
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      # Stamped into the About dialog by crates/aotium-gui/build.rs. On a pull
-      # request `github.sha` is the merge commit the runner fakes locally, so
-      # the branch head is the revision the artifact actually stands for.
-      AOTIUM_BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: 1.100.0
-          components: rustfmt, clippy
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # Registry and bin caches only. This action drops the build artifacts
-          # of every package whose manifest lives inside the workspace root,
-          # which is exactly what the `vendor/` path patches are, so a target
-          # directory saved by it can never be reused by the next run.
-          cache-targets: false
-
-      - name: Restore Rust build artifacts
-        id: rust-target
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target
-          # Rolling key: every run saves a fresh entry, so the restored target
-          # directory always contains what the previous run built. The prefix
-          # only covers dependency inputs (lockfile, vendored manifests,
-          # toolchain) so a restore never crosses a dependency change.
-          key: rust-target-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock', 'vendor/**/Cargo.toml', 'rust-toolchain.toml') }}-${{ github.run_id }}
-          restore-keys: |
-            rust-target-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock', 'vendor/**/Cargo.toml', 'rust-toolchain.toml') }}-
-            rust-target-${{ runner.os }}-${{ github.job }}-
-
-      - name: Check formatting
-        run: cargo fmt --all --check
-
-      - name: Lint with clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Build release binary
-        run: cargo build --release --locked -p aotium-gui
-
-      - name: Save Rust build artifacts
-        # Rolling keys add a new entry per run, so only the default branch may
-        # write: pull requests restore them but never grow the cache quota.
-        if: github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target
-          key: ${{ steps.rust-target.outputs.cache-primary-key }}
-
-      - name: Pack the executable with UPX
-        shell: pwsh
-        run: ./scripts/pack-upx.ps1 target/release/aotium.exe
-
-      - name: Upload Windows build
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Aotium-Windows-x64
-          path: target/release/aotium.exe
-          retention-days: 14
-          if-no-files-found: error
-
   linux:
     name: Linux build
     # The glibc floor of a binary is decided by the machine that links it:
@@ -143,7 +69,7 @@ jobs:
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.100.0
-          components: clippy
+          components: rustfmt, clippy
 
       - name: Install system libraries
         # The dynamic link surface of the binary, measured with objdump -p:
@@ -179,9 +105,12 @@ jobs:
             rust-target-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock', 'vendor/**/Cargo.toml', 'rust-toolchain.toml') }}-
             rust-target-${{ runner.os }}-${{ github.job }}-
 
+      - name: Check formatting
+        run: cargo fmt --all --check
+
       - name: Lint with clippy
-        # The Windows runner never compiles the `cfg(target_os = "linux")` code
-        # paths, so this is the only place they get linted.
+        # This is the only runner building the workspace, so it is the only
+        # place the `cfg(target_os = "linux")` code paths get linted.
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Build release binary

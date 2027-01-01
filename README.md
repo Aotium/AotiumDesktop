@@ -13,6 +13,9 @@ pixelarticons，来源与版本见 `assets/icons/NOTICE.md`）。完整第三方
 
 ## 构建
 
+只支持在 GNU/Linux（glibc）上构建，且只支持 GNU/Linux（glibc）目标。宿主机或
+编译目标只要是其他系统或其他 libc（例如 musl），构建脚本会在最早期直接报错退出。
+
 两个内嵌字体（拉丁字母用像素字体，其余字形落到 Unifont）已经生成并提交在
 `assets/fonts/`，普通构建不需要额外的字体工具链：
 

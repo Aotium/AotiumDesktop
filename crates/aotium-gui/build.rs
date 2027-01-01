@@ -1,6 +1,11 @@
 use std::path::PathBuf;
 
+#[path = "../../build-support/platform.rs"]
+mod platform;
+
 fn main() {
+    platform::require_gnu_linux_target();
+
     // Read at run time: cargo does not rerun a cached build script when the
     // checkout moves, and `env!` would freeze the old path into the binary,
     // making every later build look for fonts in the previous directory.
