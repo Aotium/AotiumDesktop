@@ -7,8 +7,8 @@
 //! not even compiled.
 //!
 //! No FFmpeg anywhere: rodio decodes through symphonia, which is pure Rust, and
-//! the output backend is cpal: WASAPI on Windows, CoreAudio on macOS, ALSA on
-//! Linux. Nothing has to be installed at runtime on any of them.
+//! the output backend is cpal's ALSA backend. Nothing has to be installed at
+//! runtime.
 //!
 //! The device is opened on the first `Play`, not at start-up, so the launcher
 //! does not sit on an audio device (or fail to) before anyone presses play.

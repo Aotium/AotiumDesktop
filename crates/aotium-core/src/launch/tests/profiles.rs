@@ -391,7 +391,6 @@ fn a_renamed_instance_finds_the_natives_it_was_installed_under() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_lwjgl_32_natives_path_is_mirrored_when_the_data_directory_is_not_ascii() {
     let tmp = tempfile::tempdir().unwrap();
@@ -450,7 +449,6 @@ fn only_lwjgl_31_and_32_need_the_ascii_natives_mirror() {
     assert!(!lwjgl_needs_ascii_natives(&path("3.4.3")));
 }
 
-#[cfg(unix)]
 #[test]
 fn a_non_ascii_natives_path_gets_an_ascii_symlink() {
     let tmp = tempfile::tempdir().unwrap();
@@ -492,7 +490,6 @@ fn a_vanilla_launch_does_not_enable_native_access() {
 
 /// Closing the launcher must leave a running game alone, not just "survive by
 /// luck because nobody signalled the group". The JVM is its own session.
-#[cfg(unix)]
 #[test]
 fn a_spawned_game_is_detached_from_the_launchers_session() {
     let mut command = std::process::Command::new("sleep");

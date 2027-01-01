@@ -6,10 +6,9 @@
 //! Two exceptions, both about *not being able to write there*:
 //!
 //! - `AOTIUM_DATA` overrides the root entirely (tests, checkouts, power users);
-//! - when the binary's directory is read-only — a macOS `.app` bundle, a Windows
-//!   install under `Program Files`, a read-only mount — the data root falls back
-//!   to the platform's per-user data directory. Without that, a packaged build
-//!   could not start at all.
+//! - when the binary's directory is read-only — for example a read-only mount —
+//!   the data root falls back to the per-user data directory. Without that, a
+//!   packaged build could not start at all.
 
 use std::path::{Path, PathBuf};
 
@@ -191,32 +190,14 @@ fn is_writable(dir: &Path) -> bool {
 /// The platform's per-user data directory, used when the portable one is not
 /// writable.
 fn user_data_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("Aotium");
-        }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(xdg).join("aotium");
     }
-    #[cfg(windows)]
-    {
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("Aotium");
-        }
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-            return PathBuf::from(xdg).join("aotium");
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("aotium");
-        }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("aotium");
     }
     // Last resort: the working directory, which is at least *somewhere* the
     // process was allowed to start.
@@ -283,16 +264,13 @@ mod tests {
         assert!(paths.dependencies().is_dir());
         assert!(paths.runtimes().is_dir());
         assert!(paths.launchers().is_dir());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(paths.accounts())
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(mode, 0o700, "the credential directory is private");
-        }
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(paths.accounts())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700, "the credential directory is private");
         // Seeded once, and never overwritten afterwards.
         assert_eq!(
             std::fs::read_to_string(paths.app_ids()).unwrap(),
@@ -318,7 +296,6 @@ mod tests {
         assert!(!dir.join(".aotium-write-probe").exists());
     }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_read_only_directory_fails_the_probe() {
         use std::os::unix::fs::PermissionsExt;

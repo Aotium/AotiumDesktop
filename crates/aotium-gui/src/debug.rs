@@ -49,7 +49,6 @@ pub(crate) fn arthas_done(event: &aotium_core::arthas::Event) -> bool {
 /// The filter outlives the launch request: it has to be listening before the
 /// game starts, and it writes a log whose name carries the Java pid, which only
 /// exists afterwards.
-#[cfg(target_os = "linux")]
 pub(crate) struct DebugSession {
     pub(crate) session: aotium_core::xfilter_debug::Session,
     /// This filter still belongs to the *next* launch. Cleared when that launch
@@ -63,7 +62,6 @@ pub(crate) struct DebugSession {
 }
 
 /// Apply one report from the running debug proxy.
-#[cfg(target_os = "linux")]
 pub(crate) fn deliver_xfilter_debug(
     launcher: &mut Launcher,
     event: aotium_core::xfilter_debug::Event,
@@ -85,7 +83,6 @@ pub(crate) fn deliver_xfilter_debug(
 }
 
 /// Whether a report ends the proxy's worker bridge.
-#[cfg(target_os = "linux")]
 pub(crate) fn xfilter_debug_done(event: &aotium_core::xfilter_debug::Event) -> bool {
     matches!(event, aotium_core::xfilter_debug::Event::Closed)
 }
@@ -145,7 +142,6 @@ impl Launcher {
     }
 }
 
-#[cfg(target_os = "linux")]
 impl Launcher {
     /// Whether 调试 → 启动并调试 X11 过滤器 is usable.
     ///

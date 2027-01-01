@@ -149,18 +149,15 @@ pub fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
     crate::fsutil::write_atomic(path, body, true)
 }
 
-/// Keep a credential directory closed to everyone but its owner (Unix only).
+/// Keep a credential directory closed to everyone but its owner.
 ///
 /// Best effort: a directory shared on purpose (a synced folder, say) is not
 /// worth failing a login over.
 pub fn restrict_dir(dir: &Path) {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
-    #[cfg(not(unix))]
-    let _ = dir;
 }
 
 /// The UUID in one account file's `player` block.
@@ -302,7 +299,6 @@ mod tests {
         assert_eq!(doc["session"]["_save_version"], 1);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_credential_file_is_private_to_its_owner() {
         use std::os::unix::fs::PermissionsExt;

@@ -81,10 +81,10 @@ npm run preview           # 构建后启动浏览器预览
 
 浏览器预览使用示例数据，用于检查布局、状态与主题切换；它读取静态文件，不连接账户、不下载、不启动游戏。
 
-## 云端构建 Windows 程序
+## 云端构建
 
 1. 推送分支到自己的 GitHub 仓库或 fork。
 2. Actions → **CI** → **Run workflow**。
-3. 下载 `Aotium-Windows-x64` artifact，解压运行 `aotium.exe`。
+3. 下载 `Aotium-Linux-x64` artifact，解压运行 `aotium`。
 
-CI 由 `workflow_dispatch` 手动触发；Windows job 在 GitHub 的 runner 上完成 Rust 编译，本地不需要安装 Rust。
+CI 由 `workflow_dispatch` 手动触发；Linux job 在 GitHub 的 runner 上完成 Rust 编译，本地不需要安装 Rust。

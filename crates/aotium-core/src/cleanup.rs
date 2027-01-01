@@ -554,7 +554,6 @@ fn collect_registry(
 /// size is charged to the first such name; names whose inode survives elsewhere
 /// are recorded as `held` so the caller can explain why nothing was reclaimed.
 fn weigh(candidates: Vec<PathBuf>) -> (Vec<Candidate>, u64) {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
 
@@ -595,23 +594,6 @@ fn weigh(candidates: Vec<PathBuf>) -> (Vec<Candidate>, u64) {
                 }
             }
         }
-        (entries, freed)
-    }
-    #[cfg(not(unix))]
-    {
-        let mut freed = 0u64;
-        let entries = candidates
-            .into_iter()
-            .map(|path| {
-                let size = path.metadata().map_or(0, |metadata| metadata.len());
-                freed += size;
-                Candidate {
-                    path,
-                    frees: size,
-                    held: 0,
-                }
-            })
-            .collect();
         (entries, freed)
     }
 }

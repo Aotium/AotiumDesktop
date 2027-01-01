@@ -39,7 +39,6 @@ pub mod paths;
 pub mod profile;
 pub mod remap;
 pub mod repair;
-#[cfg(target_os = "linux")]
 pub mod sandbox;
 // The debug filter is a Linux-only tool: it is the sandbox's X11 proxy, run in
 // front of an unsandboxed debug launch.
@@ -50,5 +49,4 @@ pub mod task;
 pub mod tinyremapper;
 pub mod version;
 pub mod version_tree;
-#[cfg(target_os = "linux")]
 pub mod xfilter_debug;

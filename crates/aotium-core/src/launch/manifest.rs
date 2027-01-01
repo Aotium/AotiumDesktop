@@ -137,7 +137,7 @@ impl Merged {
             if library
                 .natives
                 .as_ref()
-                .is_some_and(|n| n.contains_key(os_key()))
+                .is_some_and(|n| n.contains_key("linux"))
                 && library.downloads.artifact.is_none()
             {
                 continue;
@@ -271,16 +271,6 @@ fn coordinate_key(name: &str) -> Option<String> {
     Some(key)
 }
 
-pub(super) fn os_key() -> &'static str {
-    if cfg!(windows) {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "osx"
-    } else {
-        "linux"
-    }
-}
-
 /// Mojang's rule list: last matching rule wins, an empty list allows.
 pub(super) fn rules_allow(rules: &Option<Vec<Rule>>, features: &HashMap<&str, bool>) -> bool {
     let Some(rules) = rules else {
@@ -289,12 +279,7 @@ pub(super) fn rules_allow(rules: &Option<Vec<Rule>>, features: &HashMap<&str, bo
     let mut allowed = false;
     for rule in rules {
         let os_ok = rule.os.as_ref().is_none_or(|os| {
-            let name_ok = os.name.as_ref().is_none_or(|name| {
-                matches!(
-                    (name.as_str(), os_key()),
-                    ("windows", "windows") | ("osx", "osx") | ("linux", "linux")
-                )
-            });
+            let name_ok = os.name.as_ref().is_none_or(|name| name == "linux");
             let arch_ok = os.arch.as_ref().is_none_or(|arch| match arch.as_str() {
                 "x86" => cfg!(target_arch = "x86"),
                 "x86_64" => cfg!(target_arch = "x86_64"),

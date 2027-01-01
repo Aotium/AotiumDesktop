@@ -27,8 +27,8 @@
 //! phases under one set of paths.
 //!
 //! HotSpot resolves `-XX:AOTConfiguration`, `-XX:AOTCache` and `-Xlog:file=`
-//! through the process code page on Windows. The default data directories use
-//! 游戏 and 依赖, so an absolute path arrives at the JVM as `??` and the option
+//! through the process code page. The default data directories use 游戏 and
+//! 依赖, so an absolute path can arrive at the JVM as `??` and the option
 //! fails. Every JVM-facing AOT file therefore lives under an ASCII-only path
 //! relative to the version directory, which is the JVM's working directory.
 //!
@@ -159,7 +159,6 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
         version,
         credentials,
     } = training;
-    #[cfg(all(unix, not(target_os = "macos")))]
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
         let _ = sender.send(Event::Skipped {
             version: version.to_string(),
@@ -344,8 +343,8 @@ fn train(training: &Training, sender: &Sender<Event>, cancel: &AtomicBool) -> Re
 
     let loaded = class_log_tail.count(&class_log);
     // The training JVM records a configuration; assembling it into a cache is
-    // our job. Waiting on the JVM to do that itself breaks on Windows because
-    // HotSpot launches its assembly child through a narrow command line.
+    // our job. Waiting on the JVM to do that itself is fragile: HotSpot
+    // launches its assembly child through a narrow command line.
     if !staging_config.is_file() {
         let detail = aot_failure_detail(&aot_log);
         let _ = fs::remove_file(&class_log);
@@ -678,16 +677,15 @@ fn relative_classpath_argument(args: &mut [String], cwd: &Path) -> Option<String
     let index = args
         .iter()
         .rposition(|arg| arg == "-cp" || arg == "-classpath")?;
-    let separator = if cfg!(windows) { ';' } else { ':' };
     let rewritten = args[index + 1]
-        .split(separator)
+        .split(':')
         .map(|entry| {
             crate::launch::relative_ascii_path(Path::new(entry), cwd)
                 .display()
                 .to_string()
         })
         .collect::<Vec<_>>()
-        .join(&separator.to_string());
+        .join(":");
     args[index + 1] = rewritten.clone();
     Some(rewritten)
 }
@@ -702,9 +700,8 @@ fn classpath_classes(args: &[String], cwd: &Path) -> usize {
     else {
         return 0;
     };
-    let separator = if cfg!(windows) { ';' } else { ':' };
     classpath
-        .split(separator)
+        .split(':')
         .filter(|entry| entry.ends_with(".jar"))
         .map(|entry| {
             let path = Path::new(entry);
@@ -755,71 +752,37 @@ fn aot_code_entries(path: &Path) -> usize {
 
 /// Stop the training JVM and the assembler it forked.
 ///
-/// On Unix the group gets SIGTERM first, so the JVM can shut down cleanly, and
-/// SIGKILL after a short grace period. Windows has no such step: `taskkill /F`
-/// is the only way to stop the tree, so it is sent straight away.
+/// The group gets SIGTERM first, so the JVM can shut down cleanly, and SIGKILL
+/// after a short grace period.
 fn terminate_and_reap(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        signal_group(child, "-TERM");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+    signal_group(child, "-TERM");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
         }
-        signal_group(child, "-KILL");
+        std::thread::sleep(Duration::from_millis(100));
     }
-    #[cfg(not(unix))]
-    signal_group(child, "/F");
+    signal_group(child, "-KILL");
     let _ = child.wait();
 }
 
 /// Signal the process group created for the training JVM.
-///
-/// `signal` is a `kill` signal on Unix and ignored elsewhere.
 fn signal_group(child: &Child, signal: &str) {
     let pid = child.id().to_string();
-    #[cfg(unix)]
-    {
-        // Negative PID: the whole process group created at spawn. Signalling
-        // only the parent would leave the assembling child writing a cache
-        // nobody asked for any more.
-        let _ = Command::new("kill")
-            .args([signal, &format!("-{pid}")])
-            .status();
-    }
-    #[cfg(windows)]
-    {
-        let _ = signal;
-        let _ = Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &pid])
-            .status();
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = (signal, &pid);
-        let _ = child.kill();
-    }
+    // Negative PID: the whole process group created at spawn. Signalling
+    // only the parent would leave the assembling child writing a cache
+    // nobody asked for any more.
+    let _ = Command::new("kill")
+        .args([signal, &format!("-{pid}")])
+        .status();
 }
 
-/// Gives a child JVM its own process group and keeps its console hidden.
+/// Gives a child JVM its own process group.
 fn isolate_process(command: &mut Command) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        // Cancelling training must take the JVM's own helpers down too.
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        // `java.exe` is a console binary. Without this Windows allocates a
-        // visible console window even though its stdio streams are redirected.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    use std::os::unix::process::CommandExt as _;
+    // Cancelling training must take the JVM's own helpers down too.
+    command.process_group(0);
 }
 
 /// The assembly log's last error, for the failure message.

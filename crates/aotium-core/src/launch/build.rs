@@ -16,23 +16,21 @@ use super::manifest::{client_jar, features, merge_chain, resolve_argument, subst
 use super::natives::{ascii_natives_mirror, find_natives, lwjgl_needs_ascii_natives};
 use super::{Command, Credentials, Options};
 
-/// HotSpot resolves a few JVM-level paths through the process code page on
-/// Windows. When the file sits under the JVM's cwd, hand it a relative path: the
-/// default data directories contain game/dependencies, and an absolute one would reach
-/// the JVM as `??`. Anything outside the cwd, or with non-ASCII components,
-/// keeps its absolute form.
+/// When the file sits under the JVM's cwd, hand it an ASCII relative path: the
+/// default data directories contain game/dependencies, and keeping the path
+/// relative avoids code-page round-trips for non-ASCII absolute paths. Anything
+/// outside the cwd, or with non-ASCII components, keeps its absolute form.
 fn jvm_ascii_path(path: &Path, cwd: &Path) -> PathBuf {
     crate::launch::relative_ascii_path(path, cwd)
 }
 
 /// The class path in the form the AOT cache was trained with.
 fn ascii_relative_classpath(classpath: &[PathBuf], cwd: &Path) -> String {
-    let separator = if cfg!(windows) { ';' } else { ':' };
     classpath
         .iter()
         .map(|path| jvm_ascii_path(path, cwd).display().to_string())
         .collect::<Vec<_>>()
-        .join(&separator.to_string())
+        .join(":")
 }
 
 /// Whether `id` is a 1.8.x release (`1.8`, `1.8.9`, `1.8.9-pre1`).
@@ -249,12 +247,11 @@ pub(super) fn prepare_inner(
     let natives_string = std::path::absolute(&natives_dir)
         .map(|path| path.display().to_string())
         .unwrap_or_else(|_| natives_dir.display().to_string());
-    let separator = if cfg!(windows) { ";" } else { ":" };
     let classpath_string = classpath
         .iter()
         .map(|path| path.display().to_string())
         .collect::<Vec<_>>()
-        .join(separator);
+        .join(":");
 
     let assets_index = merged
         .asset_index_id
@@ -290,7 +287,7 @@ pub(super) fn prepare_inner(
     vars.insert("launcher_name", "aotium".to_string());
     vars.insert("launcher_version", env!("CARGO_PKG_VERSION").to_string());
     vars.insert("classpath", classpath_string.clone());
-    vars.insert("classpath_separator", separator.to_string());
+    vars.insert("classpath_separator", ":".to_string());
     vars.insert("library_directory", libraries_dir.display().to_string());
     vars.insert("resolution_width", options.width.to_string());
     vars.insert("resolution_height", options.height.to_string());
@@ -362,10 +359,6 @@ pub(super) fn prepare_inner(
         if let Ok(exe) = std::env::current_exe() {
             args.push(format!("-Dio.netty.native.workdir={}", exe.display()));
         }
-    }
-    #[cfg(target_os = "macos")]
-    if !args.iter().any(|arg| arg == "-XstartOnFirstThread") {
-        args.push("-XstartOnFirstThread".to_string());
     }
     // Only if the profile did not put the classpath in its own jvm arguments:
     // every 1.13+ profile already ends with `-cp ${classpath}`, and appending a

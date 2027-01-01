@@ -200,19 +200,11 @@ fn write_normalized(
     Ok(())
 }
 
-/// Put the rewritten jar at the original name. No copy of the original is kept:
-/// Unix replaces the name atomically, Windows refuses an existing destination
-/// and gets one remove-then-rename.
+/// Put the rewritten jar at the original name. No copy of the original is kept;
+/// the rename replaces the name atomically.
 fn publish(tmp: &Path, path: &Path) -> Result<()> {
-    if fs::rename(tmp, path).is_err() {
-        fs::remove_file(path).map_err(|error| {
-            Error::io(t!("core_jar_020", arg1 = path.display()).to_string(), error)
-        })?;
-        fs::rename(tmp, path).map_err(|error| {
-            Error::io(t!("core_jar_021", arg1 = path.display()).to_string(), error)
-        })?;
-    }
-    Ok(())
+    fs::rename(tmp, path)
+        .map_err(|error| Error::io(t!("core_jar_021", arg1 = path.display()).to_string(), error))
 }
 
 /// The namespace the launcher rewrote this jar into, from its manifest.
@@ -723,7 +715,7 @@ mod tests {
             &[
                 ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n"),
                 ("liblwjgl.so", b"elf"),
-                ("sub/lwjgl.dll", b"pe"),
+                ("sub/libextra.so", b"elf"),
             ],
         );
         let into = tmp.path().join("1.8.9-natives");
@@ -731,7 +723,7 @@ mod tests {
         assert_eq!(extract_natives(&path, &into).unwrap(), 2);
 
         assert_eq!(fs::read(into.join("liblwjgl.so")).unwrap(), b"elf");
-        assert_eq!(fs::read(into.join("sub/lwjgl.dll")).unwrap(), b"pe");
+        assert_eq!(fs::read(into.join("sub/libextra.so")).unwrap(), b"elf");
         assert!(!into.join("META-INF/MANIFEST.MF").exists());
     }
 

@@ -52,20 +52,5 @@ opt-level = 3
 #   `GlyphInfo::getShadowOffset` in the game. Doing it here keeps every glyph in
 #   the app in step, including the ones gpui-component draws for menus and
 #   fields.
-#
-# The Windows platform crate (`gpui_platform_windows`) is vendored for two
-# local changes:
-#
-# - DirectWrite only looked for the requested fallback families in the system
-#   font collection. Embedded faces live in the app's custom collection, so the
-#   Unifont fallback was never mapped and DirectWrite replaced Chinese text
-#   with Microsoft YaHei. The patched builder searches both collections and
-#   attaches the collection that supplied each family to its mapping.
-# - DirectWrite does not use embedded bitmap strikes and rasterizes at a
-#   fractional subpixel origin, so the pixel faces lost their hard edges on
-#   Windows. App-provided faces are now rasterized with swash instead: exact
-#   strikes where they exist, hinted outlines otherwise, whole-pixel origins,
-#   and the same glyph shadow the other platforms draw.
 [patch.crates-io]
 gpui_renderer_wgpu = { path = "vendor/gpui-renderer-wgpu" }
-gpui_platform_windows = { path = "vendor/gpui-platform-windows" }

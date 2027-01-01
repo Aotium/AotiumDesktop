@@ -28,7 +28,6 @@ pub(crate) enum Icon {
     Music,
     Blocks,
     /// The sandbox settings section (Linux only).
-    #[cfg(target_os = "linux")]
     Shield,
     Settings,
     /// The music transport.
@@ -57,7 +56,6 @@ impl Icon {
         Icon::Package,
         Icon::Music,
         Icon::Blocks,
-        #[cfg(target_os = "linux")]
         Icon::Shield,
         Icon::Settings,
         Icon::Play,
@@ -83,7 +81,6 @@ impl Icon {
             Icon::Package => include_bytes!("../../../assets/icons/package.svg"),
             Icon::Music => include_bytes!("../../../assets/icons/music.svg"),
             Icon::Blocks => include_bytes!("../../../assets/icons/blocks.svg"),
-            #[cfg(target_os = "linux")]
             Icon::Shield => include_bytes!("../../../assets/icons/shield.svg"),
             Icon::Settings => include_bytes!("../../../assets/icons/settings-2.svg"),
             Icon::Play => include_bytes!("../../../assets/icons/play.svg"),

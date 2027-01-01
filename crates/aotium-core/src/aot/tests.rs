@@ -22,7 +22,6 @@ fn the_preloader_jar_declares_its_premain() {
     archive.by_name("aotium/aot/Preloader.class").unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn cancelling_stops_the_whole_process_group_it_was_given() {
     // `sleep` stands in for the training JVM; the process group is what a
@@ -175,7 +174,7 @@ fn a_padded_warning_explains_a_configuration_mismatch() {
 
 #[test]
 fn classpath_entries_become_relative_to_the_jvm_cwd() {
-    let separator = if cfg!(windows) { ';' } else { ':' };
+    let separator = ':';
     let cwd = Path::new("/game/versions/1.8.9");
     let mut args = vec![
             "-cp".to_string(),

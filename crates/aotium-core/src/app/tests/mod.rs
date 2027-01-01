@@ -152,14 +152,8 @@ fn install_with_library(root: &Path, id: &str, relative: &str) {
 
 /// A real [`std::process::ExitStatus`] for the code a shell reports.
 fn exit_status(code: i32) -> std::process::ExitStatus {
-    #[cfg(unix)]
     let status = std::process::Command::new("sh")
         .arg("-c")
-        .arg(format!("exit {code}"))
-        .status();
-    #[cfg(windows)]
-    let status = std::process::Command::new("cmd")
-        .arg("/C")
         .arg(format!("exit {code}"))
         .status();
     status.expect("a shell that exits")

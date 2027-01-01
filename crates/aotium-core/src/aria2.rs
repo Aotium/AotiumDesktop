@@ -1,17 +1,14 @@
 //! The optional download engine: one pinned `aria2c` binary per platform, next
 //! to the Java runtimes under `data/dependencies/`.
 //!
-//! aria2's own 1.37.0 release only ships Windows and Android builds, and its
-//! assets were uploaded before GitHub started computing release-asset digests
-//! (2025-06-03), so their `digest` field is `null` to this day. The table below
-//! therefore pins both the URL and the SHA-256 of every binary: the Windows one
-//! comes from Microsoft's winget manifest for `aria2.aria2` (checked against the
-//! official zip), the Linux ones from abcfy2's scheduled musl builds and the
-//! macOS ones from getferro's CI matrix. All of them are on `github.com`, so the
+//! aria2's own 1.37.0 release does not ship Linux builds, and its assets were
+//! uploaded before GitHub started computing release-asset digests (2025-06-03),
+//! so their `digest` field is `null` to this day. The table below therefore
+//! pins both the URL and the SHA-256 of every binary: the Linux ones come from
+//! abcfy2's scheduled musl builds. All of them are on `github.com`, so the
 //! GitHub proxy applies to every download the same way it does for Java.
 //!
-//! Every candidate in [`BUILDS`] is statically linked (Windows/Linux) or
-//! self-contained (macOS) and **stripped**; nothing here needs a side-car DLL.
+//! Every candidate in [`BUILDS`] is statically linked and **stripped**.
 //!
 //! Nothing here touches the UI: `spawn_install` runs on its own thread and
 //! reports over a channel, exactly like the game and Java downloaders.
@@ -37,41 +34,29 @@ pub const DIRECTORY: &str = "aria2";
 pub enum Target {
     LinuxX64,
     LinuxArm64,
-    MacX64,
-    MacArm64,
-    WindowsX64,
 }
 
 impl Target {
     /// The build for the machine this launcher is running on.
     pub fn current() -> Option<Target> {
-        match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("linux", "x86_64") => Some(Target::LinuxX64),
-            ("linux", "aarch64") => Some(Target::LinuxArm64),
-            ("macos", "x86_64") => Some(Target::MacX64),
-            ("macos", "aarch64") => Some(Target::MacArm64),
-            ("windows", "x86_64") => Some(Target::WindowsX64),
-            // Windows on ARM, 32-bit x86, the BSDs: no pinned build, so the
-            // page offers nothing rather than a binary that will not run.
+        match std::env::consts::ARCH {
+            "x86_64" => Some(Target::LinuxX64),
+            "aarch64" => Some(Target::LinuxArm64),
+            // 32-bit x86 and other architectures: no pinned build, so the page
+            // offers nothing rather than a binary that will not run.
             _ => None,
         }
     }
 
-    /// The executable's name on this platform.
+    /// The executable's name.
     pub const fn file_name(self) -> &'static str {
-        match self {
-            Target::WindowsX64 => "aria2c.exe",
-            _ => "aria2c",
-        }
+        "aria2c"
     }
 
     pub const fn label(self) -> &'static str {
         match self {
             Target::LinuxX64 => "Linux x86_64",
             Target::LinuxArm64 => "Linux aarch64",
-            Target::MacX64 => "macOS x86_64",
-            Target::MacArm64 => "macOS arm64",
-            Target::WindowsX64 => "Windows x86_64",
         }
     }
 }
@@ -91,13 +76,9 @@ pub struct Build {
 
 /// Every pinned build, newest target order.
 ///
-/// Sources:
-/// - `aria2/aria2` Windows zip — SHA-256 from `microsoft/winget-pkgs`
-///   `manifests/a/aria2/aria2/1.37.0/aria2.aria2.installer.yaml`;
-/// - `abcfy2/aria2-static-build` tag `1.37.0` — musl static, rebuilt weekly;
-/// - `getferro/aria2-static-builds` tag `v1.37.0` — the only maintained source
-///   of macOS builds (the official 1.37.0 release has none).
-pub const BUILDS: [Build; 5] = [
+/// Source: `abcfy2/aria2-static-build` tag `1.37.0` — musl static, rebuilt
+/// weekly.
+pub const BUILDS: [Build; 2] = [
     Build {
         target: Target::LinuxX64,
         url: "https://github.com/abcfy2/aria2-static-build/releases/download/1.37.0/aria2-x86_64-linux-musl_static.zip",
@@ -111,27 +92,6 @@ pub const BUILDS: [Build; 5] = [
         size: 5_798_481,
         sha256: "0c681a89a40e0f82d1f5137608e86257eb0af201459c002941ea098f2b8c26b6",
         member: Some("aria2c"),
-    },
-    Build {
-        target: Target::MacX64,
-        url: "https://github.com/getferro/aria2-static-builds/releases/download/v1.37.0/aria2c-1.37.0-macos-x64",
-        size: 4_056_152,
-        sha256: "c96de7025d9c4fba2e2607a979d61d154a2ec66b110f6dedfbf9d78a3f6ab0ee",
-        member: None,
-    },
-    Build {
-        target: Target::MacArm64,
-        url: "https://github.com/getferro/aria2-static-builds/releases/download/v1.37.0/aria2c-1.37.0-macos-arm64",
-        size: 4_221_960,
-        sha256: "47f4f54095e2bde1774c344dc376d1c84d92c4bcff90eed4117055091e197dd2",
-        member: None,
-    },
-    Build {
-        target: Target::WindowsX64,
-        url: "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip",
-        size: 2_475_379,
-        sha256: "67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288",
-        member: Some("aria2-1.37.0-win-64bit-build1/aria2c.exe"),
     },
 ];
 
@@ -471,7 +431,7 @@ mod tests {
 
     #[test]
     fn every_build_is_pinned_and_on_github() {
-        assert_eq!(BUILDS.len(), 5);
+        assert_eq!(BUILDS.len(), 2);
         for build in BUILDS {
             assert!(
                 build.url.starts_with("https://github.com/"),
@@ -488,13 +448,7 @@ mod tests {
 
     #[test]
     fn every_target_has_exactly_one_build() {
-        let targets = [
-            Target::LinuxX64,
-            Target::LinuxArm64,
-            Target::MacX64,
-            Target::MacArm64,
-            Target::WindowsX64,
-        ];
+        let targets = [Target::LinuxX64, Target::LinuxArm64];
         for target in targets {
             let count = BUILDS.iter().filter(|b| b.target == target).count();
             assert_eq!(count, 1, "{target:?}");
@@ -503,22 +457,10 @@ mod tests {
 
     #[test]
     fn this_machine_has_a_build() {
-        // The four targets the repository's CI runs on, all of which are covered.
+        // x86_64 is the repository's CI target, and it is covered.
         let build = build().expect("a pinned build for this platform");
         assert_eq!(build.target, Target::current().unwrap());
         assert!(!build.member.unwrap_or(build.target.file_name()).is_empty());
-    }
-
-    #[test]
-    fn the_windows_zip_names_its_member() {
-        let windows = BUILDS
-            .iter()
-            .find(|build| build.target == Target::WindowsX64)
-            .unwrap();
-        assert_eq!(
-            windows.member,
-            Some("aria2-1.37.0-win-64bit-build1/aria2c.exe")
-        );
     }
 
     #[test]

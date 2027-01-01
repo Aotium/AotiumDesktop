@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compression for the Linux artifact. Mirrors pack-upx.ps1: UPX is pinned so
-# the same executable is produced on every run.
+# Compression for the Linux artifact. UPX is pinned so the same executable is
+# produced on every run.
 set -euo pipefail
 
 path="${1:?usage: pack-upx.sh <binary>}"

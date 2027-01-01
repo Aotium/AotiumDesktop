@@ -524,7 +524,6 @@ impl Launcher {
                     .child(disk_note),
             );
 
-        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut page = div()
             .v_flex()
             .id("settings")
@@ -559,7 +558,6 @@ impl Launcher {
                 &t!("gui_screens_settings_030"),
                 disk,
             ));
-        #[cfg(target_os = "linux")]
         {
             let sandbox = div()
                 .v_flex()
@@ -638,7 +636,6 @@ impl Launcher {
     }
 
     /// The explicit warning shown before the Linux sandbox can be disabled.
-    #[cfg(target_os = "linux")]
     pub(crate) fn sandbox_warning_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.chrome.sandbox_warning {
             return None;
@@ -710,7 +707,6 @@ impl Launcher {
     }
 
     /// The explicit warning shown before the X11 filter is disabled.
-    #[cfg(target_os = "linux")]
     pub(crate) fn xfilter_warning_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.chrome.xfilter_warning {
             return None;

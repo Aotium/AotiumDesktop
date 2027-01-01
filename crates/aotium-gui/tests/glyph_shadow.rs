@@ -127,8 +127,7 @@ fn the_tile_grows_by_the_shadow() -> Fallible<()> {
 }
 
 /// Subpixel rendering expands the same alpha mask to RGBA; the copy has to
-/// survive that expansion, because that is the path the pixel face uses on
-/// Windows.
+/// survive that expansion.
 #[test]
 fn subpixel_tiles_keep_the_copy() -> Fallible<()> {
     let system = text_system();

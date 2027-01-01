@@ -106,7 +106,7 @@ pub(crate) fn open_folder_menu_item(weak: WeakEntity<Launcher>, dir: String) -> 
     })
 }
 
-/// Turn the row's name into a text field, Windows-style.
+/// Turn the row's name into a text field.
 ///
 /// The editor is inline: the list keeps its layout and the row's label is
 /// replaced by an input, so nothing covers the instance underneath.

@@ -323,14 +323,14 @@ fn a_zip_is_unpacked_too() {
         let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
         let options = zip::write::SimpleFileOptions::default();
         zip.add_directory("jdk-21.0.13+9-jre/bin", options).unwrap();
-        zip.start_file("jdk-21.0.13+9-jre/bin/java.exe", options)
+        zip.start_file("jdk-21.0.13+9-jre/bin/java", options)
             .unwrap();
-        zip.write_all(b"MZ").unwrap();
+        zip.write_all(b"#!/bin/sh\n").unwrap();
         zip.finish().unwrap();
     }
     let dest = tmp.path().join("out");
     extract(&archive, &dest).unwrap();
-    assert!(single_entry(&dest).unwrap().join("bin/java.exe").is_file());
+    assert!(single_entry(&dest).unwrap().join("bin/java").is_file());
 }
 
 #[test]

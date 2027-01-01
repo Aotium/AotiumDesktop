@@ -30,26 +30,14 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "sync"] }
 # keeps flac/mp3/mp4/wav and the recording API out of the binary entirely.
 rodio = { version = "0.23", default-features = false, features = ["playback", "vorbis"] }
 
-[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Linux sandbox: the vendored bwrap-rs core (see vendor/bwrap-rs/VENDORED.md),
-# and the policy-enforcing X11 filter that sits in front of the host display.
-[target.'cfg(target_os = "linux")'.dependencies]
+# The vendored bwrap-rs core (see vendor/bwrap-rs/VENDORED.md) and the
+# policy-enforcing X11 filter that sits in front of the host display.
 bwrap-core = { path = "../../vendor/bwrap-rs/crates/bwrap-core" }
 bwrap-sys = { path = "../../vendor/bwrap-rs/crates/bwrap-sys" }
 aotium-xfilter = { path = "../aotium-xfilter" }
 libseccomp = "0.4"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = [
-    "Win32_Foundation",
-    "Win32_Storage_FileSystem",
-    "Win32_System_IO",
-] }
-# Directory junctions are the Windows link that does not need
-# SeCreateSymbolicLinkPrivilege; symlink_dir is only the fallback.
-junction = { version = "2.1", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

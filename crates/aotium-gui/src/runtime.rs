@@ -5,19 +5,12 @@ use crate::platform::{gui_key, gui_mnemonic, Key};
 
 impl Launcher {
     fn close_sandbox_warning(&mut self) -> bool {
-        #[cfg(target_os = "linux")]
-        {
-            let open = self.chrome.sandbox_warning || self.chrome.xfilter_warning;
-            if open {
-                self.chrome.sandbox_warning = false;
-                self.chrome.xfilter_warning = false;
-            }
-            open
+        let open = self.chrome.sandbox_warning || self.chrome.xfilter_warning;
+        if open {
+            self.chrome.sandbox_warning = false;
+            self.chrome.xfilter_warning = false;
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            false
-        }
+        open
     }
 
     /// Keyboard navigation for the custom-drawn UI.
@@ -106,7 +99,6 @@ impl Launcher {
     /// a report (an AOT training run after an install, a retried refresh) start
     /// without waiting for the next key press.
     pub(crate) fn step(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "linux")]
         self.expire_xfilter_debug();
         if self.shell.blocked {
             // Do not even drain the queues: every effect writes to a data
@@ -227,7 +219,6 @@ impl Launcher {
                     // A debug session arms exactly one launch: this one, if it
                     // is the next launch after 调试 → 启动并调试 X11 过滤器.
                     let options = self.state.config.launch_options.clone();
-                    #[cfg(target_os = "linux")]
                     let options = if self.xfilter_debug_available() {
                         match self.take_xfilter_debug_launch() {
                             Some(debug) => {
@@ -839,17 +830,9 @@ fn token_warning() -> String {
 }
 
 /// Copied commands and exported scripts run Java directly, outside the
-/// launcher's sandbox. On Linux builds where the sandbox exists, say so in the
-/// same warning line as the token warning.
+/// launcher's sandbox. Say so in the same warning line as the token warning.
 fn output_warning() -> String {
-    #[cfg(target_os = "linux")]
-    {
-        format!("{}; {}", token_warning(), t!("gui_runtime_022"))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        token_warning()
-    }
+    format!("{}; {}", token_warning(), t!("gui_runtime_022"))
 }
 
 fn deliver_command(launcher: &mut Launcher, event: launch::CommandEvent) {
@@ -1031,7 +1014,6 @@ fn deliver_game(launcher: &mut Launcher, event: launch::GameEvent) {
             });
             // The debug filter learns which JVM it is filtering, which is what
             // its log file is named after.
-            #[cfg(target_os = "linux")]
             launcher.xfilter_debug_game_started(*pid);
         }
         launch::GameEvent::Exited { pid, .. } => {
@@ -1039,12 +1021,10 @@ fn deliver_game(launcher: &mut Launcher, event: launch::GameEvent) {
                 .chrome
                 .running_games
                 .retain(|game| game.pid != *pid);
-            #[cfg(target_os = "linux")]
             launcher.finish_xfilter_debug(*pid);
         }
         launch::GameEvent::Failed { .. } => {
             // Nothing was started, so the filter armed for it has no run left.
-            #[cfg(target_os = "linux")]
             if launcher
                 .chrome
                 .xfilter_debug

@@ -9,7 +9,6 @@ use super::manifest::{
     client_jar, features, load_chain, maven_path, rules_allow, substitute, OsRule, Rule,
     MAX_CHAIN_DEPTH,
 };
-#[cfg(unix)]
 use super::natives::ascii_natives_mirror;
 use super::natives::{find_natives, lwjgl_needs_ascii_natives};
 use super::*;
@@ -471,7 +470,7 @@ fn placeholders_are_replaced_and_unknown_ones_survive() {
 #[test]
 fn rules_follow_os_and_last_match_wins() {
     // A rule for another OS never matches.
-    let other = if cfg!(windows) { "linux" } else { "windows" };
+    let other = "windows";
     let rules = Some(vec![Rule {
         action: "allow".into(),
         os: Some(OsRule {
@@ -573,7 +572,6 @@ fn fake_java(dir: &Path, major: u32) -> PathBuf {
         format!("#!/bin/sh\necho 'openjdk version \"{major}.0.1\" 2026-01-01' >&2\nexit 0\n"),
     )
     .unwrap();
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mut perms = std::fs::metadata(&path).unwrap().permissions();

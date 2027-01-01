@@ -109,8 +109,7 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Lint with clippy
-        # This is the only runner building the workspace, so it is the only
-        # place the `cfg(target_os = "linux")` code paths get linted.
+        # This is the only runner building the workspace.
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Build release binary

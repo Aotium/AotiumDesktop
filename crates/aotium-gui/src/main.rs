@@ -5,11 +5,6 @@
 //! login, downloads, the game process) report through channels, and the state
 //! machine turns those reports into the next status line.
 
-// Explorer launches the executable directly instead of through a terminal.
-// Without this, Windows gives the console subsystem's window its own cmd box
-// next to the launcher.
-#![cfg_attr(windows, windows_subsystem = "windows")]
-
 #[macro_use]
 extern crate rust_i18n;
 
@@ -212,12 +207,9 @@ impl Launcher {
         // The picker opens on the kind filter last used; the list itself is
         // fetched later, and `apply_filter` honours this value when it arrives.
         state.pages.download.filter = settings.download_filter;
-        #[cfg(target_os = "linux")]
-        {
-            state.config.launch_options.disable_sandbox = settings.disable_sandbox;
-            state.config.launch_options.disable_xfilter = settings.disable_xfilter;
-            state.config.launch_options.sandbox_helper = std::env::current_exe().ok();
-        }
+        state.config.launch_options.disable_sandbox = settings.disable_sandbox;
+        state.config.launch_options.disable_xfilter = settings.disable_xfilter;
+        state.config.launch_options.sandbox_helper = std::env::current_exe().ok();
         state.config.settings = settings;
         // Apply the persisted scheme before the first frame, then bring back the
         // account the user last switched to.
@@ -300,8 +292,8 @@ impl Launcher {
             titlebar_menu(id, label.as_ref(), colors, open, cx, move |this, cx| {
                 this.toggle_titlebar_menu(menu, cx)
             })
-            // Windows-style menu tracking: once one menu is open, entering a
-            // neighbouring menu button switches to that menu without a click.
+            // Once one menu is open, entering a neighbouring menu button
+            // switches to that menu without a click.
             .on_mouse_move(cx.listener(
                 move |this: &mut Launcher, _event, _window, cx| {
                     if this.chrome.titlebar_menu.is_some()
@@ -314,18 +306,7 @@ impl Launcher {
             )),
         );
         if open {
-            // The X11 filter row is Linux-only; on other builds the popup has
-            // no such entry to decide about.
-            let xfilter_debug = {
-                #[cfg(target_os = "linux")]
-                {
-                    self.xfilter_debug_available()
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    false
-                }
-            };
+            let xfilter_debug = self.xfilter_debug_available();
             // Deferred: the menu hangs over the page below, not under it in
             // paint order.
             entry = entry.child(deferred(titlebar_menu_popup(
@@ -382,9 +363,7 @@ impl Launcher {
                 self.attach_arthas(cx);
                 return true;
             }
-            // Linux only: the X11 filter has no other build to debug.
             (Some(TitlebarMenu::Debug), 'L') => {
-                #[cfg(target_os = "linux")]
                 self.launch_and_debug_xfilter(cx);
                 return true;
             }
@@ -416,10 +395,7 @@ impl Launcher {
     /// hover and stops taking clicks, and its floating layer is drawn under the
     /// scrim.
     fn modal_open(&self) -> bool {
-        #[cfg(target_os = "linux")]
         let sandbox_warning = self.chrome.sandbox_warning || self.chrome.xfilter_warning;
-        #[cfg(not(target_os = "linux"))]
-        let sandbox_warning = false;
         self.chrome.about_open || self.state.uninstall_pending() || sandbox_warning
     }
 
@@ -703,17 +679,14 @@ impl Launcher {
 /// plugin's notification and dialog layers are unused by Aotium; inline
 /// context menus live in the app view, and truncation tooltips use GPUI's
 /// per-window tooltip support.
-#[cfg(target_os = "linux")]
 struct FramePlugin;
 
-#[cfg(target_os = "linux")]
 impl Render for FramePlugin {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
     }
 }
 
-#[cfg(target_os = "linux")]
 impl gpui_kit::base::RootPlugin for FramePlugin {
     fn decorate(
         &self,
@@ -727,7 +700,6 @@ impl gpui_kit::base::RootPlugin for FramePlugin {
 }
 
 /// A transparent strip that turns a press on the window edge into a resize.
-#[cfg(target_os = "linux")]
 fn resize_zone(edge: ResizeEdge, cursor: CursorStyle) -> Div {
     div()
         .cursor(cursor)
@@ -743,7 +715,6 @@ fn resize_zone(edge: ResizeEdge, cursor: CursorStyle) -> Div {
 /// `WindowBorder` used to own these, but it also brought the shadow margin that
 /// turned into a black frame. Keeping the strips as the last children means a
 /// scrollbar or footer sitting against the edge cannot swallow the press.
-#[cfg(target_os = "linux")]
 fn resize_overlay() -> Div {
     let band = px(5.0);
     let corner = px(10.0);
@@ -813,8 +784,7 @@ fn resize_overlay() -> Div {
 }
 
 fn main() {
-    // Linux sandbox helper: must run before GPUI/Tokio create any threads.
-    #[cfg(target_os = "linux")]
+    // Sandbox helper: must run before GPUI/Tokio create any threads.
     if let Some(code) = aotium_core::sandbox::run_helper_if_requested() {
         std::process::exit(code);
     }
@@ -830,9 +800,7 @@ fn main() {
         // glyph edges at 0/255 instead of colour-fringed subpixel samples.
         cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
         // Must be registered after gpui-component, so it wraps (and replaces)
-        // the WindowBorder that component's root plugin would install. Linux is
-        // where that border adds the unusable shadow margin.
-        #[cfg(target_os = "linux")]
+        // the WindowBorder that component's root plugin would install.
         gpui_kit::base::Root::register_plugin::<FramePlugin>(cx, |_, _| FramePlugin);
         let launcher = cx.new(|cx| {
             let mut launcher = Launcher::new(cx);
@@ -843,11 +811,7 @@ fn main() {
         // Client decorations on Linux remove the WM frame; the FramePlugin below
         // keeps component's shadow border from wrapping the app. The surface is
         // opaque, so no compositor alpha is required.
-        let window_decorations = if cfg!(target_os = "linux") {
-            Some(WindowDecorations::Client)
-        } else {
-            None
-        };
+        let window_decorations = Some(WindowDecorations::Client);
         gpui_kit::open_window(
             WindowOptions {
                 // Opens at the smallest size the layout is drawn for: the window

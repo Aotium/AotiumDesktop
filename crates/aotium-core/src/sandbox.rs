@@ -2324,7 +2324,6 @@ fn allowed_syscalls() -> Vec<u32> {
 /// Default action (and bad-architecture action) is EPERM; only explicit
 /// allowlist entries return ALLOW. libseccomp rewrites the architecture check
 /// itself, which also rejects foreign syscall ABIs such as 32-bit int 0x80.
-#[cfg(target_os = "linux")]
 fn seccomp_program() -> Result<Vec<u8>, String> {
     use libseccomp::{ScmpAction, ScmpArgCompare, ScmpCompareOp, ScmpFilterContext, ScmpSyscall};
 
@@ -2723,7 +2722,6 @@ fn game_pid(helper: u32, want: &Path) -> Option<u32> {
 }
 
 /// How a launch enters the sandbox.
-#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sandbox<'a> {
     /// The user switched the sandbox off. Nothing is hidden from the game.
@@ -2739,7 +2737,6 @@ pub enum Sandbox<'a> {
 /// Returning `Ok(None)` there used to launch the game with no sandbox at all
 /// while the settings still said otherwise, which is the one failure mode a
 /// security switch must never have.
-#[cfg(target_os = "linux")]
 pub fn setup(disable_sandbox: bool, helper: Option<&Path>) -> crate::error::Result<Sandbox<'_>> {
     if disable_sandbox {
         return Ok(Sandbox::Disabled);

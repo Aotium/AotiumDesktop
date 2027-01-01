@@ -24,7 +24,7 @@ futures = "0.3"
 flate2 = "1"
 # 映射展开后的 Unifont：页是干净的、可回收的，也不再是 14 MB 私有副本。
 memmap2 = "0.9"
-# 在系统文件管理器里打开目录（Explorer / Finder / xdg-open）。
+# 在系统文件管理器里打开目录（xdg-open 等）。
 open = "5.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
 

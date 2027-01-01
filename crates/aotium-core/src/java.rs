@@ -82,15 +82,7 @@ impl Runtime {
 }
 
 /// The OS and architecture names Adoptium uses for this build.
-///
-/// `mac` and `x64` are Adoptium's spellings, not the platform's: `macos` and
-/// `x86_64` are rejected by the API.
 pub fn platform() -> (&'static str, &'static str) {
-    let os = match std::env::consts::OS {
-        "windows" => "windows",
-        "macos" => "mac",
-        _ => "linux",
-    };
     let arch = match std::env::consts::ARCH {
         "aarch64" => "aarch64",
         "x86" => "x32",
@@ -100,7 +92,7 @@ pub fn platform() -> (&'static str, &'static str) {
         "riscv64" => "riscv64",
         _ => "x64",
     };
-    (os, arch)
+    ("linux", arch)
 }
 
 /// The URL for the early-access release.
@@ -160,11 +152,9 @@ pub struct Installed {
 /// Whether a runtime directory is a JDK.
 ///
 /// `bin/javac` ships only in a JDK, so its presence is the one check that works
-/// on every platform without running the JVM.
+/// without running the JVM.
 pub fn is_jdk(dir: &Path) -> bool {
-    ["bin/javac", "bin/javac.exe"]
-        .into_iter()
-        .any(|name| dir.join(name).is_file())
+    dir.join("bin/javac").is_file()
 }
 
 /// Every Java 28 runtime directory, newest first.
@@ -264,10 +254,8 @@ pub fn ensure_feature(runtimes: &Path, proxy: &str) -> Result<Installed> {
 
 /// `bin/java` under an unpacked runtime, if there is one.
 pub fn java_binary(dir: &Path) -> Option<PathBuf> {
-    ["bin/java", "bin/java.exe"]
-        .into_iter()
-        .map(|name| dir.join(name))
-        .find(|path| path.is_file())
+    let path = dir.join("bin/java");
+    path.is_file().then_some(path)
 }
 
 /// Fetch the Java 28 EA JDK.

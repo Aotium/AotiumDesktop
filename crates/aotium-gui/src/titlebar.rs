@@ -78,7 +78,6 @@ pub(super) fn titlebar_icon(icon: TitlebarIcon, color: u32) -> impl IntoElement 
 pub(super) fn titlebar_button(
     id: &'static str,
     action: TitlebarAction,
-    area: WindowControlArea,
     icon: TitlebarIcon,
     color: u32,
     hover_background: u32,
@@ -93,25 +92,16 @@ pub(super) fn titlebar_button(
         .justify_center()
         .cursor_pointer()
         .hover(move |style| style.bg(rgb(hover_background)));
-    // Windows has no public "restore down" call: `zoom_window` always sends
-    // SW_MAXIMIZE there. Let the platform's hit-test handle maximize/restore,
-    // and run the actions ourselves everywhere else (Linux and macOS expose a
-    // real toggle).
-    if cfg!(target_os = "windows") && matches!(action, TitlebarAction::Maximize) {
-        button = button.window_control_area(area);
-    } else {
-        button =
-            button.on_click(cx.listener(
-                move |this: &mut Launcher, _event, window, cx| match action {
-                    // Minimizing keeps the launcher alive; closing goes through the
-                    // same shutdown path as the blocked screen, so the log and the
-                    // settings are written before the process ends.
-                    TitlebarAction::Minimize => window.minimize_window(),
-                    TitlebarAction::Maximize => window.zoom_window(),
-                    TitlebarAction::Close => this.shutdown(cx),
-                },
-            ));
-    }
+    button = button.on_click(cx.listener(
+        move |this: &mut Launcher, _event, window, cx| match action {
+            // Minimizing keeps the launcher alive; closing goes through the same
+            // shutdown path as the blocked screen, so the log and the settings
+            // are written before the process ends.
+            TitlebarAction::Minimize => window.minimize_window(),
+            TitlebarAction::Maximize => window.zoom_window(),
+            TitlebarAction::Close => this.shutdown(cx),
+        },
+    ));
     button.child(titlebar_icon(icon, color))
 }
 
@@ -286,10 +276,6 @@ pub(super) fn titlebar_menu_popup(
                 cx,
                 |this, cx| this.attach_arthas(cx),
             ));
-            // The X11 filter is Linux-only, so this row is compiled in only
-            // there: a Windows build has no such menu entry at all, not one
-            // that is always greyed.
-            #[cfg(target_os = "linux")]
             let popup = popup.child(titlebar_menu_row(
                 "titlebar-menu-xfilter-debug",
                 &t!("gui_titlebar_008"),
@@ -298,8 +284,6 @@ pub(super) fn titlebar_menu_popup(
                 cx,
                 |this, cx| this.launch_and_debug_xfilter(cx),
             ));
-            #[cfg(not(target_os = "linux"))]
-            let _ = xfilter_debug;
             popup
         }
         TitlebarMenu::Help => popup.child(titlebar_menu_row(

@@ -22,9 +22,6 @@ use sha2::{Digest, Sha256};
 /// after opening: `mode()` only takes effect when the file is created, and a
 /// leftover temporary file from an earlier crash keeps whatever mode it had.
 pub fn write_atomic(path: &Path, body: &[u8], private: bool) -> std::io::Result<()> {
-    #[cfg(not(unix))]
-    let _ = private;
-
     let file_name = path.file_name().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -35,7 +32,6 @@ pub fn write_atomic(path: &Path, body: &[u8], private: bool) -> std::io::Result<
 
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
     if private {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
@@ -48,7 +44,6 @@ pub fn write_atomic(path: &Path, body: &[u8], private: bool) -> std::io::Result<
     file.sync_all()?;
     drop(file);
 
-    #[cfg(unix)]
     if private {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
@@ -107,7 +102,6 @@ pub(crate) fn is_plain_component(id: &str) -> bool {
 
 /// Add the executable bits to `path`, keeping whatever else it already has.
 pub fn mark_executable(path: &Path) {
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if let Ok(metadata) = std::fs::metadata(path) {
@@ -116,8 +110,6 @@ pub fn mark_executable(path: &Path) {
             let _ = std::fs::set_permissions(path, permissions);
         }
     }
-    #[cfg(not(unix))]
-    let _ = path;
 }
 
 #[cfg(test)]
@@ -146,7 +138,6 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"line\n");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_private_write_is_readable_only_by_its_owner() {
         use std::os::unix::fs::PermissionsExt;

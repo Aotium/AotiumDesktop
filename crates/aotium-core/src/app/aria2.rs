@@ -2,7 +2,7 @@
 //!
 //! One pinned binary, no version picker: the table in [`crate::aria2`] says what
 //! this machine gets, and the button either downloads it or leaves it alone.
-//! aria2 is optional — nothing in the launch path needs it — so a platform
+//! aria2 is optional — nothing in the launch path needs it — so an architecture
 //! without a pinned build simply shows no build instead of failing.
 
 use std::path::PathBuf;

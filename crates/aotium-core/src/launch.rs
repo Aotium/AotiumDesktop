@@ -39,10 +39,9 @@ pub use manifest::{references, References};
 
 /// Express `path` relative to `cwd` when the relative form is ASCII.
 ///
-/// HotSpot's AOT and logging options use the process code page for paths on
-/// Windows, so an absolute path containing 游戏 or 依赖 reaches the JVM as
-/// `??`. Relative paths stay ASCII, including the `..` components needed for
-/// the shared libraries directory.
+/// An absolute path containing 游戏 or 依赖 can go through a code-page
+/// round-trip in JVM options. Relative paths stay ASCII, including the `..`
+/// components needed for the shared libraries directory.
 pub(crate) fn relative_ascii_path(path: &Path, cwd: &Path) -> PathBuf {
     fn relative(path: &Path, base: &Path) -> Option<PathBuf> {
         let path_components: Vec<Component> = path.components().collect();
@@ -194,21 +193,17 @@ pub struct Options {
     /// the launcher downloaded, so the version is known and explainable.
     pub runtimes: Option<PathBuf>,
     /// Disable the Linux bubblewrap sandbox. Defaults to false (sandbox on).
-    #[cfg(target_os = "linux")]
     pub disable_sandbox: bool,
     /// Do not run the sandboxed game behind the policy-enforcing X11 filter;
     /// the game's X11 connection goes straight to the host display instead.
     /// Defaults to false (the filter is on).
-    #[cfg(target_os = "linux")]
     pub disable_xfilter: bool,
     /// The launcher binary, re-executed with a hidden flag as the single-threaded
     /// sandbox helper. Only the GUI sets this; tests without it spawn directly.
-    #[cfg(target_os = "linux")]
     pub sandbox_helper: Option<PathBuf>,
     /// A launcher-owned X11 filter to send this launch through, instead of the
     /// sandbox helper's own. Only the debug action sets it; see
     /// [`crate::xfilter_debug`].
-    #[cfg(target_os = "linux")]
     pub debug_xfilter: Option<XfilterDebug>,
 }
 
@@ -220,13 +215,9 @@ impl Default for Options {
             width: 854,
             height: 480,
             runtimes: None,
-            #[cfg(target_os = "linux")]
             disable_sandbox: false,
-            #[cfg(target_os = "linux")]
             disable_xfilter: false,
-            #[cfg(target_os = "linux")]
             sandbox_helper: None,
-            #[cfg(target_os = "linux")]
             debug_xfilter: None,
         }
     }
@@ -236,7 +227,6 @@ impl Default for Options {
 ///
 /// The game gets this display and cookie and nothing else, exactly as it would
 /// from the sandbox helper, so the filter sees the same traffic either way.
-#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XfilterDebug {
     pub display: String,
@@ -316,17 +306,13 @@ pub enum ScriptEvent {
     Failed(String),
 }
 
-/// The file name the save dialog suggests, per platform.
+/// The file name the save dialog suggests.
 pub fn script_name() -> String {
-    if cfg!(windows) {
-        t!("core_launch_008").to_string()
-    } else {
-        t!("core_launch_009").to_string()
-    }
+    t!("core_launch_009").to_string()
 }
 
 /// The suffix a script needs when the chosen name has none.
-pub const SCRIPT_EXT: &str = if cfg!(windows) { "cmd" } else { "sh" };
+pub const SCRIPT_EXT: &str = "sh";
 
 /// Assemble the launch command without starting anything.
 ///
@@ -355,9 +341,6 @@ pub fn spawn_command(
 /// the point is to hand a player the exact command their launcher ran.
 pub fn format_command(command: &Command) -> String {
     let mut line = String::new();
-    #[cfg(windows)]
-    line.push_str("cd /d ");
-    #[cfg(not(windows))]
     line.push_str("cd ");
     line.push_str(&quote(&command.cwd.display().to_string()));
     line.push_str(" && ");
@@ -411,18 +394,10 @@ pub fn write_script(command: &Command, path: &Path) -> Result<()> {
 
 fn format_script(command: &Command) -> String {
     let mut script = String::new();
-    #[cfg(windows)]
-    script.push_str("@echo off\r\n");
-    #[cfg(not(windows))]
     script.push_str("#!/bin/sh\n");
 
     script.push_str("cd ");
-    #[cfg(windows)]
-    script.push_str("/d ");
     script.push_str(&quote(&command.cwd.display().to_string()));
-    #[cfg(windows)]
-    script.push_str("\r\n");
-    #[cfg(not(windows))]
     script.push('\n');
 
     script.push_str(&quote(&command.exe.display().to_string()));
@@ -431,26 +406,10 @@ fn format_script(command: &Command) -> String {
         script.push_str(&quote(arg));
     }
     script.push('\n');
-
-    #[cfg(windows)]
-    {
-        // The window is the whole point: without this it closes on a crash
-        // before the stack trace can be read.
-        script.push_str("pause\r\n");
-    }
     script
 }
 
 /// Quote one argument for the shell the line is meant for.
-#[cfg(windows)]
-fn quote(text: &str) -> String {
-    // `"` cannot appear in a Windows path and the token is base64url, so
-    // wrapping is enough; `cmd` has no usable `"` escape anyway.
-    format!("\"{text}\"")
-}
-
-/// Quote one argument for the shell the line is meant for.
-#[cfg(not(windows))]
 fn quote(text: &str) -> String {
     // POSIX: a run ends at the next `'`, so a literal one has to be spliced in
     // from outside the quotes.
@@ -466,37 +425,24 @@ fn quote(text: &str) -> String {
 /// the JVM its own session, and a null stdin keeps it from ever reading the
 /// launcher's terminal.
 fn detach(command: &mut std::process::Command) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // `pre_exec` runs between fork and exec, where only async-signal-safe
-        // calls are allowed; `setsid` is one. The child is not a process-group
-        // leader at this point, so this always succeeds.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // No console to close and no shared Ctrl+C group: the game is a GUI
-        // process of its own and survives the launcher exiting.
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    use std::os::unix::process::CommandExt;
+    // `pre_exec` runs between fork and exec, where only async-signal-safe
+    // calls are allowed; `setsid` is one. The child is not a process-group
+    // leader at this point, so this always succeeds.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
 }
 
 /// Build the process command for a game or an AOT phase.
 ///
-/// On Linux the default is a self-reexec into the sandbox helper; non-Linux
-/// builds and the explicit "disable sandbox" setting spawn the Java binary
-/// directly.
+/// The default is a self-reexec into the sandbox helper; the explicit
+/// "disable sandbox" setting spawns the Java binary directly.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn process_command(
     root: &Path,
@@ -508,7 +454,6 @@ pub(crate) fn process_command(
     die_with_parent: bool,
     with_audio: bool,
 ) -> Result<(std::process::Command, Option<Vec<u8>>)> {
-    #[cfg(target_os = "linux")]
     match crate::sandbox::setup(options.disable_sandbox, options.sandbox_helper.as_deref())? {
         crate::sandbox::Sandbox::Enabled(helper) => {
             // The X11 filter is on unless the user explicitly turned it off;
@@ -535,8 +480,6 @@ pub(crate) fn process_command(
         // The user asked for no sandbox; that is a choice, not a fallback.
         crate::sandbox::Sandbox::Disabled => {}
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (root, version, options, die_with_parent, with_audio);
     let mut command = std::process::Command::new(exe);
     command
         .args(args)
@@ -581,7 +524,6 @@ pub fn spawn_game(
                 return;
             }
         };
-        #[cfg(target_os = "linux")]
         let sandboxed =
             match crate::sandbox::setup(options.disable_sandbox, options.sandbox_helper.as_deref())
             {
@@ -617,7 +559,6 @@ pub fn spawn_game(
         // on, the helper's display plan already mounts the proxy socket and
         // points the game at the sandbox's own XAUTHORITY, so the host paths
         // would be wrong here. They are only set on the unsandboxed path.
-        #[cfg(target_os = "linux")]
         if let Some(debug) = options.debug_xfilter.as_ref() {
             if !helper_started {
                 command.env("DISPLAY", &debug.display);
@@ -638,7 +579,6 @@ pub fn spawn_game(
         detach(&mut command);
         match command.spawn() {
             Ok(mut child) => {
-                #[cfg(target_os = "linux")]
                 if helper_started {
                     forward_helper_diagnostics(child.stderr.take(), sender.clone());
                 }
@@ -653,7 +593,6 @@ pub fn spawn_game(
                 // dead helper or a broken sandbox — does the helper's own pid
                 // get reported, and then the log says so instead of passing a
                 // wrong pid to Arthas in silence.
-                #[cfg(target_os = "linux")]
                 let pid = if sandboxed {
                     match crate::sandbox::wait_for_game_pid(
                         helper_pid,
@@ -676,8 +615,6 @@ pub fn spawn_game(
                 } else {
                     helper_pid
                 };
-                #[cfg(not(target_os = "linux"))]
-                let pid = helper_pid;
                 let _ = sender.send(GameEvent::Started {
                     dir: version_dir.clone(),
                     pid,
@@ -708,7 +645,6 @@ pub fn spawn_game(
 /// silent degradation a sandbox must not have. Only lines carrying
 /// [`crate::sandbox::HELPER_DIAGNOSTIC_PREFIX`] are forwarded, so the game's
 /// own stderr does not flood the pane.
-#[cfg(target_os = "linux")]
 fn forward_helper_diagnostics(
     stderr: Option<std::process::ChildStderr>,
     sender: mpsc::Sender<GameEvent>,
@@ -771,13 +707,11 @@ mod format_tests {
     use super::*;
 
     #[test]
-    #[cfg(not(windows))]
     fn a_single_quote_in_a_path_cannot_break_out() {
         assert_eq!(quote("a'b"), "'a'\\''b'");
     }
 
     #[test]
-    #[cfg(not(windows))]
     fn the_line_is_a_cd_prefix_and_one_quoted_word_per_argument() {
         let command = Command {
             exe: PathBuf::from("/jdk/bin/java"),
@@ -798,11 +732,7 @@ mod format_tests {
             cwd: PathBuf::from("/data/game"),
         };
         let script = format_script(&command);
-        let expected = if cfg!(windows) {
-            "@echo off\r\ncd /d \"/data/game\"\r\n\"/jdk/bin/java\" \"-cp\" \"a b:c\"\n"
-        } else {
-            "#!/bin/sh\ncd '/data/game'\n'/jdk/bin/java' '-cp' 'a b:c'\n"
-        };
+        let expected = "#!/bin/sh\ncd '/data/game'\n'/jdk/bin/java' '-cp' 'a b:c'\n";
         assert!(script.starts_with(expected), "{script:?}");
     }
 
@@ -821,12 +751,9 @@ mod format_tests {
             written.contains("-Dx=a b\"'") || written.contains("'-Dx=a b'"),
             "{written}"
         );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o111, 0o111, "the script has to be runnable");
-        }
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "the script has to be runnable");
     }
 
     #[test]

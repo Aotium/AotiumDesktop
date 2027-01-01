@@ -95,7 +95,7 @@ const LISTEN_TIMEOUT: Duration = Duration::from_secs(30);
 const EXIT_POLL: Duration = Duration::from_millis(100);
 const LISTEN_POLL: Duration = Duration::from_millis(200);
 
-const JAVA_EXE: &str = if cfg!(windows) { "java.exe" } else { "java" };
+const JAVA_EXE: &str = "java";
 
 /// What one attach reports.
 #[derive(Debug)]
@@ -200,14 +200,13 @@ pub fn java_for_attach(runtimes: &Path) -> PathBuf {
     PathBuf::from(JAVA_EXE)
 }
 
-/// Linux: the target pid must name a live JVM before Arthas is started.
+/// The target pid must name a live JVM before Arthas is started.
 ///
 /// The launcher reports the JVM's host pid, but that resolution can degrade to
 /// the sandbox helper's pid when the JVM never appears in time. Attaching that
 /// to `arthas-core.jar` fails with a generic "attach fail" that says nothing
 /// about the real cause; checking `/proc` first turns the wrong pid into a
 /// direct, named failure.
-#[cfg(target_os = "linux")]
 fn check_target(pid: u32) -> std::result::Result<(), String> {
     let proc = Path::new("/proc").join(pid.to_string());
     if !proc.exists() {
@@ -246,7 +245,6 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
                     return;
                 }
             };
-            #[cfg(target_os = "linux")]
             if let Err(detail) = check_target(pid) {
                 let _ = sender.send(Event::Failed {
                     reason: t!("core_arthas_037", pid = pid, detail = detail).to_string(),
@@ -286,15 +284,6 @@ pub fn spawn(pid: u32, runtimes: PathBuf, home: PathBuf) -> Receiver<Event> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                // No console window next to the launcher for a helper that only
-                // lives a few seconds.
-                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-                command.creation_flags(CREATE_NO_WINDOW);
-            }
-
             let mut child = match command.spawn() {
                 Ok(child) => child,
                 Err(error) => {
@@ -783,7 +772,6 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
                 error,
             )
         })?;
-        #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&target, fs::Permissions::from_mode(mode));
@@ -888,7 +876,6 @@ mod tests {
         assert_eq!(revision(deps.path()).as_deref(), Some("4.3.6-aotium.0"));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn the_attach_target_must_be_a_live_java_process() {
         // The test binary is not named `java`, and a pid that does not exist
@@ -917,14 +904,11 @@ mod tests {
         let out = tmp.path().join("out");
         extract_zip(&archive, &out).unwrap();
         assert_eq!(fs::read(out.join("as.sh")).unwrap(), b"#!/bin/sh\n");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(out.join("as.sh"))
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_ne!(mode & 0o111, 0, "as.sh must stay executable");
-        }
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(out.join("as.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_ne!(mode & 0o111, 0, "as.sh must stay executable");
     }
 }

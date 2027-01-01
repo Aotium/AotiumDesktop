@@ -116,13 +116,9 @@ pub struct Settings {
     /// cached textures are untouched.
     pub show_player_model: bool,
     /// Disable the Linux bubblewrap sandbox. Defaults to false (sandbox on).
-    /// The field does not exist on non-Linux builds, where the sandbox feature
-    /// itself is compiled out.
-    #[cfg(target_os = "linux")]
     pub disable_sandbox: bool,
     /// Do not run the sandboxed game behind the policy-enforcing X11 filter.
     /// Defaults to false: the filter is used unless the user opts out.
-    #[cfg(target_os = "linux")]
     pub disable_xfilter: bool,
     /// The kind filter last chosen on the download screen (全部 / 正式版 /
     /// 快照 / 旧版). The search text is deliberately not persisted: a leftover
@@ -146,9 +142,7 @@ impl Default for Settings {
             accent: Settings::DEFAULT_ACCENT.to_string(),
             sidebar_mode: SidebarMode::Full,
             show_player_model: true,
-            #[cfg(target_os = "linux")]
             disable_sandbox: false,
-            #[cfg(target_os = "linux")]
             disable_xfilter: false,
             download_filter: crate::app::VersionFilter::All,
             account: String::new(),
@@ -334,7 +328,6 @@ mod tests {
         let (settings, note) = load(Path::new("/nonexistent/config.toml"));
         assert_eq!(settings, Settings::default());
         assert!(note.is_none());
-        #[cfg(target_os = "linux")]
         {
             assert!(!settings.disable_sandbox, "the sandbox is on by default");
             assert!(!settings.disable_xfilter, "the X11 filter is on by default");
@@ -356,9 +349,7 @@ mod tests {
             accent: "#C7534E".into(),
             sidebar_mode: SidebarMode::Hover,
             show_player_model: false,
-            #[cfg(target_os = "linux")]
             disable_sandbox: true,
-            #[cfg(target_os = "linux")]
             disable_xfilter: true,
             download_filter: crate::app::VersionFilter::Snapshot,
             account: "Steve (1).json".into(),
@@ -370,7 +361,6 @@ mod tests {
         assert!(text.contains("download_filter = \"snapshot\""), "{text}");
         assert!(text.contains("accent = \"#C7534E\""), "{text}");
         assert!(text.contains("language = \"en_us\""), "{text}");
-        #[cfg(target_os = "linux")]
         {
             assert!(text.contains("disable_sandbox = true"), "{text}");
             assert!(text.contains("disable_xfilter = true"), "{text}");
@@ -500,7 +490,6 @@ mod tests {
         assert!(note.unwrap().contains("解析失败"));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn an_old_gamescope_key_does_not_turn_the_x11_filter_off() {
         let tmp = tempfile::tempdir().unwrap();

@@ -117,13 +117,6 @@ fn write_cached(path: &Path, data: &[u8]) -> std::io::Result<()> {
         // On disk before the name appears: a crash must not leave a name that
         // maps to a truncated face.
         file.sync_all()?;
-        // Windows' rename refuses to replace an existing file. Reaching here
-        // with one in place means it was rejected by `map`, so dropping it
-        // costs nothing; elsewhere the rename stays atomic on its own.
-        #[cfg(windows)]
-        if path.exists() {
-            let _ = std::fs::remove_file(path);
-        }
         std::fs::rename(&temp, path)
     };
     if let Err(error) = write() {

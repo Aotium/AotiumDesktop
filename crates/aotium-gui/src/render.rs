@@ -89,7 +89,6 @@ impl Render for Launcher {
         let overlay = self
             .about_overlay(cx)
             .or_else(|| self.uninstall_overlay(cx));
-        #[cfg(target_os = "linux")]
         let overlay = overlay
             .or_else(|| self.sandbox_warning_overlay(cx))
             .or_else(|| self.xfilter_warning_overlay(cx));
@@ -112,8 +111,7 @@ impl Render for Launcher {
             .pb(px(space::MD))
             .gap(px(space::MD));
         // Linux uses client-side decorations and the FramePlugin below to drop
-        // component's shadow wrapper. Other platforms keep the normal root,
-        // which already has no client border there.
+        // component's shadow wrapper.
         let root = div()
             .id("root")
             .v_flex()
@@ -221,10 +219,7 @@ impl Render for Launcher {
                             .h_full()
                             // X11 and Wayland ignore `window_control_area` for
                             // dragging, so move the window on the mouse-down
-                            // like gpui-component's own title bar does. Windows
-                            // uses the hit-test area below; its
-                            // `start_window_move` is a no-op, so keeping both
-                            // paths is safe.
+                            // like gpui-component's own title bar does.
                             .window_control_area(WindowControlArea::Drag)
                             .on_mouse_down(MouseButton::Left, |event, window, _| {
                                 // The second press of a double click is the
@@ -243,7 +238,6 @@ impl Render for Launcher {
                     .child(titlebar_button(
                         "titlebar-minimize",
                         TitlebarAction::Minimize,
-                        WindowControlArea::Min,
                         TitlebarIcon::Minimize,
                         colors.text_primary,
                         colors.hover,
@@ -252,7 +246,6 @@ impl Render for Launcher {
                     .child(titlebar_button(
                         "titlebar-maximize",
                         TitlebarAction::Maximize,
-                        WindowControlArea::Max,
                         if window.is_maximized() {
                             TitlebarIcon::Restore
                         } else {
@@ -265,7 +258,6 @@ impl Render for Launcher {
                     .child(titlebar_button(
                         "titlebar-close",
                         TitlebarAction::Close,
-                        WindowControlArea::Close,
                         TitlebarIcon::Close,
                         colors.text_primary,
                         colors.hover,
@@ -312,8 +304,6 @@ impl Render for Launcher {
             .children(overlay);
         // Resize strips replace the ones inside component's WindowBorder, which
         // the FramePlugin drops on Linux.
-        #[cfg(target_os = "linux")]
-        let root = root.child(resize_overlay());
-        root
+        root.child(resize_overlay())
     }
 }

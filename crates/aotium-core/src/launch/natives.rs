@@ -51,12 +51,7 @@ pub(super) fn lwjgl_needs_ascii_natives(classpath: &[PathBuf]) -> bool {
 }
 
 /// A stable, ASCII-only path for a natives directory that lives under a
-/// non-ASCII one.
-///
-/// Unix gets a symlink, so the files stay where the installer put them. Windows
-/// gets an NTFS junction first (it needs no SeCreateSymbolicLinkPrivilege), then
-/// a symlink on Developer Mode, then a copy as the last resort.
-#[cfg(unix)]
+/// non-ASCII one. A symlink keeps the files where the installer put them.
 pub(super) fn ascii_natives_mirror(natives: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::symlink;
 
@@ -80,61 +75,11 @@ pub(super) fn ascii_natives_mirror(natives: &Path) -> Option<PathBuf> {
     Some(link)
 }
 
-#[cfg(not(unix))]
-pub(super) fn ascii_natives_mirror(natives: &Path) -> Option<PathBuf> {
-    if !natives.is_dir() || natives.as_os_str().is_ascii() {
-        return None;
-    }
-    let dir = ascii_temp_dir()?.join("aotium-natives");
-    std::fs::create_dir_all(&dir).ok()?;
-    let hash = short_path_hash(natives);
-
-    // A junction is the one directory link a normal Windows user may create:
-    // it does not need SeCreateSymbolicLinkPrivilege. Delete a stale one from
-    // an earlier launch first; `delete` is a no-op when it is not a junction.
-    let junction_path = dir.join(format!("{hash}-j"));
-    let _ = junction::delete(&junction_path);
-    if junction::create(natives, &junction_path).is_ok() {
-        return Some(junction_path);
-    }
-
-    // Developer Mode (or an elevated process) also allows a real symlink.
-    let symlink_path = dir.join(format!("{hash}-s"));
-    let _ = std::fs::remove_dir(&symlink_path);
-    if std::os::windows::fs::symlink_dir(natives, &symlink_path).is_ok() {
-        return Some(symlink_path);
-    }
-
-    // Last resort: copy. This still gives LWJGL an ASCII path on filesystems
-    // where neither a junction nor a symlink can be created.
-    let dest = dir.join(format!("{hash}-copy"));
-    if !dest.is_dir() {
-        std::fs::create_dir_all(&dest).ok()?;
-        for entry in std::fs::read_dir(natives).ok()? {
-            let entry = entry.ok()?;
-            let path = entry.path();
-            if path.is_file() {
-                std::fs::copy(&path, dest.join(entry.file_name())).ok()?;
-            }
-        }
-    }
-    Some(dest)
-}
-
 /// A temp directory whose path is ASCII, so LWJGL can hand it to `dlopen`.
 pub(super) fn ascii_temp_dir() -> Option<PathBuf> {
     let mut candidates = vec![std::env::temp_dir()];
-    #[cfg(unix)]
-    {
-        candidates.push(PathBuf::from("/tmp"));
-        candidates.push(PathBuf::from("/var/tmp"));
-    }
-    #[cfg(windows)]
-    {
-        if let Some(public) = std::env::var_os("PUBLIC") {
-            candidates.push(PathBuf::from(public).join("Aotium"));
-        }
-    }
+    candidates.push(PathBuf::from("/tmp"));
+    candidates.push(PathBuf::from("/var/tmp"));
     candidates
         .into_iter()
         .find(|dir| dir.as_os_str().is_ascii() && std::fs::create_dir_all(dir).is_ok())

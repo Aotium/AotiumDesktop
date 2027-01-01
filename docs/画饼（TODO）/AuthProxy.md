@@ -67,8 +67,8 @@ localhost HTTP 服务；该服务在上行请求里把假 token 换成真 token 
 
 ### 2.3 这次评估的边界
 
-只读代码 + 协议文档，没有实机跑过；Linux 的进程隔离结论按 bwrap 参数与
-seccomp 白名单核对，Windows（AppContainer）/ macOS（seatbelt）的跨进程可读性未逐条验证。
+只读代码 + 协议文档，没有实机跑过；进程隔离结论按 bwrap 参数与 seccomp
+白名单核对。
 
 ---
 
@@ -245,7 +245,6 @@ seccomp 白名单核对，Windows（AppContainer）/ macOS（seatbelt）的跨�
 | 进程 cmdline / `ps` | **已不可见**（argv 走 helper 的 stdin） | `sandbox.rs:1711-1716`、`2446`（有断言） |
 | 游戏进程内存 | **可见** —— `${auth_access_token}` 就是真 token | `crates/aotium-core/src/launch/build.rs:299-300` |
 | 日志/崩溃报告 | 未处理（需要脱敏） | 参照 `redactions.rs` |
-| 非 Linux 平台 | **无沙箱**（`pub mod sandbox` 本身只在 Linux 编译） | `crates/aotium-core/src/lib.rs:44-45` |
 
 结论：Aotium 已经把 token 挡在**文件系统之外**和 **cmdline 之外**，剩下的唯一暴露面
 就是**游戏进程内存里的那个字符串**。这恰好是 auth proxy 唯一能再收掉的一层——
@@ -256,8 +255,7 @@ seccomp 白名单核对，Windows（AppContainer）/ macOS（seatbelt）的跨�
 
 ### 8.2 一条硬前提
 
-**只在沙箱真正生效时启用。** 在非 Linux（`#[cfg(target_os = "linux")] pub mod sandbox`，见
-`crates/aotium-core/src/lib.rs:44-45`）上根本没有沙箱，游戏里任意代码都能直接读
+**只在沙箱真正生效时启用。** 用户关闭沙箱时，游戏里任意代码都能直接读
 `data/credentials/accounts/*.json`，此时 broker 纯属负收益。启用条件应与
 `sandbox::enabled` 一致（`crates/aotium-core/src/launch.rs:508`、`592`），并且 UI 文案必须区分开，不能统一宣称“模组拿不到 token”。
 
@@ -311,7 +309,6 @@ seccomp 白名单核对，Windows（AppContainer）/ macOS（seatbelt）的跨�
 
 - [ ] Realms：只放只读 + join，破坏性方法一律拒绝；不做就整块跳过。
 - [ ] 1.16 以下的 authlib ASM 改写（与 `FabricBaker.md` 的版本范围绑定）。
-- [ ] 非 Linux 沙箱落地后再谈 broker。
 
 ### 明确不做
 

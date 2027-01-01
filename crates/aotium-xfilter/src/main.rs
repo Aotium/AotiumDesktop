@@ -12,16 +12,8 @@
 
 use std::process::ExitCode;
 
-#[cfg(unix)]
 mod cli;
 
-#[cfg(unix)]
 fn main() -> ExitCode {
     cli::main()
-}
-
-#[cfg(not(unix))]
-fn main() -> ExitCode {
-    eprintln!("xfilter: the X11 filter is only supported on Unix");
-    ExitCode::from(2)
 }

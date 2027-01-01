@@ -82,7 +82,7 @@ impl Launcher {
                 })
         };
 
-        // aria2c: same shape, but the pinned build is per platform, so the
+        // aria2c: same shape, but the pinned build is per architecture, so the
         // installed version rides in the title row and the build in a caption.
         let aria2_card = {
             let aria2 = &self.state.pages.aria2;
@@ -132,7 +132,7 @@ impl Launcher {
         };
 
         // The remapping tool: one universal jar from Fabric's Maven, so there is
-        // no platform to pick and no build to miss.
+        // no architecture to pick and no build to miss.
         let tiny_remapper_card = {
             let tr = &self.state.pages.tiny_remapper;
             let installed = tr.dep.installed.clone();

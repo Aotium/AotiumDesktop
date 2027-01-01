@@ -56,7 +56,6 @@ pub fn acquire(data_root: &Path) -> Result<InstanceLock> {
     }
 }
 
-#[cfg(unix)]
 fn try_lock(file: &File) -> bool {
     use std::os::unix::io::AsRawFd;
 
@@ -65,39 +64,6 @@ fn try_lock(file: &File) -> bool {
     // users rely on.
     let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     result == 0
-}
-
-#[cfg(windows)]
-fn try_lock(file: &File) -> bool {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, HANDLE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
-    };
-    use windows_sys::Win32::System::IO::OVERLAPPED;
-
-    let handle = file.as_raw_handle() as HANDLE;
-    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-    let ok = unsafe {
-        LockFileEx(
-            handle,
-            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
-            0,
-            u32::MAX,
-            u32::MAX,
-            &mut overlapped,
-        )
-    };
-    ok != 0 || unsafe { windows_sys::Win32::Foundation::GetLastError() } != ERROR_LOCK_VIOLATION
-    // Any other failure is treated as "locked": refusing to start is safer than
-    // running two instances against one data directory.
-}
-
-#[cfg(not(any(unix, windows)))]
-fn try_lock(_file: &File) -> bool {
-    // No portable advisory lock on this target; the launcher still works, it
-    // just cannot detect a second instance.
-    true
 }
 
 #[cfg(test)]

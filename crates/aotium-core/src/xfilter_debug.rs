@@ -134,7 +134,7 @@ impl LogSink {
     }
 }
 
-/// Sanitize `instance` into something a file name may carry on every platform.
+/// Sanitize `instance` into something a file name may carry.
 ///
 /// A version directory is a user-visible string and may hold anything the file
 /// system accepted; the log name only has to be recognizable, not lossless.
@@ -152,8 +152,8 @@ fn sanitized(instance: &str) -> String {
     if out.is_empty() {
         out.push_str("instance");
     }
-    // Keep the base name inside every platform's limit even for a long
-    // directory name; the pid and the stamp carry the identity anyway.
+    // Keep the base name short even for a long directory name; the pid and the
+    // stamp carry the identity anyway.
     out.truncate(48);
     out
 }

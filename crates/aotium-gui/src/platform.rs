@@ -52,12 +52,10 @@ pub(crate) fn gui_mnemonic(keystroke: &Keystroke) -> Option<char> {
 
 pub(crate) fn copy_to_clipboard(text: &str) -> Result<String, String> {
     use std::io::Write;
-    let tools: [(&str, &[&str]); 5] = [
+    let tools: [(&str, &[&str]); 3] = [
         ("wl-copy", &[]),
         ("xclip", &["-selection", "clipboard"]),
         ("xsel", &["--clipboard", "--input"]),
-        ("pbcopy", &[]),
-        ("clip.exe", &[]),
     ];
     for (program, args) in tools {
         let Ok(mut child) = Command::new(program)
@@ -97,33 +95,13 @@ pub(crate) fn copy_to_clipboard(text: &str) -> Result<String, String> {
 }
 
 pub(crate) fn open_folder(path: &Path) -> Result<(), String> {
-    // `open` picks the platform's own opener: LaunchServices on macOS, and on
-    // Linux the first working entry from xdg-open / gio / the desktop's file
-    // manager, so XFCE, GNOME and KDE all use the file manager the user
-    // actually runs. Windows gets `explorer.exe` explicitly: the crate's
-    // default `that_detached` may resolve to a shell call that only highlights
-    // the folder in its parent, while the menu promises to open the folder.
-    #[cfg(windows)]
-    let opened = open::with_detached(path, "explorer.exe");
-    #[cfg(not(windows))]
-    let opened = open::that_detached(path);
-
-    opened.map_err(|error| error.to_string())
+    // The first working entry from xdg-open / gio / the desktop's file manager,
+    // so XFCE, GNOME and KDE all use the file manager the user actually runs.
+    open::that_detached(path).map_err(|error| error.to_string())
 }
 
 pub(crate) fn open_browser(url: &str) -> Result<(), String> {
-    let program = if cfg!(target_os = "macos") {
-        "open"
-    } else if cfg!(windows) {
-        "cmd"
-    } else {
-        "xdg-open"
-    };
-    let mut command = Command::new(program);
-    if cfg!(windows) {
-        command.args(["/C", "start", ""]);
-    }
-    command
+    Command::new("xdg-open")
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

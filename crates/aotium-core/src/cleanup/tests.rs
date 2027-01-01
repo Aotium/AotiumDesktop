@@ -354,7 +354,6 @@ fn registry_object(cache: &Path, version: &str, hash: &str) -> PathBuf {
     path
 }
 
-#[cfg(unix)]
 #[test]
 fn a_link_pair_is_counted_once_and_freed_when_both_names_go() {
     let tmp = tempfile::tempdir().unwrap();
@@ -377,7 +376,6 @@ fn a_link_pair_is_counted_once_and_freed_when_both_names_go() {
     assert_eq!(sweep.linked, 0, "nothing survives under another name");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_single_name_of_a_live_inode_frees_nothing_and_says_so() {
     let tmp = tempfile::tempdir().unwrap();
@@ -402,7 +400,6 @@ fn a_single_name_of_a_live_inode_frees_nothing_and_says_so() {
     assert!(sweep.detail().unwrap().contains("硬链接"), "{sweep:?}");
 }
 
-#[cfg(unix)]
 #[test]
 fn the_registry_keeps_objects_a_remaining_version_needs() {
     let tmp = tempfile::tempdir().unwrap();
@@ -686,7 +683,6 @@ fn log_sweep_clears_logs_and_crash_reports_but_not_other_data() {
     assert_eq!(sweep.failed, 0);
 }
 
-#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn log_sweep_skips_a_log_still_open_by_a_process() {
     let tmp = tempfile::tempdir().unwrap();

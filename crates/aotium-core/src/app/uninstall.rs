@@ -343,7 +343,6 @@ impl App {
             }
             // The debug filter's bridge dying is reported by its own worker;
             // the state machine has no page waiting on it.
-            #[cfg(target_os = "linux")]
             TaskKind::XfilterDebug => {}
             TaskKind::Aot => {
                 // A dead training thread would otherwise keep the button

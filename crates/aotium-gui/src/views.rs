@@ -258,13 +258,10 @@ pub(crate) struct Chrome {
     /// The Help → About dialog is on screen.
     pub(crate) about_open: bool,
     /// The "disable sandbox" warning dialog is on screen (Linux only).
-    #[cfg(target_os = "linux")]
     pub(crate) sandbox_warning: bool,
     /// The "disable the X11 filter" warning dialog is on screen (Linux only).
-    #[cfg(target_os = "linux")]
     pub(crate) xfilter_warning: bool,
     /// The launcher-owned X11 filter of a debug launch, while it runs.
-    #[cfg(target_os = "linux")]
     pub(crate) xfilter_debug: Option<debug::DebugSession>,
     /// Games this window started, in start order; the debug menu attaches to
     /// the newest one that is still running.

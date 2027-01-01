@@ -577,7 +577,6 @@ mod tests {
         assert!(!find("26.2").aot, "a profile without a cache is not AOT");
     }
 
-    #[cfg(unix)]
     #[test]
     fn directory_size_does_not_follow_symlinks() {
         let tmp = tempfile::tempdir().unwrap();

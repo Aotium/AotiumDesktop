@@ -65,9 +65,9 @@ pub fn spawn_cache_clear(cache: PathBuf) -> Receiver<CacheSweep> {
 ///
 /// A file another process still has open is skipped: the game may be writing
 /// `latest.log`, and the launcher keeps its own `日志/aotium.log` open for the
-/// whole session. Detection is platform-specific (see [`BusyFiles`]); the
-/// launcher's active log is also protected explicitly so a platform without a
-/// reliable check cannot unlink the file it is writing to.
+/// whole session. Detection reads `/proc` (see [`BusyFiles`]); the launcher's
+/// active log is also protected explicitly so it is never unlinked while the
+/// launcher is writing to it.
 pub fn log_sweep(data_root: &Path) -> LogSweep {
     let mut candidates = Vec::new();
     let mut seen = HashSet::new();
@@ -81,7 +81,7 @@ pub fn log_sweep(data_root: &Path) -> LogSweep {
     for path in candidates {
         if path == launcher_log {
             // The launcher owns this file for the whole session; even if the
-            // platform check misses it, this one is never a safe deletion.
+            // busy-file check misses it, this one is never a safe deletion.
             sweep.skipped += 1;
             continue;
         }
@@ -159,14 +159,12 @@ fn is_log_file(path: &Path) -> bool {
         || name.contains(".log.")
 }
 
-/// Open-file detection for the current platform.
-#[cfg(target_os = "linux")]
+/// Open-file detection through `/proc`.
 #[derive(Default)]
 struct BusyFiles {
     inodes: HashSet<(u64, u64)>,
 }
 
-#[cfg(target_os = "linux")]
 impl BusyFiles {
     fn scan() -> Self {
         use std::os::unix::fs::MetadataExt;
@@ -202,49 +200,5 @@ impl BusyFiles {
         path.metadata()
             .ok()
             .is_some_and(|metadata| self.inodes.contains(&(metadata.dev(), metadata.ino())))
-    }
-}
-
-#[cfg(windows)]
-struct BusyFiles;
-
-#[cfg(windows)]
-impl BusyFiles {
-    fn scan() -> Self {
-        Self
-    }
-
-    fn contains(&self, path: &Path) -> bool {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        // No sharing means any existing handle makes this open fail. A
-        // permission error also keeps the file, which is the safe direction.
-        std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(path)
-            .is_err()
-    }
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-struct BusyFiles;
-
-#[cfg(not(any(target_os = "linux", windows)))]
-impl BusyFiles {
-    fn scan() -> Self {
-        Self
-    }
-
-    fn contains(&self, path: &Path) -> bool {
-        // macOS has no /proc; lsof is the portable best effort. If it is not
-        // installed the launcher's own log is still protected by path.
-        std::process::Command::new("lsof")
-            .arg("-t")
-            .arg("--")
-            .arg(path)
-            .output()
-            .map(|output| output.status.success() && !output.stdout.is_empty())
-            .unwrap_or(false)
     }
 }
